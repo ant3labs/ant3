@@ -10,6 +10,7 @@ pub mod diagnostics;
 pub mod core_host;
 mod plugin_fault;
 pub mod imported_history;
+pub mod global_budget;
 pub mod language;
 pub mod learning;
 pub mod limits;

@@ -109,10 +109,27 @@ fn recover_running_run(
             recovered_event(tx, run, &state, at)?;
             return Ok(());
         }
-        if pause_reason.as_deref() == Some("operator") {
-            let report = waiting_report(report.clone(), true, None);
+        if matches!(
+            pause_reason.as_deref(),
+            Some("operator" | "stalled" | "budget_soft")
+        ) {
+            let reason = match pause_reason.as_deref() {
+                Some("stalled" | "budget_soft") => pause_reason.as_deref(),
+                _ => None,
+            };
+            let report = waiting_report(report.clone(), true, reason);
             set_waiting_tx(tx, run, &report, None)?;
-            recovered_event_detail(tx, run, "waiting", "operator_paused", at)?;
+            recovered_event_detail(
+                tx,
+                run,
+                "waiting",
+                if pause_reason.as_deref() == Some("operator") {
+                    "operator_paused"
+                } else {
+                    pause_reason.as_deref().unwrap_or("operator_paused")
+                },
+                at,
+            )?;
             return Ok(());
         }
         let wait_reason = if pause_reason.as_deref() == Some("shutdown") {

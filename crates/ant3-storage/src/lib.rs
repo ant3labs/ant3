@@ -13,7 +13,7 @@ pub mod registry;
 pub mod repositories;
 mod source_terms;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 62;
+pub const SCHEMA_VERSION: i64 = 63;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (20, include_str!("../migrations/sqlite/upgrade-20.sql")),
@@ -43,6 +43,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (60, include_str!("../migrations/sqlite/upgrade-60.sql")),
     (61, include_str!("../migrations/sqlite/upgrade-61.sql")),
     (62, include_str!("../migrations/sqlite/upgrade-62.sql")),
+    (63, include_str!("../migrations/sqlite/upgrade-63.sql")),
 ];
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);

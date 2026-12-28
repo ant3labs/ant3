@@ -317,6 +317,26 @@ pub(super) fn record_model_attempt(
     if let Some(attempt) = live.attempt_record(attempt, model, admission, result) {
         let _ = store.record("execution.model_attempt", run, attempt);
     }
+    if let Some(error) = result.as_ref().err()
+        && matches!(
+            ant3_plugin_api::model::FailureKind::from_error(error),
+            Some(
+                ant3_plugin_api::model::FailureKind::Authentication
+                    | ant3_plugin_api::model::FailureKind::Permission
+            )
+        )
+    {
+        let _ = store.record(
+            "model.credential_rejected",
+            run,
+            json!({
+                "model": model["model"],
+                "protocol": model["protocol"],
+                "code": error.code,
+                "failure": ant3_plugin_api::model::FailureKind::from_error(error),
+            }),
+        );
+    }
 }
 #[async_trait::async_trait]
 impl Observer for RunObserver {
@@ -835,6 +855,11 @@ pub(super) async fn execute(
                 eprintln!("Cannot checkpoint ACP input for {run}: {}", error.code);
             }
         }
+        if let Some(usage) = &report.usage {
+            let _ = store.record_run_tokens(run, usage.input.saturating_add(usage.output));
+        }
+        ant3_plugin_host::record_external_model_usage(ModelPurpose::Execution, report.usage.as_ref());
+        let unknown_usage = report.usage.is_none();
         let text = report.output.unwrap_or_default();
         let mut output = report.metadata;
         if !output.is_object() {
@@ -843,6 +868,17 @@ pub(super) async fn execute(
         output["executor"] = json!(executor);
         output["output"] = json!(text);
         output["harness_backend"] = json!(backend.id());
+        if unknown_usage {
+            store.record(
+                "execution.usage_unknown",
+                run,
+                json!({
+                    "executor": executor,
+                    "harness_backend": backend.id(),
+                    "reason": "executor_did_not_report_usage",
+                }),
+            )?;
+        }
         if audit.is_some() {
             let verdict = serde_json::from_str(output["output"].as_str().unwrap_or_default())
                 .map_err(|_| fault(400, "invalid_acp_audit_verdict"))?;

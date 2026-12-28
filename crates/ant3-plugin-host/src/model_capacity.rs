@@ -9,6 +9,7 @@ use ant3_plugin_api::{
     },
     tool::{Error, Result},
 };
+use crate::model_budget::{check_global_budget, record_global_budget};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -334,7 +335,7 @@ async fn acquire<'a>(
 
 pub(crate) struct ScheduledModel {
     inner: Arc<dyn ModelBackend>,
-    group: String,
+    group: Option<String>,
     scope: String,
     call: ModelCall,
     resumed_queue_at: AtomicI64,
@@ -346,9 +347,7 @@ impl ScheduledModel {
         scope: &str,
         call: ModelCall,
     ) -> Arc<dyn ModelBackend> {
-        let Some(group) = inner.capacity_group().map(str::to_owned) else {
-            return inner;
-        };
+        let group = inner.capacity_group().map(str::to_owned);
         Arc::new(Self {
             inner,
             group,
@@ -371,23 +370,29 @@ impl ScheduledModel {
                 purpose,
                 ModelPurpose::Title | ModelPurpose::Learning | ModelPurpose::Probe
             );
+        check_global_budget(purpose, park_run)?;
         let queued_at = if park_run {
             self.resumed_queue_at.swap(0, Ordering::Relaxed)
         } else {
             0
         };
-        let permit = acquire(
-            &self.group,
-            &self.scope,
-            live,
-            ModelCall {
-                purpose,
-                park_run,
-                queued_at_ms: (queued_at > 0).then_some(queued_at),
-            },
-            &cancel,
-        )
-        .await?;
+        let permit = match self.group.as_deref() {
+            Some(group) => Some(
+                acquire(
+                    group,
+                    &self.scope,
+                    live,
+                    ModelCall {
+                        purpose,
+                        park_run,
+                        queued_at_ms: (queued_at > 0).then_some(queued_at),
+                    },
+                    &cancel,
+                )
+                .await?,
+            ),
+            None => None,
+        };
         let request = async {
             if streamed {
                 self.inner
@@ -402,7 +407,13 @@ impl ScheduledModel {
             _ = cancel.cancelled() => Err(Error::new("cancelled")),
             result = request => result,
         };
-        permit.observe(&mut result, &self.group);
+        if let (Some(group), Some(permit)) = (self.group.as_deref(), permit) {
+            permit.observe(&mut result, group);
+        }
+        record_global_budget(
+            purpose,
+            result.as_ref().ok().and_then(|reply| reply.usage.as_ref()),
+        );
         result
     }
 }
@@ -416,7 +427,7 @@ impl ModelBackend for ScheduledModel {
         self.inner.context_limits()
     }
     fn capacity_group(&self) -> Option<&str> {
-        Some(&self.group)
+        self.group.as_deref()
     }
     async fn complete(
         &self,
@@ -438,25 +449,36 @@ impl ModelBackend for ScheduledModel {
         self.inner.discover_models().await
     }
     async fn test_connection(&self) -> std::result::Result<(), ModelServiceError> {
+        check_global_budget(ModelPurpose::Probe, false).map_err(|error| ModelServiceError {
+            status: 503,
+            code: error.code,
+        })?;
         let cancel = CancellationToken::new();
         let call = ModelCall {
             purpose: ModelPurpose::Probe,
             ..Default::default()
         };
         let live = LiveOutput::internal();
-        let _permit = tokio::time::timeout(
-            INLINE_RUN_WAIT,
-            acquire(&self.group, &self.scope, &live, call, &cancel),
-        )
-        .await
-        .map_err(|_| ModelServiceError {
-            status: 503,
-            code: CapacityWait::ERROR_CODE.into(),
-        })?
-        .map_err(|error| ModelServiceError {
-            status: 503,
-            code: error.code,
-        })?;
-        self.inner.test_connection().await
+        let _permit = match self.group.as_deref() {
+            Some(group) => Some(
+                tokio::time::timeout(
+                    INLINE_RUN_WAIT,
+                    acquire(group, &self.scope, &live, call, &cancel),
+                )
+                .await
+                .map_err(|_| ModelServiceError {
+                    status: 503,
+                    code: CapacityWait::ERROR_CODE.into(),
+                })?
+                .map_err(|error| ModelServiceError {
+                    status: 503,
+                    code: error.code,
+                })?,
+            ),
+            None => None,
+        };
+        let result = self.inner.test_connection().await;
+        record_global_budget(ModelPurpose::Probe, None);
+        result
     }
 }

@@ -207,6 +207,7 @@ crates/
 │   │   ├── control_tick.rs
 │   │   ├── core_host.rs
 │   │   ├── diagnostics.rs
+│   │   ├── global_budget.rs
 │   │   ├── identity.rs
 │   │   ├── imported_history.rs
 │   │   ├── language.rs
@@ -253,6 +254,7 @@ crates/
 │   ├── src/
 │   │   ├── contributions.rs
 │   │   ├── lib.rs
+│   │   ├── model_budget.rs
 │   │   ├── model_capacity.rs
 │   │   ├── runtime.rs
 │   │   ├── transport.rs
@@ -354,6 +356,7 @@ crates/
 │   │       ├── upgrade-60.sql
 │   │       ├── upgrade-61.sql
 │   │       ├── upgrade-62.sql
+│   │       ├── upgrade-63.sql
 │   │       └── workshop.sql
 │   ├── src/
 │   │   ├── plugin_domains/
@@ -417,6 +420,7 @@ crates/
 │   │   │   ├── events.rs
 │   │   │   ├── experience.rs
 │   │   │   ├── fleets.rs
+│   │   │   ├── global_budget.rs
 │   │   │   ├── imported_history.rs
 │   │   │   ├── interaction.rs
 │   │   │   ├── knowledge.rs

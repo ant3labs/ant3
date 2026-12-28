@@ -1,7 +1,11 @@
 //! The ACP v1 stdio exchange. Ant³ advertises no client filesystem or terminal APIs.
 use super::Executor;
 use crate::{AcpApprovalProvider, AcpHost, AcpWorkspaceChange};
-use ant3_plugin_api::{CancellationToken, environment::CONTEXT_MCP_SERVER};
+use ant3_plugin_api::{
+    CancellationToken,
+    environment::CONTEXT_MCP_SERVER,
+    model::TokenUsage,
+};
 use serde_json::{Value, json};
 use std::{path::Path, process::Stdio, sync::Arc, time::Duration};
 use tokio::{
@@ -39,6 +43,7 @@ pub(super) struct Reply {
     pub text: String,
     pub truncated: bool,
     pub reason: String,
+    pub usage: Option<TokenUsage>,
 }
 
 pub(super) enum TurnError {
@@ -53,6 +58,28 @@ pub(super) enum TurnEvent<'a> {
     Request { method: &'a str, params: &'a Value },
     Result(&'a Value),
     Error(&'a Value),
+}
+
+fn token_usage(result: &Value) -> Option<TokenUsage> {
+    let usage = &result["usage"];
+    let input = usage["inputTokens"]
+        .as_u64()
+        .or_else(|| usage["input_tokens"].as_u64())
+        .or_else(|| usage["input"].as_u64())?;
+    let output = usage["outputTokens"]
+        .as_u64()
+        .or_else(|| usage["output_tokens"].as_u64())
+        .or_else(|| usage["output"].as_u64())
+        .unwrap_or(0);
+    let cached_input = usage["cachedInputTokens"]
+        .as_u64()
+        .or_else(|| usage["cached_input_tokens"].as_u64())
+        .or_else(|| usage["cached_input"].as_u64());
+    Some(TokenUsage {
+        input,
+        output,
+        cached_input,
+    })
 }
 
 fn final_text(result: &Value) -> Option<String> {
@@ -401,6 +428,7 @@ impl Session {
             text: String::new(),
             truncated: false,
             reason: String::new(),
+            usage: None,
         };
         let mut collect = |event: TurnEvent<'_>| {
             if !reply.truncated
@@ -456,6 +484,7 @@ impl Session {
         if reply.reason == "cancelled" {
             return Err(TurnError::Cancelled);
         }
+        reply.usage = token_usage(&receipt);
         if let Some(text) = final_text(&receipt) {
             let end = text.floor_char_boundary(MAX_OUTPUT.min(text.len()));
             reply.text = text[..end].into();

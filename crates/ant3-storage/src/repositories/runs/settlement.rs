@@ -30,6 +30,7 @@ pub fn finish_run_tx(
     let pause_reason = pause_reason_tx(tx, run)?;
     let pause_requested = pause_reason.is_some();
     let shutdown_drain = pause_reason.as_deref() == Some("shutdown");
+    let soft_pause = pause_reason.as_deref() == Some("budget_soft");
     let checkpoint = report["metadata"]["model_retry_checkpoint"] == true;
     let capacity_checkpoint = checkpoint && report["error"]["code"] == CapacityWait::ERROR_CODE;
     let recovery_kind = checkpoint
@@ -65,7 +66,7 @@ pub fn finish_run_tx(
         && !cancelled
         && !outcome_unknown(&report)
         && !unconfirmed_effects
-        && ((!shutdown_drain && state == "completed")
+        && ((!shutdown_drain && state == "completed" && !soft_pause)
             || report["error"]["code"] == "cancelled"
             || capacity_checkpoint
             || recovery_kind.is_some())
@@ -88,6 +89,10 @@ pub fn finish_run_tx(
             report["operator_paused"] = json!(true);
             report["stalled"] = json!(true);
             report["wait"] = json!({"reason":"stalled"});
+        } else if pause_reason.as_deref() == Some("budget_soft") {
+            report["operator_paused"] = json!(true);
+            report["budget_soft"] = json!(true);
+            report["wait"] = json!({"reason":"budget_soft"});
         } else {
             report["operator_paused"] = json!(true);
         }

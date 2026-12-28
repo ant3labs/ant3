@@ -129,6 +129,7 @@ pub enum ModelPurpose {
 pub enum CapacityWaitReason {
     Queue,
     Cooldown,
+    GlobalBudget,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -177,6 +178,8 @@ pub struct ContextSettings {
     pub summary_tokens: usize,
     pub output_reserve_tokens: usize,
     pub keep_recent_exchanges: usize,
+    /// Safety multiplier applied to byte/3 input estimates for capacity checks.
+    pub estimate_safety_percent: usize,
 }
 impl Default for ContextSettings {
     fn default() -> Self {
@@ -187,6 +190,7 @@ impl Default for ContextSettings {
             summary_tokens: 8_192,
             output_reserve_tokens: 8_192,
             keep_recent_exchanges: 2,
+            estimate_safety_percent: 110,
         }
     }
 }
@@ -202,6 +206,7 @@ impl ContextSettings {
             || self.output_reserve_tokens >= self.default_window_tokens
             || self.summary_tokens > self.output_reserve_tokens
             || self.summary_tokens >= self.default_window_tokens * self.target_percent / 100
+            || !(100..=200).contains(&self.estimate_safety_percent)
             || self.default_window_tokens * self.trigger_percent / 100
                 > self
                     .default_window_tokens
@@ -251,6 +256,37 @@ impl RunBudgetSettings {
             && (0..=1_000_000_000_000).contains(&self.max_tokens)
             && (0..=86_400).contains(&self.no_progress_seconds)
             && (1..=99).contains(&self.soft_percent)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct GlobalBudgetSettings {
+    /// Maximum reported input+output tokens across all model calls in the
+    /// sliding window. Zero disables the token cap.
+    pub max_tokens: i64,
+    /// Maximum model request attempts in the sliding window, including calls
+    /// whose provider did not report usage. Zero disables the request cap.
+    pub max_requests: i64,
+    /// Sliding window length in seconds for the device-wide model budget.
+    pub window_seconds: i64,
+}
+
+impl Default for GlobalBudgetSettings {
+    fn default() -> Self {
+        Self {
+            max_tokens: 0,
+            max_requests: 0,
+            window_seconds: 86_400,
+        }
+    }
+}
+
+impl GlobalBudgetSettings {
+    pub fn validate(&self) -> bool {
+        (0..=1_000_000_000_000_000).contains(&self.max_tokens)
+            && (0..=100_000_000).contains(&self.max_requests)
+            && (1..=31_536_000).contains(&self.window_seconds)
     }
 }
 

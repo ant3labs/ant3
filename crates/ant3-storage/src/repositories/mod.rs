@@ -31,6 +31,7 @@ pub mod effects;
 pub mod energy;
 pub mod experience;
 pub mod fleets;
+pub mod global_budget;
 pub mod imported_history;
 pub mod interaction;
 pub mod knowledge;

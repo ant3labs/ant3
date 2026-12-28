@@ -57,7 +57,9 @@ fn event_counts(connection: &Connection, since: i64) -> PResult<Value> {
             'execution.compaction_started','execution.compaction_completed',
             'execution.compaction_failed','execution.compaction_fallback',
             'execution.context_calibration','run.lease_renewal_failed',
-            'run.lease_expired','plugin.activation_changed','settings.changed'
+            'run.lease_expired','plugin.activation_changed','settings.changed',
+            'board.root_stalled','execution.usage_unknown','model.credential_rejected',
+            'run.budget_soft'
          ) AND at>=? GROUP BY kind",
     )?;
     let rows = statement
@@ -205,6 +207,27 @@ impl Database {
             }));
         }
 
+        let mut stalled_roots = Vec::new();
+        let mut statement = connection.prepare(
+            "SELECT id,title,finished_at FROM board_tasks
+             WHERE parent_id IS NULL AND state='blocked' AND error='board_root_stalled'
+             ORDER BY finished_at DESC,rowid DESC LIMIT 50",
+        )?;
+        for row in statement.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+            ))
+        })? {
+            let (id, title, finished_at) = row?;
+            stalled_roots.push(json!({
+                "task_id": id,
+                "title": title,
+                "blocked_at": finished_at,
+            }));
+        }
+
         let mut leases = Map::new();
         let active_leases: i64 = connection.query_row(
             "SELECT count(*) FROM run_leases l JOIN runs r ON r.id=l.run_id
@@ -253,6 +276,7 @@ impl Database {
                 "oldest_running_age_ms": oldest_running_age_ms,
                 "oldest_waiting_age_ms": oldest_waiting_age_ms,
                 "stalled": stalled,
+                "stalled_roots": stalled_roots,
             },
             "waits": {
                 "pending_wakes": pending_wakes,

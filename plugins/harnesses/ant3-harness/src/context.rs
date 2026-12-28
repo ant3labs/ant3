@@ -314,6 +314,7 @@ pub struct ContextBudget {
     pub max_summary_tokens: usize,
     pub output_reserve_tokens: usize,
     pub keep_recent_exchanges: usize,
+    pub estimate_safety_percent: usize,
 }
 impl ContextBudget {
     /// Resolve the effective budget in the kernel from host settings and the
@@ -337,6 +338,7 @@ impl ContextBudget {
             max_summary_tokens: settings.summary_tokens.min(output_reserve_tokens),
             output_reserve_tokens,
             keep_recent_exchanges: settings.keep_recent_exchanges,
+            estimate_safety_percent: settings.estimate_safety_percent,
         };
         budget.validate()?;
         Ok(budget)
@@ -349,6 +351,7 @@ impl ContextBudget {
             || self.target_percent == 0
             || self.target_percent >= self.trigger_percent
             || self.trigger_percent >= 100
+            || !(100..=200).contains(&self.estimate_safety_percent)
             || self.output_reserve_tokens >= self.window_tokens
             || self.max_summary_tokens > self.output_reserve_tokens
             || self.max_summary_tokens >= self.target_tokens()
@@ -367,6 +370,11 @@ impl ContextBudget {
     pub fn input_limit(&self) -> usize {
         self.window_tokens
             .saturating_sub(self.output_reserve_tokens)
+    }
+    pub fn estimate(&self, input: &ModelInput) -> Result<usize> {
+        Ok(estimated_tokens(input)?
+            .saturating_mul(self.estimate_safety_percent)
+            .div_ceil(100))
     }
 }
 
@@ -406,7 +414,7 @@ impl SessionBudget for ContextBudget {
         model: &str,
         metadata: &serde_json::Value,
     ) -> Result<usize> {
-        let estimated = estimated_tokens(input)?;
+        let estimated = self.estimate(input)?;
         for (index, turn) in session.turns.iter().enumerate().rev() {
             let Turn::Assistant(reply) = turn else {
                 continue;
@@ -428,7 +436,7 @@ impl SessionBudget for ContextBudget {
             };
             let mut previous = session.request_input(request_index)?;
             previous.turns.push(Turn::Assistant(reply.clone()));
-            let added = estimated.saturating_sub(estimated_tokens(&previous)?);
+            let added = estimated.saturating_sub(self.estimate(&previous)?);
             let used =
                 usize::try_from(usage.input.saturating_add(usage.output)).unwrap_or(usize::MAX);
             return Ok(used.saturating_add(added));
@@ -485,7 +493,7 @@ impl SessionBudget for ContextBudget {
                 tools: vec![],
                 turns: vec![],
             };
-            if estimated_tokens(&input)? > self.input_limit() {
+            if self.estimate(&input)? > self.input_limit() {
                 high = mid;
             } else {
                 plan = Some((through, input));
@@ -576,7 +584,7 @@ impl ContextBudget {
                 tools,
                 portable_history_before,
             )?;
-            if estimated_tokens(&projected)? <= target_tokens {
+            if self.estimate(&projected)? <= target_tokens {
                 return Ok(Some(proposed));
             }
         }

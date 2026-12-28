@@ -20,6 +20,7 @@ impl Store {
         value["budgets"] = serde_json::to_value(&settings.budgets)?;
         value["retention"] = serde_json::to_value(&settings.retention)?;
         value["model_capacity"] = ant3_plugin_host::admission_status();
+        value["global_budget"] = crate::global_budget::overview(self.database())?;
         value["model_services"] = Value::Array(
             self.database()
                 .model_service_records()?
@@ -62,6 +63,13 @@ impl Store {
         result["file"] = json!(file_name);
         result["created_at"] = json!(at);
         result["backup_dir"] = json!(backups);
+        let keep = self.settings_config()?.retention.backup_keep;
+        let pruned = if keep > 0 {
+            prune_online_backups(&backups, keep as usize, &file_name)
+        } else {
+            Vec::new()
+        };
+        result["pruned"] = json!(pruned);
         self.record(
             "ops.backup_created",
             "daemon",
@@ -70,6 +78,7 @@ impl Store {
                 "bytes": result["bytes"],
                 "schema_version": result["schema_version"],
                 "integrity": result["integrity"],
+                "pruned": result["pruned"],
             }),
         )?;
         Ok(result)
@@ -79,4 +88,45 @@ impl Store {
 fn database_file(database: &ant3_storage::Database) -> PResult<std::path::PathBuf> {
     let path = database.database_file()?;
     Ok(path)
+}
+
+fn prune_online_backups(
+    backups: &std::path::Path,
+    keep: usize,
+    current: &str,
+) -> Vec<String> {
+    let mut files = std::fs::read_dir(backups)
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("ant3-") && name.ends_with(".db"))
+        })
+        .collect::<Vec<_>>();
+    files.sort();
+    if files.len() <= keep.max(1) {
+        return Vec::new();
+    }
+    let keep = keep.max(1);
+    let remove = files.len() - keep;
+    let mut pruned = Vec::new();
+    for path in files.into_iter().take(remove) {
+        if path.file_name().and_then(|name| name.to_str()) == Some(current) {
+            continue;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            pruned.push(
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or_default()
+                    .to_owned(),
+            );
+        }
+    }
+    pruned
 }

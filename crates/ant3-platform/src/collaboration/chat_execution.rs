@@ -466,6 +466,11 @@ pub(super) fn project(kind: &str, body: &Value, language: Language) -> Option<Ac
         "execution.started" | "execution.model_started" | "execution.model_progress" => {
             Action::new("hidden", "")
         }
+        "run.waiting" if body["reason"] == "model_capacity"
+            && body["capacity_reason"] == "global_budget" =>
+        {
+            Action::new("activity", "等待全局模型预算")
+        }
         "run.waiting" if body["reason"] == "model_capacity" => {
             Action::new("activity", "等待模型容量")
         }
@@ -511,7 +516,13 @@ pub(super) fn project(kind: &str, body: &Value, language: Language) -> Option<Ac
         }
         "run.resumed" if body["reason"] == "model_recovery" => return None,
         "run.resumed" => Action::new("activity", "等待结束，继续执行"),
+        "run.paused" if body["reason"] == "budget_soft" => {
+            Action::new("activity", "预算预警，已安全暂停等待恢复")
+        }
         "run.paused" => Action::new("activity", "执行已暂停，可以补充要求后继续"),
+        "board.root_stalled" => {
+            Action::new("error", "等待中的根任务已停滞").status("failed")
+        }
         "run.input_applied" => Action::new("activity", "已应用新的任务输入"),
         _ => return None,
     };

@@ -144,7 +144,7 @@ Worker 在 `ant3.db` 中原子认领 Run，记录领取者、代次和过期时�
 
 恢复时，已经写入会话的等待回执可以重建调度状态。已领取计时器但还未开始模型轮次的工作会重新排队。工具已执行且无回执的情况继续走结果未知处理。
 
-`Settings.budgets` 约束同一个 Run 跨恢复的累计预算：墙钟时间、模型轮数、工具调用数、可选 Token 上限、软阈值预警百分比和无进展看门狗间隔。累计用量记录在 `run_usage`；软阈值只记录一次 `run.budget_soft` 事件，硬上限返回 `budget_exceeded` 并保留部分结果；看门狗把长时间没有任何执行事件的运行中 Run 以 `stalled` 原因暂停，等待人工恢复。认领 Run 时优先当前运行数较少的根任务，再按等待时间和顺序选择，避免单个大根任务长期占满并发槽。
+`Settings.budgets` 约束同一个 Run 跨恢复的累计预算：墙钟时间、模型轮数、工具调用数、可选 Token 上限、软阈值预警百分比和无进展看门狗间隔。累计用量记录在 `run_usage`；首次达到软阈值时记录 `run.budget_soft` 并把运行中的 Run 以 `budget_soft` 原因暂停保存检查点（已经产出最终完成报告的 Run 仍正常完成）；操作员用 `board resume` 或提高预算后继续，同一 Run 的软暂停只触发一次，随后继续受硬上限约束。硬上限返回 `budget_exceeded` 并保留部分结果；看门狗把长时间没有任何执行事件的运行中 Run 以 `stalled` 原因暂停，等待人工恢复。认领 Run 时优先当前运行数较少的根任务，再按等待时间和顺序选择，避免单个大根任务长期占满并发槽。
 
 守护进程正常退出前会先阻止新的认领和路由，为运行中的 Run 写入 `shutdown` 暂停标记，再触发协作取消。结算时这些 Run 进入 `waiting`，等待原因为 `daemon_drain`，而不是终态 `cancelled`；下次启动后自动唤醒并用新的投递编号继续。人工暂停保留 `operator` 原因，仍需要人工恢复。
 
@@ -156,17 +156,21 @@ Worker 在 `ant3.db` 中原子认领 Run，记录领取者、代次和过期时�
 
 共享工作区的变更型 shell/ACP 命令持有工作区写屏障。文件写入按文件加锁并与该屏障互斥（冲突返回 `workspace_busy`），shell 命令会等待活动的文件写锁，避免多个 Agent 的 shell 写入与带版本校验的文件编辑静默交错。
 
+`Settings.global_budget` 提供设备级滑动窗口上限，覆盖中央模型包装器上的所有模型调用：Run 执行、摘要、压缩、路由、标题、学习提炼和推理探测。`max_tokens` 限制窗口内回传的输入加输出 Token，`max_requests` 限制请求尝试次数（包括未回传用量的调用），`window_seconds` 设置滑动窗口。每次尝试都写入 `global_model_usage`，记录用途、Token 数和是否未知用量；诊断按用途返回窗口统计。达到上限时，可执行的 Run 以 `wait.reason=model_capacity`、`capacity_reason=global_budget` 停放，并根据最早需要过期的用量计算唤醒时间；标题、学习、路由、探测等非 Run 请求返回 `global_budget_exceeded`（路由延后、标题/学习跳过）。提高上限或等待窗口过期后即可继续，原有按根任务能量语义不变。
+
 ### 配置快照、诊断与备份
 
-数据库版本 62 新增 `run_configs` 和 `checkpoint_samples`。Run 首次执行时把影响执行的配置记录为快照：角色、预设与协议、预设配置、宿主 `Settings` 及其摘要、插件启停、三角色有效权限、上下文/预算限制、工具与技能目录输入和提示目录；快照不包含模型密钥。`GET /api/v1/runs/{id}` / `ant3 runs show` 会附带 `config`。设置变化记录 `settings.changed`，插件启停记录 `plugin.activation_changed`，插件配置记录 `plugin.settings_changed`，模型服务变化记录 `model_service.changed`（只含服务 ID 与动作，不含密钥）。
+数据库版本 62 新增 `run_configs` 和 `checkpoint_samples`，版本 63 新增 `global_model_usage` 设备级模型用量账本。Run 首次执行时把影响执行的配置记录为快照：角色、预设与协议、预设配置、宿主 `Settings` 及其摘要、插件启停、三角色有效权限、上下文/预算限制、工具与技能目录输入和提示目录；快照不包含模型密钥。`GET /api/v1/runs/{id}` / `ant3 runs show` 会附带 `config`。设置变化记录 `settings.changed`，插件启停记录 `plugin.activation_changed`，插件配置记录 `plugin.settings_changed`，模型服务变化记录 `model_service.changed`（只含服务 ID 与动作，不含密钥）。
 
-新 Run 使用新配置；进行中的 Run 继续使用捕获时的执行设置。恢复时若当前配置与捕获摘要不同，记录 `run.config_drift` 并继续使用捕获设置。安全状态按交集生效：插件状态与权限均为“捕获值 AND 当前值”，因此新授予或新启用不会静默扩大旧 Run 的权限，而停用插件或撤销权限会在下一次工具装配或工具调用时生效。原生工具每次执行前都会复核，并返回明确的 `plugin_disabled` 或 `tool_permission_denied`；已经持久化的回执保持合法。
+新 Run 使用新配置；进行中的 Run 继续使用捕获时的执行设置（设备级 `global_budget` 例外，始终实时读取）。恢复时若当前配置与捕获摘要不同，记录 `run.config_drift` 并继续使用捕获设置。安全状态按交集生效：插件状态与权限均为“捕获值 AND 当前值”，因此新授予或新启用不会静默扩大旧 Run 的权限，而停用插件或撤销权限会在下一次工具装配或工具调用时生效。原生工具每次执行前都会复核，并返回明确的 `plugin_disabled` 或 `tool_permission_denied`；已经持久化的回执保持合法。
 
-`GET /api/v1/diagnostics/overview` 与 `ant3 debug overview`（`ant3 debug` 默认也包含）通过独立只读连接返回：按状态统计的 Run、最老排队/运行/等待时长、停滞 Run 与暂停原因、待唤醒、租约活跃/过期/续租失败计数、最近 500 次检查点写入的 p50/p95/最大耗时与字节数、最近 24 小时的压缩/回退/校准与插件/设置事件计数、模型尝试/Token/无用量次数、凭据认证错误计数、错误与失败类别分布、执行器/后端 profile 数量、存储与 WAL 大小、并发/预算/保留设置、脱敏的模型服务信息，以及进程内模型准入队列（各容量组在途、等待、上限、冷却）。续租失败与租约过期分别记录 `run.lease_renewal_failed`、`run.lease_expired` 并带 Run 关联信息。Harness 的压缩与 `context_calibration` trace 会通过 Observer 写成 `execution.*` 事件，供诊断统计；`/health` 仍只返回简洁的存活与存储摘要。
+`GET /api/v1/diagnostics/overview` 与 `ant3 debug overview`（`ant3 debug` 默认也包含）通过独立只读连接返回：按状态统计的 Run、最老排队/运行/等待时长、停滞 Run 与暂停原因、被标记 `board_root_stalled` 的停滞根任务、待唤醒、租约活跃/过期/续租失败计数、最近 500 次检查点写入的 p50/p95/最大耗时与字节数、最近 24 小时的压缩/回退/校准、预算、板级停滞、插件与设置事件计数、模型尝试/Token/无用量次数、凭据认证错误计数、错误与失败类别分布、执行器/后端 profile 数量、存储与 WAL 大小、并发/预算/保留设置、脱敏的模型服务信息、全局模型预算按用途的窗口统计，以及进程内模型准入队列（各容量组在途、等待、上限、冷却）。续租失败、租约过期、软预算暂停、未知用量、凭据拒绝和根任务停滞分别记录 `run.lease_renewal_failed`、`run.lease_expired`、`run.budget_soft`、`execution.usage_unknown`、`model.credential_rejected`、`board.root_stalled` 并带关联信息。Harness 的压缩与 `context_calibration` trace 会通过 Observer 写成 `execution.*` 事件，供诊断统计；`/health` 仍只返回简洁的存活与存储摘要。
 
-在线备份使用 `ant3 backup create`（或 `POST /api/v1/diagnostics/backup`）：在单个一致快照中用 `VACUUM INTO` 写入 `<data_dir>/Backups/ant3-*.db`（权限 0600），随后校验 `PRAGMA integrity_check` 与 schema 版本，并记录不含密钥的 `ops.backup_created`。`ant3 backup list` 列出备份。`ant3 backup restore <file>` 要求 daemon 已停止（会独占 `daemon.lock`），校验完整性与 schema 版本（拒绝比当前程序更新的版本），把现有 `ant3.db`、`-wal`、`-shm` 一起移入 `Backups/pre-restore-*` 保留回滚现场，再原子安装备份；重启 daemon 时旧版支持范围内的备份会按正常迁移升级。每小时维护和保留清理都会执行 `PRAGMA optimize` 与被动 WAL checkpoint。
+控制面协调循环还会检测“处于 `waiting`、没有活跃或暂停 Run、没有非终态子任务、没有待唤醒或待回答问题”的根任务，将其明确标记为 `blocked`（错误 `board_root_stalled`）并只记录一次 `board.root_stalled`，避免永久静默等待；操作员可通过普通继续入口补办。
 
-ACP 执行器在 `execution.profile` 中声明能力子集，模型队列和用量由执行器负责；ACP 不回报用量时按未知用量记录，不虚构费用。模型认证/权限错误归为非重试类，并计入诊断中的 `credential_errors`；模型服务密钥轮换事件只记录服务 ID 与动作。会话句柄恢复失败会在有检查点历史时回退新会话，取消和超时保留明确 Run 结果。远程 Worker 协议沿用同一套租约、回执和恢复契约。
+在线备份使用 `ant3 backup create`（或 `POST /api/v1/diagnostics/backup`）：在单个一致快照中用 `VACUUM INTO` 写入 `<data_dir>/Backups/ant3-*.db`（权限 0600），随后校验 `PRAGMA integrity_check` 与 schema 版本，并记录不含密钥的 `ops.backup_created`。`Settings.retention.backup_keep` 可设置创建新备份后只保留最近若干 `Backups/ant3-*.db`（0 表示全部保留）。`ant3 backup list` 列出备份。`ant3 backup restore <file>` 要求 daemon 已停止（会独占 `daemon.lock`），校验完整性与 schema 版本（拒绝比当前程序更新的版本），把现有 `ant3.db`、`-wal`、`-shm` 一起移入 `Backups/pre-restore-*` 保留回滚现场，再原子安装备份；重启 daemon 时旧版支持范围内的备份会按正常迁移升级。SQLite 备份不包含实例工作区文件或 `sharing.sqlite`，这两类内容按部署策略另行备份。每小时维护和保留清理都会执行 `PRAGMA optimize` 与被动 WAL checkpoint。
+
+ACP 执行器在 `execution.profile` 中声明能力子集，模型队列和用量由执行器负责；若执行器在 prompt 结果中返回 `inputTokens`/`outputTokens`/`cachedInputTokens` 等常见用量字段，适配器会转换为 `TokenUsage` 并计入 Run 预算与设备级模型账本（每个外部轮次记作一次 execution 尝试），否则记录 `execution.usage_unknown` 并不虚构费用，同时在设备账本记一次未知用量尝试。模型认证/权限错误归为非重试类，记录 `model.credential_rejected` 并计入诊断中的 `credential_errors`；模型服务密钥轮换事件只记录服务 ID、动作和 `api_key_changed`，不记录密钥值。会话句柄恢复失败会在有检查点历史时回退新会话，取消和超时保留明确 Run 结果。远程 Worker 协议沿用同一套租约、回执和恢复契约。
 
 根 Run 必须中断时，任务板在结算和取消在途子任务的同一事务中保存部分交付，收录已有的草稿摘录、已完成子任务结果、黑板笔记和已发布文件。模型失败前已流出的正文仍保留在会话中。
 
@@ -403,7 +407,7 @@ sequenceDiagram
 
 每次请求都使用同一条当前投影：从最近一轮向前累计 `file.read`、`file.grep`、`file.find`、`shell.run` 的回执，超过 192 KiB 后将较早的大段输出改为预览；网页回执使用稳定预览；相同载荷改为引用；发给模型的网页内容移除 digest。最近两轮工具结果、工具错误、调用参数和原始会话记录保留。请求记录不再保存投影策略开关，也不保留旧投影实现的回放兼容；存储升级会清空旧会话检查点。
 
-预算触发线、目标线、摘要上限、输出预留和保留交换数均由外部配置提供；内核校验 `0 < target_percent < trigger_percent < 100`、输出预留小于窗口且覆盖摘要上限等约束。模型适配器或宿主覆盖的只是原始窗口和输出限制，策略推导与执行仍在 [context.rs](../plugins/harnesses/ant3-harness/src/context.rs)。
+预算触发线、目标线、摘要上限、输出预留和保留交换数均由外部配置提供；内核校验 `0 < target_percent < trigger_percent < 100`、输出预留小于窗口且覆盖摘要上限等约束。`context.estimate_safety_percent`（默认 110，范围 100–200）对字节/3 估算结果做保守放大后再参与容量与压缩比较；`context_calibration` 同时记录原始估算、放大估算、安全系数、实际输入和差值。模型适配器或宿主覆盖的只是原始窗口和输出限制，策略推导与执行仍在 [context.rs](../plugins/harnesses/ant3-harness/src/context.rs)。
 
 这里的“交换单元”不是固定的一问一答：一条助手工具调用和对应的所有结果也构成一个完整边界，所以长工具循环中也可以压缩。不能把一个调用与它的结果拆开，只保留其中一半。
 

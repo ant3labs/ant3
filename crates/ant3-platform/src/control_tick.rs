@@ -55,6 +55,13 @@ impl ControlPlaneTick {
         cancel: &CancellationToken,
     ) -> PResult<()> {
         self.reconcile(store, reviewers)?;
+        for stalled in store.database().settle_stalled_roots(ant3_storage::now())? {
+            eprintln!(
+                "Board root {} marked stalled: {}",
+                stalled["task_id"].as_str().unwrap_or_default(),
+                stalled["title"].as_str().unwrap_or_default()
+            );
+        }
         if self
             .maintenance
             .is_none_or(|at| std::time::Instant::now() >= at)

@@ -12,6 +12,7 @@
 | Router | `ANT3_ROUTER_PROTOCOL`、`ANT3_ROUTER_*` | DB 管理模型服务 | 启动模型 Provider | Router 环境变量完整配置后优先，部分配置会直接报错 |
 | Managed model service | `ant3.db.model_services` | Codex `config.toml` 与 `auth.json` | `ANT3_OPENAI_*`、`ANT3_ANTHROPIC_*`、`ANT3_OPENAI_COMPATIBLE_*` | DB managed service 覆盖启动 Provider |
 | Run execution config | `ant3.db.run_configs` 首次执行快照 | 当前 `ant3.db.settings` / 插件与权限状态 | 代码默认值 | 新 Run 捕获当前值；恢复的 Run 使用捕获设置，插件/权限与当前状态取交集，配置漂移记录 `run.config_drift` |
+| Global model budget | `ant3.db.settings.global_budget` | 无 | 0（关闭）与 86400 秒窗口 | 所有模型请求实时读取当前全局上限与滑动窗口；不随 Run 快照冻结 |
 | Codex API key | `config.toml` 指定的 `env_key` 环境变量 | Codex `auth.json` 的 `OPENAI_API_KEY` | 无 | 仅凭证按 `env_key > auth.json` |
 | Search endpoint | `ANT3_SEARCH_API_URL` 或 `ANT3_SEARCH_URL` | DeepSeek 官方 endpoint | 无 | 显式环境变量优先 |
 | Search API key | `ANT3_SEARCH_API_KEY` | DB managed DeepSeek model service key | 无 | 显式环境变量优先 |
@@ -30,7 +31,7 @@
 - ACP executor 清单只保存命令、参数、继承环境变量和执行器元数据。执行器自己的认证由显式继承环境变量或执行器配置处理。
 - `ant3.db` 中的 model service API key 由 Storage 持久化，API 响应只返回受限描述，不返回明文凭证。
 - `run_configs` 快照不包含模型 API key；`plugin.settings_changed`、`model_service.changed` 与 `settings.changed` 事件只记录字段/动作和摘要，不记录密钥值。
-- `ant3 backup create` 生成的完整 SQLite 备份包含数据库中的凭据配置，因此文件权限固定为 0600、备份目录为 0700；恢复和分享备份按敏感数据管理。
+- `ant3 backup create` 生成的完整 SQLite 备份包含数据库中的凭据配置，因此文件权限固定为 0600、备份目录为 0700；恢复和分享备份按敏感数据管理。`retention.backup_keep` 只清理 `Backups/ant3-*.db` 在线备份，不删除 `pre-restore-*` 回滚现场。
 
 ## 阶段 15 接口约束
 

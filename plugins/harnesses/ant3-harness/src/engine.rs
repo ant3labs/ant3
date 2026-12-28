@@ -655,7 +655,7 @@ impl Ant {
                                     &tools,
                                     portable_history_before.unwrap_or(0),
                                 )?;
-                                let after = context::estimated_tokens(&projected)?;
+                                let after = budget.estimate(&projected)?;
                                 let previous = session.compaction.replace(comp);
                                 if let Err(error) = session.checkpoint(store, session_id).await {
                                     session.compaction = previous;
@@ -677,7 +677,7 @@ impl Ant {
                                 }
                             }
                             if !input.tools.is_empty() { return Err(Error::new("policy_tool_not_allowed")); }
-                            if context::estimated_tokens(&input)? > budget.input_limit() { return Err(Error::new("context_limit")); }
+                            if budget.estimate(&input)? > budget.input_limit() { return Err(Error::new("context_limit")); }
                             session.requests.push(session::RequestRecord {
                                 purpose:Some("compaction".into()), run_id:ctx.run_id.clone(),run_group:Some(run_group.clone()), model:model_id.clone(),
                                 system:input.system.clone(), tools:vec![], history_start:0, history_end:through,
@@ -721,7 +721,7 @@ impl Ant {
                                         Ok(proposed) => {
                                             let next = session::Session::project(&session.turns, Some(&proposed), &instructions, &tools,
                                                 portable_history_before.unwrap_or(0))?;
-                                            let after = context::estimated_tokens(&next)?;
+                                            let after = budget.estimate(&next)?;
                                             if after >= before {
                                                 (false, Some("no_progress"), None)
                                             } else {
@@ -771,7 +771,7 @@ impl Ant {
                                     &tools,
                                     portable_history_before.unwrap_or(0),
                                 )?;
-                                let after = context::estimated_tokens(&projected)?;
+                                let after = budget.estimate(&projected)?;
                                 let previous = session.compaction.replace(comp);
                                 if let Err(error) = session.checkpoint(store, session_id).await {
                                     session.compaction = previous;
@@ -864,7 +864,7 @@ impl Ant {
                 let admitted_tools = input.tools.clone();
                 live.reset();
                 live_unreported = true;
-                let estimated_input_tokens = context::estimated_tokens(&input)?;
+                let estimated_input_tokens = budget.estimate(&input)?;
                 let model_cancel = cancel.child_token();
                 let response = tokio::time::timeout(remaining, retry_model(&model_cancel, durable_model_recovery, || {
                     live.reset();
@@ -963,6 +963,8 @@ impl Ant {
                     total_cached = total_cached.zip(tokens.cached_input).map(|(total, cached)| total + cached);
                     self.trace(&ctx,"context_calibration",json!({
                         "estimated_input_tokens":estimated_input_tokens,
+                        "raw_estimated_input_tokens":context::estimated_tokens(&input)?,
+                        "safety_percent":budget.estimate_safety_percent,
                         "actual_input_tokens":tokens.input,
                         "delta_tokens":estimated_input_tokens as i64 - tokens.input as i64,
                     })).await;

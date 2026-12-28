@@ -130,6 +130,14 @@ CREATE TABLE IF NOT EXISTS checkpoint_samples(
   duration_ms INTEGER NOT NULL,
   bytes INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS global_model_usage(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  purpose TEXT NOT NULL,
+  tokens INTEGER NOT NULL DEFAULT 0,
+  unknown_usage INTEGER NOT NULL DEFAULT 0 CHECK(unknown_usage IN (0,1))
+);
+CREATE INDEX IF NOT EXISTS global_model_usage_at ON global_model_usage(at,id);
 CREATE TABLE IF NOT EXISTS fleets(id TEXT PRIMARY KEY,preset_name TEXT NOT NULL,preset_version TEXT NOT NULL,snapshot TEXT NOT NULL,mode TEXT NOT NULL,desired_count INTEGER NOT NULL,state TEXT NOT NULL,revision INTEGER NOT NULL,ttl_seconds INTEGER,created_at INTEGER NOT NULL,wandering INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS fleet_slots(fleet_id TEXT NOT NULL REFERENCES fleets(id),slot INTEGER NOT NULL,generation INTEGER NOT NULL,enabled INTEGER NOT NULL,fulfilled INTEGER NOT NULL,instance_id TEXT REFERENCES instances(id),PRIMARY KEY(fleet_id,slot));
 CREATE INDEX IF NOT EXISTS instances_fleet_state ON instances(fleet_id,state);

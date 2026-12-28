@@ -621,6 +621,72 @@ impl crate::Database {
         self.transaction(super::board_transitions::waiting_parents)
     }
 
+    /// Detect root tasks that are waiting with no executable work left:
+    /// no active Run in the tree, no non-terminal descendant, and no paused
+    /// Run awaiting external input. Such roots are marked explicitly blocked
+    /// with `board_root_stalled` and emitted once instead of waiting forever.
+    pub fn settle_stalled_roots(&self, at: i64) -> PResult<Vec<Value>> {
+        self.immediate_transaction(|tx| {
+            let roots = {
+                let mut statement = tx.prepare(
+                    "SELECT t.id,t.title FROM board_tasks t
+                     WHERE t.parent_id IS NULL AND t.state='waiting'
+                       AND NOT EXISTS (
+                         SELECT 1 FROM runs r
+                         WHERE r.id IN (
+                           SELECT run_id FROM board_members WHERE root_id=t.id AND run_id IS NOT NULL
+                           UNION
+                           SELECT run_id FROM board_tasks WHERE root_id=t.id AND run_id IS NOT NULL
+                         )
+                           AND r.state IN ('queued','running','waiting')
+                       )
+                       AND NOT EXISTS (
+                         SELECT 1 FROM run_pauses p
+                         JOIN board_members m ON m.run_id=p.run_id
+                         WHERE m.root_id=t.id
+                       )
+                       AND NOT EXISTS (
+                         SELECT 1 FROM board_tasks c
+                         WHERE c.root_id=t.id AND c.id<>t.id
+                           AND c.state NOT IN ('completed','failed','blocked','cancelled','interrupted')
+                       )
+                     ORDER BY t.created_at,t.rowid LIMIT 32",
+                )?;
+                statement
+                    .query_map([], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            let mut stalled = Vec::with_capacity(roots.len());
+            for (root, title) in roots {
+                super::board_transitions::settle(
+                    tx,
+                    &root,
+                    "blocked",
+                    Some("board_root_stalled"),
+                    at,
+                )?;
+                super::events::append_tx(
+                    tx,
+                    "board.task_settled",
+                    &root,
+                    &serde_json::json!({"state":"blocked","error":"board_root_stalled"}),
+                    at,
+                )?;
+                super::events::append_tx(
+                    tx,
+                    "board.root_stalled",
+                    &root,
+                    &serde_json::json!({"reason":"no_active_run_no_wake_or_question","title":title}),
+                    at,
+                )?;
+                stalled.push(serde_json::json!({"task_id":root,"title":title}));
+            }
+            Ok(stalled)
+        })
+    }
+
     pub fn board_child_counts(
         &self,
         parent: &str,

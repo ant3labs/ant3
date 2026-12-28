@@ -50,6 +50,9 @@ impl Store {
             mcp_catalog: Arc::default(),
         };
         ant3_plugin_host::configure_model_slots(store.max_concurrent_runs()?);
+        ant3_plugin_host::configure_global_model_budget(Some(Arc::new(
+            crate::global_budget::GlobalBudgetGuard::new(store.database().clone()),
+        )));
         store.core_status()?;
         Ok(store)
     }

@@ -44,10 +44,20 @@
 | 压缩诊断事件（批次 6） | 小上下文强制摘要失败后再确定性回退 | 通过 | Run `e3cc26aee0914d439ae04fb4c8b3f1ec` 完成输出 `compact-done`；`execution.compaction_started/failed/fallback` 各 1 条且不含完整压缩输入，`overview.events_window` 正确计数；`execution.compaction_started` 仅含 trigger/through/before/target/generations |
 | 外置执行器与凭据审计（批次 6） | ACP capability/profile、远程 Worker 契约与凭据错误分类 | 部分覆盖 | 既有 ACP 取消、超时、session/load 回退、暂停恢复和权限拒绝矩阵继续有效；`execution.profile` 记录执行器能力子集，`execution.model_attempt` 的 `authentication`/`permission` 错误计入诊断 `credential_errors` 且不自动重试，模型服务变更事件只记录 ID/动作不含密钥；远程 Worker 多执行器完整能力矩阵仍需真实验收 |
 
+| 全局模型预算（批次 7） | `global_budget.max_tokens=20`, `window_seconds=2` + 工具调用任务 | 通过 | Run `0273afd4533d4fbeb9529aa42279058f` 首次调用回传 24 Token 后第二次请求被全局预算拦截，`run.waiting` 记录 `reason=model_capacity`、`capacity_reason=global_budget` 与 `group=global_budget`；窗口过期后自动续跑完成（`run.resumed` reason `model_capacity`）；`global_model_usage` 记录 `execution` 2 次/48 Token。另以 `models test` 验证 `probe` 请求（1 次、未知用量）进入账本，`overview.global_budget.by_purpose` 可见各类用量 |
+| 软预算暂停与恢复（批次 7） | `budgets.max_rounds=4`, `soft_percent=25` + `board resume` | 通过 | Run `4983c5dd737045388d0bd1165caf4f4d` 第一轮后写入 `run.budget_soft`（`paused=true`, `pause_reason=budget_soft`）与 `run.paused(reason=budget_soft)`，状态为 `waiting` 且报告 `operator_paused=true, wait.reason=budget_soft`；`board resume` 后 `run.resumed(reason=budget_soft)` 并完成，`run_usage.soft_notified=1`，无重复软暂停 |
+| 压缩安全系数与校准（批次 7） | `context.estimate_safety_percent=150` 后执行任务 | 通过 | Run `b0d6ba354c5543c2a512973d91fffb3f` 完成；`execution.context_calibration` 记录 `raw_estimated_input_tokens=14812`、`estimated_input_tokens=22218`（150% 放大）、`safety_percent=150`、`actual_input_tokens=20`，诊断 `events_window` 正确统计 |
+| 根任务停滞收敛（批次 7） | 注入 `waiting` 根任务 `stallroot01`（无活跃 Run、无子任务、无 wake/question） | 通过 | 重启 daemon 后控制面将 `stallroot01` 置为 `blocked`、`error=board_root_stalled`，写入 `board.task_settled` 与 `board.root_stalled`；`overview.runs.stalled_roots` 和 `events_window['board.root_stalled']=1` 可见，其他正常任务不受影响 |
+| 凭据拒绝审计与分类（批次 7） | 默认模型服务指向返回 HTTP 401 的 stub | 通过 | Task `4f02021c81e34395815546312a8211c4`（Run `0c5e41d7461442abb21b92ed9dfebd1a`） 直接以 `provider_http_401` 失败且 `model_failure=authentication`，记录 `model.credential_rejected`；`overview.model_attempts_window.credential_errors=1`、`failures` 含 `authentication`；`model_service.changed` 的创建/更新记录 `api_key_changed=true` 且无密钥值 |
+| 备份保留（批次 7） | `retention.backup_keep=1`，连续执行两次 `ant3 backup create` | 通过 | 第二次备份 `pruned=["ant3-1798452180441-40d48463.db"]`，`Backups` 仅保留最新 `ant3-1798452180541-5e2ae11f.db`（schema 63，integrity ok）；`ops.backup_created` 记录 `pruned` 列表 |
+| 多根认领公平性（批次 7 复核） | 临时数据库夹具：根 A 有 2 个运行中 Run 与较旧排队 A3，根 B 只有较新排队 B1，直接调用 `Database::claim_execution` | 通过 | 首次认领返回 `run-b1`（根 B），第二次才返回 `run-a3`（根 A），验证当前运行数少的根任务优先于创建时间顺序 |
+| 旧库升级 61→63（批次 7 复核） | 临时库降级 `user_version=61` 并移除版本 62/63 新表后重启 daemon | 通过 | 启动后 `user_version=63`，`run_configs`、`checkpoint_samples`、`global_model_usage` 自动创建，预置 `migration.marker` 事件保留 |
+| ACP 用量回传与账本（批次 7） | 临时 fake ACP executor 在 prompt 结果返回 `usage:{inputTokens:10,outputTokens:5,cachedInputTokens:2}` | 通过 | Task `8b19bf256cf14ec1b1d4bdb710504b71` 的 Run `d3e87f3aba4d42d288d17b8bea424457` 完成并输出 `ACP_USAGE_OK`、`harness_backend=ant3-acp`、`usage={input:10,output:5,cached_input:2}`；`run_usage.tokens=15`，`overview.global_budget` 记录 `execution` 2 次/30 Token（含前一个同配置任务），`overview.executors_window` 统计 `executor=acp, harness_backend=ant3-acp` |
+
 ## 当前缺口
 
 - MCP 的只读 stdio 入口、外部 MCP Server 导入、`--allow-write` 的实例状态变更、Board ACP 执行和官方 Codex ACP 审查已经在当前 `main` 复核。
 - 设备连接的 HTTP Gateway、配对、撤销、Worker Connector、SSH 正反向隧道和候选路由 failover 已有真实证据。活动连接中的设备网络切换、多设备运行和跨设备 Workshop 仍未完成。
 - ACP 跨 Run、daemon 重启、Board 暂停恢复、Board 权限拒绝，以及执行器拒绝 `session/load` 后的 Board 失败结算均已有真实记录。失败任务回到 `pending` 是当前控制面的重试语义。
-- 批次 6 已补充配置快照/漂移、诊断总览、在线备份与离线恢复验证；外部 ACP 执行器与远程 Worker 的全量能力/凭据刷新矩阵仍需按具体执行器继续验收，当前只覆盖已登记的取消、超时、暂停恢复、session 回退和错误分类路径。
+- 批次 6/7 已补充配置快照/漂移、诊断总览、在线备份与离线恢复及保留、全局模型预算、软预算暂停、压缩安全系数、根任务停滞收敛和凭据拒绝验证；外部 ACP 执行器与远程 Worker 的全量能力/凭据刷新矩阵仍需按具体执行器继续验收，当前只覆盖已登记的取消、超时、暂停恢复、session 回退、用量回传可选字段与错误分类路径。
 - App 接入前需要把上述矩阵的入口和回执字段固定成公开服务契约。

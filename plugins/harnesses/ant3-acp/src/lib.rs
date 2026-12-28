@@ -259,7 +259,7 @@ impl HarnessBackend for AcpHarnessBackend {
             output: output["output"].as_str().map(str::to_owned),
             error: None,
             observations: Vec::new(),
-            usage: Value::Null,
+            usage: output["usage"].clone(),
             generation_ms: 0,
             execution_ms: None,
             metadata: output,
@@ -623,7 +623,7 @@ impl AcpSessionRunner {
             Ok(reply) => Ok(json!({
                 "executor":input.executor,"session_id":handle,
             "output":reply.text,"output_truncated":reply.truncated,"stop_reason":reply.reason,
-            "session_recreated":session_recreated
+            "session_recreated":session_recreated,"usage":reply.usage
             })),
             Err(transport::TurnError::BeforePrompt(code)) => Err(Error::new(code)),
             Err(transport::TurnError::Unknown(code)) => Err(Error::new("acp_outcome_unknown")

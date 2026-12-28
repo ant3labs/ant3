@@ -355,7 +355,11 @@ impl Store {
         self.record(
             "model_service.changed",
             &id,
-            json!({"action":if input.id.is_some() {"updated"} else {"created"},"protocol":protocol}),
+            json!({
+                "action": if input.id.is_some() {"updated"} else {"created"},
+                "protocol": protocol,
+                "api_key_changed": input.api_key.is_some(),
+            }),
         )?;
         Ok(())
     }

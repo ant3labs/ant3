@@ -45,6 +45,7 @@ pub struct Settings {
     pub ant_permissions: AntPermissions,
     pub context: ant3_plugin_api::model::ContextSettings,
     pub budgets: ant3_plugin_api::model::RunBudgetSettings,
+    pub global_budget: ant3_plugin_api::model::GlobalBudgetSettings,
     pub retention: RetentionSettings,
 }
 
@@ -72,6 +73,7 @@ impl Default for Settings {
             },
             context: ant3_plugin_api::model::ContextSettings::default(),
             budgets: ant3_plugin_api::model::RunBudgetSettings::default(),
+            global_budget: ant3_plugin_api::model::GlobalBudgetSettings::default(),
             retention: RetentionSettings::default(),
         }
     }
@@ -86,6 +88,8 @@ pub struct RetentionSettings {
     pub terminal_session_days: i64,
     /// Database size warning threshold in bytes. Zero disables the flag.
     pub database_warn_bytes: i64,
+    /// Number of online database backups to keep. Zero keeps all backups.
+    pub backup_keep: i64,
 }
 
 impl Default for RetentionSettings {
@@ -94,6 +98,7 @@ impl Default for RetentionSettings {
             stream_event_days: 0,
             terminal_session_days: 0,
             database_warn_bytes: 1024 * 1024 * 1024,
+            backup_keep: 0,
         }
     }
 }
@@ -246,6 +251,7 @@ impl Settings {
                 "ant_permissions" => settings.ant_permissions = serde_json::from_str(body)?,
                 "context" => settings.context = serde_json::from_str(body)?,
                 "budgets" => settings.budgets = serde_json::from_str(body)?,
+                "global_budget" => settings.global_budget = serde_json::from_str(body)?,
                 "retention" => settings.retention = serde_json::from_str(body)?,
                 _ => {}
             }
@@ -278,6 +284,7 @@ impl Settings {
             ),
             ("context", serde_json::to_value(&self.context)?),
             ("budgets", serde_json::to_value(&self.budgets)?),
+            ("global_budget", serde_json::to_value(&self.global_budget)?),
             ("retention", serde_json::to_value(&self.retention)?),
         ]
         .into_iter()
@@ -299,6 +306,9 @@ impl Settings {
             .map_err(|_| fault(400, "invalid_context_settings"))?;
         if !self.budgets.validate() {
             return Err(fault(400, "invalid_budget_settings"));
+        }
+        if !self.global_budget.validate() {
+            return Err(fault(400, "invalid_global_budget_settings"));
         }
         self.collaboration_preferences.validate()?;
         if self.acp_default_models.iter().any(|(executor, model)| {
@@ -345,6 +355,7 @@ impl Settings {
         if !(0..=3650).contains(&r.stream_event_days)
             || !(0..=3650).contains(&r.terminal_session_days)
             || !(0..=1_000_000_000_000).contains(&r.database_warn_bytes)
+            || !(0..=1000).contains(&r.backup_keep)
         {
             return Err(fault(400, "invalid_settings"));
         }
@@ -365,6 +376,7 @@ impl Settings {
             "ant_permissions": self.ant_permissions,
             "context": self.context,
             "budgets": self.budgets,
+            "global_budget": self.global_budget,
             "retention": self.retention,
         })
     }

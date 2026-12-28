@@ -38,15 +38,20 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 | context.summary_tokens | 8192 | 单次摘要输出上限，不超过输出预留。 |
 | context.output_reserve_tokens | 8192 | 模型未配置 `max_output_tokens` 时的输出预留，受触发线约束。 |
 | context.keep_recent_exchanges | 2 | 最近保留不摘要的完整交换单元数量。 |
+| context.estimate_safety_percent | 110 | 100–200；对字节/3 Token 估算值应用的保守安全系数，用于容量与压缩判断。 |
 | budgets.wall_clock_seconds | 86400 | 0–31536000 秒；单 Run 从首次执行开始的墙钟上限，0 关闭。 |
 | budgets.max_rounds | 2048 | 0–1000000；单 Run 跨恢复累计的模型轮数上限，0 关闭。 |
 | budgets.max_tool_calls | 8192 | 0–10000000；单 Run 跨恢复累计的工具调用上限，0 关闭。 |
 | budgets.max_tokens | 0 | 0–1000000000000；单 Run 跨恢复累计的输入加输出 Token 上限，0 关闭。 |
 | budgets.no_progress_seconds | 900 | 0–86400 秒；运行中的 Run 超过该时间没有任何执行事件时暂停等待人工恢复，0 关闭。 |
-| budgets.soft_percent | 80 | 1–99；累计用量达到各限制的该百分比时记录一次 `run.budget_soft` 事件。 |
+| budgets.soft_percent | 80 | 1–99；累计用量达到各限制的该百分比时记录一次 `run.budget_soft` 并以 `budget_soft` 原因暂停运行中的 Run（每 Run 一次），操作员恢复后继续到硬上限。 |
+| global_budget.max_tokens | 0 | 0–1000000000000000；设备级时间窗口内所有模型请求的输入加输出 Token 上限，0 关闭。 |
+| global_budget.max_requests | 0 | 0–100000000；设备级时间窗口内所有模型请求尝试上限（含未回传用量），0 关闭。 |
+| global_budget.window_seconds | 86400 | 1–31536000；全局模型预算滑动窗口长度。 |
 | retention.stream_event_days | 0 | 0–3650 天；0 表示永久保留。大于 0 时清理已终态 Run 超过该天数的 `execution.text_delta` 流式片段。 |
 | retention.terminal_session_days | 0 | 0–3650 天；0 表示永久保留。大于 0 时清理已终止实例超过该天数的会话日志。 |
 | retention.database_warn_bytes | 1073741824 | 0–1000000000000 字节；数据库与 WAL 超过该值时 `/health` 的存储统计标记 `over_warn_bytes`，0 关闭告警。 |
+| retention.backup_keep | 0 | 0–1000；创建新在线备份后只保留最近该数量的 `Backups/ant3-*.db`，0 表示全部保留。 |
 
 **配置变更只影响新 Run。** 已开始的 Run 使用首次执行捕获的 `Settings`、上下文/预算限制和工具策略快照；恢复时若当前配置变化，会记录 `run.config_drift` 并继续使用捕获设置。插件停用与权限撤销例外地立即参与交集生效，并在下一次工具调用返回明确的 `plugin_disabled` 或 `tool_permission_denied`。`settings.changed`、`plugin.activation_changed`、`plugin.settings_changed`、`model_service.changed` 记录配置变化，不记录密钥值。
 
@@ -121,7 +126,7 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 
 数据库版本 56 清理旧会话检查点和运行态数据（sessions、runs、instances、任务板、事件、消息、工作区版本记录等），以移除旧上下文投影格式且不保留回放兼容；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。
 
-数据库版本 57 增加 `session_headers` / `session_events` 增量会话日志和 `events(kind, at)` 索引。版本 58 清理旧会话、运行态和任务历史并移除旧 `sessions` 表，不保留旧会话兼容；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。保留清理按小批次执行，清理后运行 `PRAGMA optimize` 与被动 WAL checkpoint；`/health` 通过独立只读连接返回数据库、WAL、会话与事件计数和大小告警状态，默认关闭清理。版本 59 为 `run_pauses` 增加 `reason`：人工暂停为 `operator`，守护进程正常退出时的排空暂停为 `shutdown`；重启后自动恢复 `daemon_drain` 等待，强制崩溃后无未回执派发的 Run 以 `crash_recovery` 续跑。版本 60 增加 `tool_effects` 工具副作用账本，记录每次非只读调用的声明策略、参数摘要、状态与结果摘要，用于崩溃恢复时核对已提交副作用和区分只读/幂等工具的安全重试。版本 61 增加 `run_usage` 累计预算用量表和 `events(subject, at)` 索引；调度器按预算限制模型轮数、工具调用、Token 与墙钟，并在无执行进展时暂停 Run。版本 62 增加 `run_configs` 每个 Run 的宿主配置快照和 `checkpoint_samples` 有界检查点写入采样；首次执行记录配置摘要，恢复时比较漂移，安全权限/插件状态按捕获值与当前值取交集，并支持 `/api/v1/diagnostics/overview`、`ant3 debug overview` 以及 `ant3 backup create/list/restore` 在线备份与离线恢复。
+数据库版本 57 增加 `session_headers` / `session_events` 增量会话日志和 `events(kind, at)` 索引。版本 58 清理旧会话、运行态和任务历史并移除旧 `sessions` 表，不保留旧会话兼容；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。保留清理按小批次执行，清理后运行 `PRAGMA optimize` 与被动 WAL checkpoint；`/health` 通过独立只读连接返回数据库、WAL、会话与事件计数和大小告警状态，默认关闭清理。版本 59 为 `run_pauses` 增加 `reason`：人工暂停为 `operator`，守护进程正常退出时的排空暂停为 `shutdown`；重启后自动恢复 `daemon_drain` 等待，强制崩溃后无未回执派发的 Run 以 `crash_recovery` 续跑。版本 60 增加 `tool_effects` 工具副作用账本，记录每次非只读调用的声明策略、参数摘要、状态与结果摘要，用于崩溃恢复时核对已提交副作用和区分只读/幂等工具的安全重试。版本 61 增加 `run_usage` 累计预算用量表和 `events(subject, at)` 索引；调度器按预算限制模型轮数、工具调用、Token 与墙钟，并在无执行进展时暂停 Run。版本 62 增加 `run_configs` 每个 Run 的宿主配置快照和 `checkpoint_samples` 有界检查点写入采样；首次执行记录配置摘要，恢复时比较漂移，安全权限/插件状态按捕获值与当前值取交集，并支持 `/api/v1/diagnostics/overview`、`ant3 debug overview` 以及 `ant3 backup create/list/restore` 在线备份与离线恢复。版本 63 增加 `global_model_usage` 设备级模型用量账本，配合 `global_budget.*` 滑动窗口限制全部模型请求；同时加入压缩估算安全系数、软预算暂停、根任务停滞检测与备份保留数量。
 
 调参后对照 swarm.self_selected、board.trace_deposited、research.demand 事件。OpenObserve 可查 ant3.knowledge.recall.hits、ant3.knowledge.write.items、ant3.research.demand.offers、ant3.web.relevant_results、ant3.web.attempts。零命中和未发起检索分开看。监控只为这些字段添加计数，不把整条记忆写入新属性。
 

@@ -687,17 +687,21 @@ impl Store {
             || reached(usage.tokens, budgets.max_tokens)
             || (budgets.wall_clock_seconds > 0 && elapsed_ms * 100 >= wall_ms * percent)
         {
-            self.database().mark_run_soft_notified(run, now)?;
-            self.record(
-                "run.budget_soft",
-                run,
-                serde_json::json!({
-                    "rounds": usage.rounds,
-                    "tool_calls": usage.tool_calls,
-                    "tokens": usage.tokens,
-                    "elapsed_ms": elapsed_ms,
-                }),
-            )?;
+            let first = self.database().mark_run_soft_notified(run, now, true)?;
+            if first {
+                self.record(
+                    "run.budget_soft",
+                    run,
+                    serde_json::json!({
+                        "rounds": usage.rounds,
+                        "tool_calls": usage.tool_calls,
+                        "tokens": usage.tokens,
+                        "elapsed_ms": elapsed_ms,
+                        "paused": true,
+                        "pause_reason": "budget_soft",
+                    }),
+                )?;
+            }
         }
         Ok(())
     }

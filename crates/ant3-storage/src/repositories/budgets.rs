@@ -72,14 +72,35 @@ impl crate::Database {
         })
     }
 
-    pub fn mark_run_soft_notified(&self, run: &str, at: i64) -> PResult<()> {
+    /// Mark the one-time soft budget crossing. When `pause` is true, an active
+    /// Run also receives a `budget_soft` pause so the Worker stops at a
+    /// checkpoint instead of silently continuing past the warning line.
+    pub fn mark_run_soft_notified(&self, run: &str, at: i64, pause: bool) -> PResult<bool> {
         self.immediate_transaction(|tx| {
+            let already: Option<i64> = tx
+                .query_row(
+                    "SELECT soft_notified FROM run_usage WHERE run_id=?",
+                    [run],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if already == Some(1) {
+                return Ok(false);
+            }
             tx.execute(
                 "INSERT INTO run_usage(run_id,soft_notified,updated_at) VALUES(?1,1,?2)
                  ON CONFLICT(run_id) DO UPDATE SET soft_notified=1,updated_at=excluded.updated_at",
                 params![run, at],
             )?;
-            Ok(())
+            if pause {
+                tx.execute(
+                    "INSERT OR IGNORE INTO run_pauses(run_id,reason)
+                     SELECT id,'budget_soft' FROM runs
+                     WHERE id=? AND state='running' AND cancel_requested=0",
+                    [run],
+                )?;
+            }
+            Ok(true)
         })
     }
 

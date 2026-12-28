@@ -94,7 +94,7 @@ pub fn resume_run_for_task(tx: &Transaction<'_>, task: &str, run: &str, at: i64)
         "UPDATE run_waits SET wake_at=?3 WHERE run_id=?2 AND EXISTS(
            SELECT 1 FROM board_tasks t JOIN runs r ON r.id=t.run_id
            WHERE t.id=?1 AND r.id=run_waits.run_id AND r.state='waiting' AND r.cancel_requested=0
-             AND ((wake_at IS NULL AND EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id AND p.reason IN ('operator','stalled')))
+             AND ((wake_at IS NULL AND EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id AND p.reason IN ('operator','stalled','budget_soft')))
                OR (wake_at>?3 AND json_extract(r.report,'$.wait.reason')='model_recovery')))",
         params![task, run, at],
     )?;
@@ -128,7 +128,7 @@ fn wake_operator_input_recipients(
          JOIN run_input_cursors c ON c.run_id=r.id
          WHERE m.root_id=?1 AND (?2 IS NULL OR r.id=?2) AND r.state IN ('running','waiting')
            AND r.cancel_requested=0 AND c.closed=0
-           AND (EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id AND p.reason IN ('operator','stalled'))
+           AND (EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id AND p.reason IN ('operator','stalled','budget_soft'))
              OR (r.state='waiting' AND json_extract(r.report,'$.wait.reason')='model_recovery'))
          ON CONFLICT(run_id) DO UPDATE SET wake_at=excluded.wake_at
            WHERE run_waits.wake_at IS NULL OR run_waits.wake_at>excluded.wake_at
