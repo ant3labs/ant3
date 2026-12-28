@@ -81,8 +81,8 @@ pub fn close_approval(tx: &Transaction<'_>, run: &str, id: &str) -> PResult<bool
 
 pub fn pause_run_for_task(tx: &Transaction<'_>, task: &str, run: &str) -> PResult<usize> {
     Ok(tx.execute(
-        "INSERT OR IGNORE INTO run_pauses(run_id)
-         SELECT r.id FROM board_tasks t JOIN runs r ON r.id=t.run_id
+        "INSERT OR IGNORE INTO run_pauses(run_id,reason)
+         SELECT r.id,'operator' FROM board_tasks t JOIN runs r ON r.id=t.run_id
          JOIN run_input_cursors c ON c.run_id=r.id
          WHERE t.id=? AND r.id=? AND r.state='running' AND r.cancel_requested=0 AND c.closed=0",
         params![task, run],
@@ -94,7 +94,7 @@ pub fn resume_run_for_task(tx: &Transaction<'_>, task: &str, run: &str, at: i64)
         "UPDATE run_waits SET wake_at=?3 WHERE run_id=?2 AND EXISTS(
            SELECT 1 FROM board_tasks t JOIN runs r ON r.id=t.run_id
            WHERE t.id=?1 AND r.id=run_waits.run_id AND r.state='waiting' AND r.cancel_requested=0
-             AND ((wake_at IS NULL AND EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id))
+             AND ((wake_at IS NULL AND EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id AND p.reason='operator'))
                OR (wake_at>?3 AND json_extract(r.report,'$.wait.reason')='model_recovery')))",
         params![task, run, at],
     )?;
@@ -128,7 +128,7 @@ fn wake_operator_input_recipients(
          JOIN run_input_cursors c ON c.run_id=r.id
          WHERE m.root_id=?1 AND (?2 IS NULL OR r.id=?2) AND r.state IN ('running','waiting')
            AND r.cancel_requested=0 AND c.closed=0
-           AND (EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id)
+           AND (EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id AND p.reason='operator')
              OR (r.state='waiting' AND json_extract(r.report,'$.wait.reason')='model_recovery'))
          ON CONFLICT(run_id) DO UPDATE SET wake_at=excluded.wake_at
            WHERE run_waits.wake_at IS NULL OR run_waits.wake_at>excluded.wake_at
@@ -896,6 +896,35 @@ impl crate::Database {
 
     pub fn run_should_stop(&self, run: &str) -> PResult<bool> {
         self.transaction(|tx| run_should_stop(tx, run))
+    }
+
+    pub fn drain_active_runs_for_shutdown(&self, at: i64) -> PResult<usize> {
+        self.immediate_transaction(|tx| {
+            let runs = {
+                let mut statement = tx.prepare(
+                    "SELECT r.id FROM runs r
+                     WHERE r.state='running' AND r.cancel_requested=0
+                       AND NOT EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id)",
+                )?;
+                statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            for run in &runs {
+                tx.execute(
+                    "INSERT OR IGNORE INTO run_pauses(run_id,reason) VALUES(?,'shutdown')",
+                    [run],
+                )?;
+                crate::repositories::events::append_tx(
+                    tx,
+                    "run.shutdown_drain",
+                    run,
+                    &serde_json::json!({"reason":"daemon_shutdown"}),
+                    at,
+                )?;
+            }
+            Ok(runs.len())
+        })
     }
 
     pub fn resuming_user_answer(&self, agent: &str) -> PResult<bool> {

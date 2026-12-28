@@ -41,4 +41,7 @@ impl Store {
     pub fn active_sessions(&self) -> PResult<Vec<String>> {
         self.database().active_sessions()
     }
+    pub fn drain_active_runs_for_shutdown(&self) -> PResult<usize> {
+        self.database().drain_active_runs_for_shutdown(now())
+    }
 }

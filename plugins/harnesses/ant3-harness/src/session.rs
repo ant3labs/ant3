@@ -544,8 +544,10 @@ impl Session {
     }
 
     /// Complete protocol pairs without pretending an interrupted tool succeeded.
-    /// A persisted tool-start with no result is uncertain, never replayed here.
+    /// Undispatched calls are marked not started; a persisted tool-start with
+    /// no result remains uncertain and is never replayed here.
     pub(crate) fn settle_pending(&mut self, code: &str) {
+        let safe = code == "interrupted_before_dispatch";
         let mut pending: BTreeMap<String, Call> = BTreeMap::new();
         for turn in &self.turns {
             match turn {
@@ -564,11 +566,43 @@ impl Session {
         }
         if !pending.is_empty() {
             self.turns.push(Turn::Tools(pending.into_values().map(|call| {
-                let output = ToolOutput { changed: false, content: json!({"error":code,"message":"No durable result is available. Inspect the destination before attempting this operation again; it may already have taken effect."}) };
-                let receipt = ToolReceipt::from_output(&output, ToolExecution::Unknown, true, &ToolProgress::default(), None);
+                let (output, execution) = if safe {
+                    (
+                        ToolOutput {
+                            changed: false,
+                            content: json!({"error":code,"message":"This tool call did not start. Retry it only if it is still needed."}),
+                        },
+                        ToolExecution::NotStarted,
+                    )
+                } else {
+                    (
+                        ToolOutput {
+                            changed: false,
+                            content: json!({"error":code,"message":"No durable result is available. Inspect the destination before attempting this operation again; it may already have taken effect."}),
+                        },
+                        ToolExecution::Unknown,
+                    )
+                };
+                let receipt = ToolReceipt::from_output(&output, execution, true, &ToolProgress::default(), None);
                 Observation { call, output, receipt: Some(receipt) }
             }).collect()));
         }
+    }
+
+    fn unresolved_dispatch(&self, run: &str) -> bool {
+        let mut receipts = BTreeSet::new();
+        for turn in self.turns.iter().skip(self.active_start) {
+            if let Turn::Tools(items) = turn {
+                for item in items {
+                    receipts.insert(item.call.id.as_str());
+                }
+            }
+        }
+        self.dispatches.iter().any(|dispatch| {
+            dispatch.run_id == run
+                && dispatch.denied.is_none()
+                && !receipts.contains(dispatch.effective.id.as_str())
+        })
     }
 }
 
@@ -584,7 +618,8 @@ pub async fn recover_interrupted(store: &dyn SessionStore, id: &str, run: &str) 
     recover_interrupted_with(store, id, run, false).await
 }
 
-/// Settle a lost turn as safe to continue only when no tool dispatch was saved.
+/// Settle a lost turn as safe to continue only when every tool dispatch from
+/// this run has a durable receipt (or was rejected before execution).
 pub async fn recover_before_dispatch(store: &dyn SessionStore, id: &str, run: &str) -> Result<()> {
     recover_interrupted_with(store, id, run, true).await
 }
@@ -600,12 +635,7 @@ async fn recover_interrupted_with(
     if session.active_run.as_deref() != Some(run) {
         return Err(Error::new("session_conflict"));
     }
-    let error = if retry_safe
-        && !session
-            .dispatches
-            .iter()
-            .any(|dispatch| dispatch.run_id == run)
-    {
+    let error = if retry_safe && !session.unresolved_dispatch(run) {
         "interrupted_before_dispatch"
     } else {
         "interrupted_outcome_unknown"

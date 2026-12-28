@@ -1,6 +1,6 @@
 //! Atomic run settlement commands.
 
-use super::state::{finish_context_tx, paused_tx, resume_count_tx, set_waiting_tx};
+use super::state::{finish_context_tx, pause_reason_tx, resume_count_tx, set_waiting_tx};
 use crate::PResult;
 use ant3_plugin_api::model::{CapacityWait, FailureKind};
 use serde_json::{Value, json};
@@ -27,7 +27,9 @@ pub fn finish_run_tx(
     } else {
         report
     };
-    let pause_requested = paused_tx(tx, run)?;
+    let pause_reason = pause_reason_tx(tx, run)?;
+    let pause_requested = pause_reason.is_some();
+    let shutdown_drain = pause_reason.as_deref() == Some("shutdown");
     let checkpoint = report["metadata"]["model_retry_checkpoint"] == true;
     let capacity_checkpoint = checkpoint && report["error"]["code"] == CapacityWait::ERROR_CODE;
     let recovery_kind = checkpoint
@@ -63,7 +65,7 @@ pub fn finish_run_tx(
         && !cancelled
         && !outcome_unknown(&report)
         && !unconfirmed_effects
-        && (state == "completed"
+        && ((!shutdown_drain && state == "completed")
             || report["error"]["code"] == "cancelled"
             || capacity_checkpoint
             || recovery_kind.is_some())
@@ -73,18 +75,27 @@ pub fn finish_run_tx(
             fields.remove("wait");
             fields.remove("question");
         }
-        report["operator_paused"] = json!(true);
-        let wake_at = tx.query_row(
+        let mut wake_at = tx.query_row(
             "SELECT (SELECT wake_at FROM run_waits WHERE run_id=?1)",
             [run],
             |row| row.get(0),
         )?;
+        if shutdown_drain {
+            report["daemon_drain"] = json!(true);
+            report["wait"] = json!({"reason":"daemon_drain"});
+            wake_at = None;
+        } else {
+            report["operator_paused"] = json!(true);
+        }
         set_waiting_tx(tx, run, &report, wake_at)?;
         crate::repositories::events::append_tx(
             tx,
             "run.paused",
             run,
-            &json!({"instance_id":agent}),
+            &json!({
+                "instance_id":agent,
+                "reason":pause_reason.as_deref().unwrap_or("operator")
+            }),
             at,
         )?;
         return Ok(());

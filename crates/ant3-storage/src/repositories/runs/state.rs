@@ -151,7 +151,8 @@ pub fn cancel_allowed_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
 
 pub fn bump_resume_tx(tx: &Transaction<'_>, run: &str) -> PResult<()> {
     tx.execute(
-        "UPDATE run_waits SET resume_count=resume_count+1 WHERE run_id=?",
+        "INSERT INTO run_waits(run_id,resume_count,wake_at) VALUES(?1,1,NULL)
+         ON CONFLICT(run_id) DO UPDATE SET resume_count=run_waits.resume_count+1,wake_at=NULL",
         [run],
     )?;
     Ok(())
@@ -231,12 +232,18 @@ pub fn run_finish_context_tx(
         .optional()?)
 }
 
+pub fn pause_reason_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
+    Ok(tx
+        .query_row(
+            "SELECT reason FROM run_pauses WHERE run_id=?",
+            [run],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 pub fn paused_tx(tx: &Transaction<'_>, run: &str) -> PResult<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM run_pauses WHERE run_id=?)",
-        [run],
-        |row| row.get(0),
-    )?)
+    Ok(pause_reason_tx(tx, run)?.is_some())
 }
 
 pub fn resume_count_tx(tx: &Transaction<'_>, run: &str) -> PResult<u32> {

@@ -415,10 +415,23 @@ pub async fn start_with_desktop_preferences(
         .layer(axum::Extension(shutdown.clone()));
     let stopped = shutdown.clone();
     let cancel_on_exit = shutdown.clone().drop_guard();
+    let shutdown_store = store.clone();
+    let shutdown_gate = work_gate.clone();
     let task = tokio::spawn(async move {
         let _cancel_on_exit = cancel_on_exit;
-        let server_result =
-            serve_until_worker_stops(listener, app, stop, shutdown, worker_stop, worker).await;
+        let server_result = serve_until_worker_stops(
+            listener,
+            app,
+            stop,
+            shutdown,
+            worker_stop,
+            worker,
+            ShutdownDrain {
+                store: shutdown_store,
+                work_gate: shutdown_gate,
+            },
+        )
+        .await;
         eprintln!("Daemon shutdown: waiting for control plane");
         control
             .await
@@ -442,6 +455,23 @@ pub async fn start_with_desktop_preferences(
     })
 }
 
+struct ShutdownDrain {
+    store: Store,
+    work_gate: WorkGate,
+}
+
+async fn begin_shutdown_drain(drain: &ShutdownDrain) -> Option<OwnedRwLockWriteGuard<()>> {
+    let guard = tokio::time::timeout(Duration::from_secs(5), drain.work_gate.clone().write_owned())
+        .await
+        .ok();
+    match drain.store.drain_active_runs_for_shutdown() {
+        Ok(0) => {}
+        Ok(count) => eprintln!("Daemon shutdown: parking {count} active run(s)"),
+        Err(error) => eprintln!("Cannot mark active runs for shutdown drain: {error}"),
+    }
+    guard
+}
+
 async fn serve_until_worker_stops(
     listener: tokio::net::TcpListener,
     app: axum::Router,
@@ -449,11 +479,20 @@ async fn serve_until_worker_stops(
     shutdown: CancellationToken,
     worker_stop: CancellationToken,
     mut worker: JoinHandle<()>,
+    drain: ShutdownDrain,
 ) -> crate::ServerResult<()> {
     let stop_token = shutdown.clone();
+    let signal_drain = ShutdownDrain {
+        store: drain.store.clone(),
+        work_gate: drain.work_gate.clone(),
+    };
     let signal = async move {
         tokio::select! {
-            _ = stop => stop_token.cancel(),
+            _ = stop => {
+                let guard = begin_shutdown_drain(&signal_drain).await;
+                stop_token.cancel();
+                drop(guard);
+            }
             _ = stop_token.cancelled() => {}
         }
     };
@@ -465,13 +504,23 @@ async fn serve_until_worker_stops(
         result = &mut worker => Some(result),
         _ = worker_stop.cancelled() => None,
         result = &mut server => {
-            shutdown.cancel();
+            if !shutdown.is_cancelled() {
+                let guard = begin_shutdown_drain(&drain).await;
+                shutdown.cancel();
+                drop(guard);
+            } else {
+                shutdown.cancel();
+            }
             worker.await?;
             return result.map_err(Into::into);
         }
     };
     let failed = !shutdown.is_cancelled();
-    shutdown.cancel();
+    if !shutdown.is_cancelled() {
+        let guard = begin_shutdown_drain(&drain).await;
+        shutdown.cancel();
+        drop(guard);
+    }
     eprintln!("Daemon shutdown: draining HTTP and worker");
     let (server_result, worker_result) = tokio::join!(
         tokio::time::timeout(Duration::from_secs(8), server),

@@ -77,6 +77,8 @@ CLI 共用 `--port`、`--data-dir` 配置，输出 JSON：
 
 通过 `ant3 mcp serve --allow-write` 启用 Operator MCP 的 `operator.board.publish`。发布回执给出任务 ID，后续可用 `operator.event.list` 查看调度事件、用 `operator.run.read` 查看具体 Run，或通过上面的 CLI 与 HTTP 查询任务。
 
+`board pause` 使用 `operator` 暂停原因，暂停后的 Run 进入等待并保留会话，重启后仍等待人工 `board resume`。守护进程正常退出使用独立的 `shutdown` 排空原因，不视为人工暂停：运行中的 Run 保存当前会话并以 `daemon_drain` 等待，重启后自动续跑。进程崩溃后的安全续跑依据当前执行尝试是否存在未回执的工具派发；仍有未知副作用的 Run 保持 `interrupted` 等待检查。
+
 请求示例见 [board-task.json](../crates/ant3-cli/examples/board-task.json)：
 
 ```json

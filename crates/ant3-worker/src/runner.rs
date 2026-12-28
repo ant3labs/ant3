@@ -1164,6 +1164,13 @@ pub(super) async fn execute(
         json!(
             "The user answered your question. Continue the same task with the answer and the recorded tool results."
         )
+    } else if matches!(
+        work["wait_reason"].as_str(),
+        Some("daemon_drain" | "crash_recovery")
+    ) {
+        json!(
+            "The previous execution stopped during a restart or planned shutdown. Continue the same task from its recorded tool results. Check any operation with an uncertain outcome before retrying; do not repeat effects that already have receipts."
+        )
     } else if work["wait_reason"] == "model_capacity" {
         json!("Continue from the saved model step.")
     } else if work["wait_reason"] == "model_recovery" {
