@@ -23,6 +23,7 @@
 
 ## 已明确暂缓
 
+- [ ] **隔离工作区方案 B（本轮明确排除）**：单个 daemon 下的工作区按设计共享，协作依赖同一份文件视图、版本历史、产物发布和 `workspaces` API；当前通过工作区写屏障、文件锁与冲突错误防止静默覆盖。按任务树物理隔离会改变成员文件可见性、发布路径和客户端接口，需要独立设计和迁移，不纳入本轮长跑稳定性硬化。
 - [ ] 远程动态插件下载、插件进程池、分阶段发布和远程 MCP/HTTP 工具加载。
 - [ ] 多控制面高可用、Raft 选主和跨主机数据库一致性。
 - [ ] 用固定角色流水线替代 Agent 自主判断。该方向不符合当前 Agent 设计约束。
@@ -40,4 +41,4 @@
 
 ## 已完成并从路线图移除的工作
 
-运行诊断总览（`ant3 debug overview` / `/api/v1/diagnostics/overview`）、在线一致备份与停机恢复及保留数量（`ant3 backup`）、每小时 WAL/统计维护、按 Run 配置快照与漂移记录、设备级全局模型 Token/请求预算、预算软暂停、根任务停滞收敛、压缩估算安全系数和凭据拒绝审计已完成并验证。Plugin API/Host、Storage SQL 边界、HarnessBackend、ACP 统一入口、工具插件目录、ModelBackend、Core 编排插件、Core 可停用、Link 收窄、移除 `ant3-domain`、预制插件目录整理和服务端/Platform/Worker 第一轮边界迁移均保留在阶段报告中，不再重复列为待办。
+运行诊断总览（`ant3 debug overview` / `/api/v1/diagnostics/overview`）、在线一致备份与停机恢复（`ant3 backup`，含工作区/旧版共享文件快照、保留数量与回滚现场）、每小时 WAL/统计维护、按 Run 配置快照与漂移记录、设备级全局模型 Token/请求预算、预算软暂停、根任务停滞收敛、压缩估算安全系数和凭据拒绝审计已完成并验证。Plugin API/Host、Storage SQL 边界、HarnessBackend、ACP 统一入口、工具插件目录、ModelBackend、Core 编排插件、Core 可停用、Link 收窄、移除 `ant3-domain`、预制插件目录整理和服务端/Platform/Worker 第一轮边界迁移均保留在阶段报告中，不再重复列为待办。

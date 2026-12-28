@@ -268,8 +268,8 @@ pub(super) async fn service(
             &key,
         )?,
         Operation::Finish { lease, outcome } => {
-            let (state, report) = match outcome {
-                Outcome::Observation { text, facts } => {
+            let (state, mut report, usage) = match outcome {
+                Outcome::Observation { text, facts, usage } => {
                     if member.is_none()
                         || text.trim().is_empty()
                         || text.len() > OUTPUT_BYTES
@@ -280,17 +280,45 @@ pub(super) async fn service(
                     (
                         "completed",
                         json!({"output":text,"runtime_sample":facts,"source":worker}),
+                        usage,
                     )
                 }
-                Outcome::Answer { text }
+                Outcome::Answer { text, usage }
                     if !text.trim().is_empty() && text.len() <= OUTPUT_BYTES =>
                 {
-                    ("completed", json!({"output":text}))
+                    ("completed", json!({"output":text}), usage)
                 }
                 Outcome::Answer { .. } => return Err(fault(400, "invalid_worker_output")),
-                Outcome::Failed => ("failed", json!({"error":{"code":"remote_worker_failed"}})),
-                Outcome::Cancelled => ("cancelled", json!({"error":{"code":"cancelled"}})),
+                Outcome::Failed { usage } => (
+                    "failed",
+                    json!({"error":{"code":"remote_worker_failed"}}),
+                    usage,
+                ),
+                Outcome::Cancelled { usage } => (
+                    "cancelled",
+                    json!({"error":{"code":"cancelled"}}),
+                    usage,
+                ),
             };
+            if let Some(usage) = usage.as_ref() {
+                store.record_external_run_usage(
+                    &lease.run_id,
+                    usage.input,
+                    usage.output,
+                    usage.cached_input,
+                )?;
+                report["usage"] = json!(usage);
+            } else {
+                store.for_execution(lease.clone()).record(
+                    "execution.usage_unknown",
+                    &lease.run_id,
+                    json!({"executor":"remote","worker_id":worker,"reason":"executor_did_not_report_usage"}),
+                )?;
+            }
+            ant3_plugin_host::record_external_model_usage(
+                ant3_plugin_api::model::ModelPurpose::Execution,
+                usage.as_ref(),
+            );
             store.finish_remote_dispatch(&lease, state, report)?;
             json!({})
         }

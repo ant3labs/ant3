@@ -10,6 +10,7 @@ use ant3::{
     ToolReceipt,
 };
 use ant3_plugin_api::lease::RunLease;
+use ant3_plugin_api::model::TokenUsage;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{error::Error, sync::Arc, time::Duration};
@@ -79,10 +80,39 @@ pub enum Operation {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Outcome {
-    Answer { text: String },
-    Observation { text: String, facts: Value },
-    Failed,
-    Cancelled,
+    Answer {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<TokenUsage>,
+    },
+    Observation {
+        text: String,
+        facts: Value,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<TokenUsage>,
+    },
+    Failed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<TokenUsage>,
+    },
+    Cancelled {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<TokenUsage>,
+    },
+}
+
+fn add_usage(total: &mut Option<TokenUsage>, current: &TokenUsage) {
+    match total {
+        Some(total) => {
+            total.input = total.input.saturating_add(current.input);
+            total.output = total.output.saturating_add(current.output);
+            total.cached_input = match (total.cached_input, current.cached_input) {
+                (Some(a), Some(b)) => Some(a.saturating_add(b)),
+                _ => None,
+            };
+        }
+        None => *total = Some(current.clone()),
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -221,6 +251,8 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
         last_change: tokio::time::Instant::now(),
         observed: (0, 0),
     };
+    let total_usage = std::sync::Arc::new(std::sync::Mutex::new(None::<TokenUsage>));
+    let usage_state = total_usage.clone();
     let result = async {
         let instructions = if temporary_workspace.is_some() {
             format!(
@@ -272,6 +304,12 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
             let reply = model
                 .complete_streamed(input.clone(), &output, cancel.clone())
                 .await?;
+            if let Some(usage) = &reply.usage {
+                let mut total = usage_state
+                    .lock()
+                    .unwrap_or_else(|error| error.into_inner());
+                add_usage(&mut total, usage);
+            }
             if reply.calls.is_empty() {
                 return Ok::<_, Box<dyn Error + Send + Sync>>(reply);
             }
@@ -386,23 +424,29 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
     );
     heartbeat.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let outcome = loop {
+        let usage = || {
+            total_usage
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone()
+        };
         tokio::select! {
             result = &mut result => break match result {
                 Ok(reply) if reply.calls.is_empty() && !reply.text.trim().is_empty() && reply.text.len() <= OUTPUT_BYTES => match &sample {
-                    Some(facts) => Outcome::Observation { text: reply.text, facts: facts.clone() },
-                    None => Outcome::Answer { text: reply.text },
+                    Some(facts) => Outcome::Observation { text: reply.text, facts: facts.clone(), usage: usage() },
+                    None => Outcome::Answer { text: reply.text, usage: usage() },
                 },
-                _ => Outcome::Failed,
+                _ => Outcome::Failed { usage: usage() },
             },
             _ = heartbeat.tick() => {
                 let status = transport.call(&Operation::Renew { lease: lease.clone() }).await?;
-                if status["stop"] == true { break Outcome::Cancelled; }
+                if status["stop"] == true { break Outcome::Cancelled { usage: usage() }; }
                 if progress.stalled(tokio::time::Instant::now(), &output, actions.load(std::sync::atomic::Ordering::Relaxed)) {
                     cancel.cancel();
                     eprintln!("Remote execution stalled without output or board actions");
-                    break Outcome::Failed;
+                    break Outcome::Failed { usage: usage() };
                 }
-                if status["draining"] == true { break Outcome::Failed; }
+                if status["draining"] == true { break Outcome::Failed { usage: usage() }; }
             }
         }
     };

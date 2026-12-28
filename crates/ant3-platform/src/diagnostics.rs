@@ -6,6 +6,30 @@ use ant3_storage::now;
 use serde_json::{Value, json};
 
 impl Store {
+    pub fn record_external_run_usage(
+        &self,
+        run: &str,
+        input: u64,
+        output: u64,
+        cached_input: Option<u64>,
+    ) -> PResult<()> {
+        let tokens = input.saturating_add(output);
+        if tokens > 0 {
+            self.database()
+                .bump_run_tokens(run, tokens, ant3_storage::now())?;
+        }
+        let usage = ant3_plugin_api::model::TokenUsage {
+            input,
+            output,
+            cached_input,
+        };
+        ant3_plugin_host::record_external_model_usage(
+            ant3_plugin_api::model::ModelPurpose::Execution,
+            Some(&usage),
+        );
+        Ok(())
+    }
+
     pub fn diagnostics_overview(&self) -> PResult<Value> {
         let at = now();
         let mut value = self.database().diagnostics_overview(at)?;
@@ -59,10 +83,32 @@ impl Store {
             &uuid::Uuid::new_v4().simple().to_string()[..8]
         );
         let destination = backups.join(&file_name);
+        let workspace = self.workspace_root().ok();
+        // Keep file writes and mutating shell/ACP commands out while both the
+        // database snapshot and workspace tree are captured together.
+        let _workspace_lock = workspace
+            .as_ref()
+            .map(|root| ant3_plugin_host::WriteGuard::wait_workspace(root.clone()));
         let mut result = database.backup_to(&destination)?;
+        let bundle = match ant3_storage::repositories::backup::write_workspace_snapshot(
+            &destination,
+            data_dir,
+            workspace.as_deref(),
+        ) {
+            Ok(bundle) => bundle,
+            Err(error) => {
+                let _ = std::fs::remove_file(&destination);
+                return Err(error);
+            }
+        };
+        drop(_workspace_lock);
         result["file"] = json!(file_name);
         result["created_at"] = json!(at);
         result["backup_dir"] = json!(backups);
+        result["workspace_backup"] = bundle;
+        result["workspace_files"] = result["workspace_backup"]["workspace_files"].clone();
+        result["workspace_bytes"] = result["workspace_backup"]["workspace_bytes"].clone();
+        result["sharing_included"] = result["workspace_backup"]["sharing_included"].clone();
         let keep = self.settings_config()?.retention.backup_keep;
         let pruned = if keep > 0 {
             prune_online_backups(&backups, keep as usize, &file_name)
@@ -78,6 +124,9 @@ impl Store {
                 "bytes": result["bytes"],
                 "schema_version": result["schema_version"],
                 "integrity": result["integrity"],
+                "workspace_files": result["workspace_files"],
+                "workspace_bytes": result["workspace_bytes"],
+                "sharing_included": result["sharing_included"],
                 "pruned": result["pruned"],
             }),
         )?;
@@ -120,6 +169,10 @@ fn prune_online_backups(
             continue;
         }
         if std::fs::remove_file(&path).is_ok() {
+            let files_dir = ant3_storage::repositories::backup::backup_files_dir(&path);
+            if files_dir.is_dir() {
+                let _ = std::fs::remove_dir_all(files_dir);
+            }
             pruned.push(
                 path.file_name()
                     .and_then(|name| name.to_str())

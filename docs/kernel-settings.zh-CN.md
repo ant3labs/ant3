@@ -51,7 +51,7 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 | retention.stream_event_days | 0 | 0–3650 天；0 表示永久保留。大于 0 时清理已终态 Run 超过该天数的 `execution.text_delta` 流式片段。 |
 | retention.terminal_session_days | 0 | 0–3650 天；0 表示永久保留。大于 0 时清理已终止实例超过该天数的会话日志。 |
 | retention.database_warn_bytes | 1073741824 | 0–1000000000000 字节；数据库与 WAL 超过该值时 `/health` 的存储统计标记 `over_warn_bytes`，0 关闭告警。 |
-| retention.backup_keep | 0 | 0–1000；创建新在线备份后只保留最近该数量的 `Backups/ant3-*.db`，0 表示全部保留。 |
+| retention.backup_keep | 0 | 0–1000；创建新在线备份后只保留最近该数量的 `Backups/ant3-*.db` 及其同名 `-files` 工作区快照目录，0 表示全部保留。 |
 
 **配置变更只影响新 Run。** 已开始的 Run 使用首次执行捕获的 `Settings`、上下文/预算限制和工具策略快照；恢复时若当前配置变化，会记录 `run.config_drift` 并继续使用捕获设置。插件停用与权限撤销例外地立即参与交集生效，并在下一次工具调用返回明确的 `plugin_disabled` 或 `tool_permission_denied`。`settings.changed`、`plugin.activation_changed`、`plugin.settings_changed`、`model_service.changed` 记录配置变化，不记录密钥值。
 

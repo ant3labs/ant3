@@ -31,3 +31,12 @@ macOS App 保存的 ACP 智能体由本机 daemon 从桌面设置读取。保存
 平台把工作目录设为当前实例的工作区。ACP 会话句柄只在所属 Run 内有效，同一 Run 最多启动 16 个会话，Run 结束时回收进程。执行期间的计划、工具活动和回复进度记为 ACP 时间线事件，可从 `ant3 events` 查询。本机及配对工作坊的任务时间线也能读取这些活动。[时间线](chat.zh-CN.md)回执包含回复正文、停止原因和截断标记。执行器产生的文件可用现有工作区工具核查和发布。
 
 取消 Run 时，平台向进行中的轮次发送 `session/cancel`。如果执行器在提交提示后断连、协议出错或未能确认取消，平台保留 `acp_outcome_unknown`，供检查可能已经发生的工作区改动。
+
+
+## 取消、超时、恢复与用量
+
+- 取消运行中的 Run 会向执行器发送 `session/cancel`；执行器确认 `stopReason=cancelled` 后 Run 记为 `cancelled`，无法确认时保留 `acp_outcome_unknown`（Run 状态 `interrupted`）并等待核对工作区变化。
+- 默认建立会话超时 30 秒、单轮超时 3600 秒；可用环境变量 `ANT3_ACP_SETUP_TIMEOUT_SECONDS`（1–600）和 `ANT3_ACP_TURN_TIMEOUT_SECONDS`（1–86400）收紧。轮次超时会尝试取消，确认后结束为 `cancelled`，未确认则进入 `acp_outcome_unknown`。
+- 保存的外部会话句柄在新 Run 或 daemon 重启后优先 `session/load`；执行器拒绝或声明不支持时回退到新的 `session/new`，报告 `session_recreated=true` 并带摘要历史继续。会话句柄只在所属 Run 内有效，跨 Run 由持久会话记录管理。
+- 执行器可在 prompt 结果中返回 `usage`（支持 `inputTokens`/`outputTokens`/`cachedInputTokens` 或下划线形式）；适配器转换为 `TokenUsage`，计入 Run 预算和设备级 `global_budget` 账本。未返回时报告 `usage=null` 并记录 `execution.usage_unknown`，不虚构费用。
+- 认证失败和权限拒绝属于非重试类；更新模型服务凭据后，新 Run 或恢复的 Run 使用刷新后的 Provider，不自动重放已失败请求。

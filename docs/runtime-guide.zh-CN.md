@@ -154,7 +154,7 @@ Worker 在 `ant3.db` 中原子认领 Run，记录领取者、代次和过期时�
 
 工具声明 `effect_policy`：`read_only`、`idempotent`（由确定性操作键或乐观摘要保护）或 `effectful`（变更类工具的保守默认值）。每个非只读调用都会在 `tool_effects` 中先记录意图，再记录已提交、未开始或未知结果，键为执行尝试和调用 ID。恢复时，已提交的账本记录会补成已提交回执；未决的只读或幂等调用可以带 `not_started` 观察继续；未决的 `effectful` 调用仍保持 `interrupted_outcome_unknown`。
 
-共享工作区的变更型 shell/ACP 命令持有工作区写屏障。文件写入按文件加锁并与该屏障互斥（冲突返回 `workspace_busy`），shell 命令会等待活动的文件写锁，避免多个 Agent 的 shell 写入与带版本校验的文件编辑静默交错。
+共享工作区的变更型 shell/ACP 命令持有工作区写屏障。文件写入按文件加锁并与该屏障互斥（冲突返回 `workspace_busy`），shell 命令会等待活动的文件写锁，避免多个 Agent 的 shell 写入与带版本校验的文件编辑静默交错。本轮明确保留共享工作区语义，不实施按任务树隔离的物理工作区方案 B（会改变成员可见文件、发布路径和客户端接口，需独立设计）。
 
 `Settings.global_budget` 提供设备级滑动窗口上限，覆盖中央模型包装器上的所有模型调用：Run 执行、摘要、压缩、路由、标题、学习提炼和推理探测。`max_tokens` 限制窗口内回传的输入加输出 Token，`max_requests` 限制请求尝试次数（包括未回传用量的调用），`window_seconds` 设置滑动窗口。每次尝试都写入 `global_model_usage`，记录用途、Token 数和是否未知用量；诊断按用途返回窗口统计。达到上限时，可执行的 Run 以 `wait.reason=model_capacity`、`capacity_reason=global_budget` 停放，并根据最早需要过期的用量计算唤醒时间；标题、学习、路由、探测等非 Run 请求返回 `global_budget_exceeded`（路由延后、标题/学习跳过）。提高上限或等待窗口过期后即可继续，原有按根任务能量语义不变。
 
@@ -168,9 +168,9 @@ Worker 在 `ant3.db` 中原子认领 Run，记录领取者、代次和过期时�
 
 控制面协调循环还会检测“处于 `waiting`、没有活跃或暂停 Run、没有非终态子任务、没有待唤醒或待回答问题”的根任务，将其明确标记为 `blocked`（错误 `board_root_stalled`）并只记录一次 `board.root_stalled`，避免永久静默等待；操作员可通过普通继续入口补办。
 
-在线备份使用 `ant3 backup create`（或 `POST /api/v1/diagnostics/backup`）：在单个一致快照中用 `VACUUM INTO` 写入 `<data_dir>/Backups/ant3-*.db`（权限 0600），随后校验 `PRAGMA integrity_check` 与 schema 版本，并记录不含密钥的 `ops.backup_created`。`Settings.retention.backup_keep` 可设置创建新备份后只保留最近若干 `Backups/ant3-*.db`（0 表示全部保留）。`ant3 backup list` 列出备份。`ant3 backup restore <file>` 要求 daemon 已停止（会独占 `daemon.lock`），校验完整性与 schema 版本（拒绝比当前程序更新的版本），把现有 `ant3.db`、`-wal`、`-shm` 一起移入 `Backups/pre-restore-*` 保留回滚现场，再原子安装备份；重启 daemon 时旧版支持范围内的备份会按正常迁移升级。SQLite 备份不包含实例工作区文件或 `sharing.sqlite`，这两类内容按部署策略另行备份。每小时维护和保留清理都会执行 `PRAGMA optimize` 与被动 WAL checkpoint。
+在线备份使用 `ant3 backup create`（或 `POST /api/v1/diagnostics/backup`）：在单个一致快照中用 `VACUUM INTO` 写入 `<data_dir>/Backups/ant3-*.db`（权限 0600），并持有工作区写屏障把工作区文件复制到同级 `<备份名>-files/workspace/`（只复制普通文件、跳过符号链接并计数，文件 0600、目录 0700），同时写入记录根路径、文件/字节数、schema 版本和可选旧版 `sharing.sqlite` 的 `manifest.json`；配对/共享状态本身保存在 `ant3.db` 中。随后校验 `PRAGMA integrity_check` 与 schema 版本，并记录不含密钥的 `ops.backup_created`。`Settings.retention.backup_keep` 可设置创建新备份后只保留最近若干 `Backups/ant3-*.db` 及其 `-files` 目录（0 表示全部保留）。`ant3 backup list` 列出数据库备份。`ant3 backup restore <file>` 要求 daemon 已停止（会独占 `daemon.lock`），校验完整性与 schema 版本及 bundle manifest（拒绝比当前程序更新的版本），把现有 `ant3.db`、`-wal`、`-shm`、工作区和旧版 `sharing.sqlite` 一起移入 `Backups/pre-restore-*` 保留回滚现场，安装数据库及对应工作区快照并在失败时回滚；重启 daemon 时旧版支持范围内的备份会按正常迁移升级。每小时维护和保留清理都会执行 `PRAGMA optimize` 与被动 WAL checkpoint。
 
-ACP 执行器在 `execution.profile` 中声明能力子集，模型队列和用量由执行器负责；若执行器在 prompt 结果中返回 `inputTokens`/`outputTokens`/`cachedInputTokens` 等常见用量字段，适配器会转换为 `TokenUsage` 并计入 Run 预算与设备级模型账本（每个外部轮次记作一次 execution 尝试），否则记录 `execution.usage_unknown` 并不虚构费用，同时在设备账本记一次未知用量尝试。模型认证/权限错误归为非重试类，记录 `model.credential_rejected` 并计入诊断中的 `credential_errors`；模型服务密钥轮换事件只记录服务 ID、动作和 `api_key_changed`，不记录密钥值。会话句柄恢复失败会在有检查点历史时回退新会话，取消和超时保留明确 Run 结果。远程 Worker 协议沿用同一套租约、回执和恢复契约。
+ACP 执行器在 `execution.profile` 中声明能力子集，模型队列和用量由执行器负责；若执行器在 prompt 结果中返回 `inputTokens`/`outputTokens`/`cachedInputTokens` 等常见用量字段，适配器会转换为 `TokenUsage` 并计入 Run 预算与设备级模型账本（每个外部轮次记作一次 execution 尝试），否则记录 `execution.usage_unknown` 并不虚构费用，同时在设备账本记一次未知用量尝试。建立会话与单轮默认上限分别为 30 秒和 3600 秒，可用 `ANT3_ACP_SETUP_TIMEOUT_SECONDS`（1–600）与 `ANT3_ACP_TURN_TIMEOUT_SECONDS`（1–86400）收紧：轮次超时会发送 `session/cancel`，确认取消得到明确的 cancelled 结果，无法确认则保留 `acp_outcome_unknown`（interrupted）等待核对。模型认证/权限错误归为非重试类，记录 `model.credential_rejected` 并计入诊断中的 `credential_errors`；模型服务密钥轮换会刷新运行时 Provider 缓存供新 Run/恢复 Run 使用，事件只记录服务 ID、动作和 `api_key_changed`，不记录密钥值。会话句柄恢复失败会在有检查点历史时回退新会话，取消和超时保留明确 Run 结果。远程 Worker 协议的 `Outcome` 携带可选累计 Token 用量，服务端将其计入 `run_usage`、设备模型账本和 Run 报告；未回传时记录 `execution.usage_unknown`。远程取消、排空和租约过期沿用同一套租约、回执和恢复契约。
 
 根 Run 必须中断时，任务板在结算和取消在途子任务的同一事务中保存部分交付，收录已有的草稿摘录、已完成子任务结果、黑板笔记和已发布文件。模型失败前已流出的正文仍保留在会话中。
 

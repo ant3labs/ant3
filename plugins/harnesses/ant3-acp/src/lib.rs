@@ -34,7 +34,27 @@ use transport::Session;
 
 use limits::ACP_SESSIONS_PER_RUN as MAX_SESSIONS;
 pub const MAX_PROMPT: usize = limits::ACP_PROMPT_BYTES;
-use limits::ACP_TURN_TIMEOUT as TURN_TIMEOUT;
+use limits::ACP_TURN_TIMEOUT;
+
+fn env_seconds(name: &str, default: u64, max: u64) -> u64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|value| (1..=max).contains(value))
+        .unwrap_or(default)
+}
+
+fn turn_timeout() -> Duration {
+    Duration::from_secs(env_seconds(
+        "ANT3_ACP_TURN_TIMEOUT_SECONDS",
+        ACP_TURN_TIMEOUT.as_secs(),
+        86_400,
+    ))
+}
+
+fn setup_timeout() -> Duration {
+    Duration::from_secs(env_seconds("ANT3_ACP_SETUP_TIMEOUT_SECONDS", 30, 600))
+}
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ExternalTurn {
@@ -536,14 +556,14 @@ impl AcpSessionRunner {
                 tokio::select! {
                     biased;
                     _ = cancel.cancelled() => Err("cancelled"),
-                    result = tokio::time::timeout(Duration::from_secs(30), Session::resume(
+                    result = tokio::time::timeout(setup_timeout(), Session::resume(
                         executor, &workspace, self.choice.as_ref(), default_model.as_deref(),
                         changes.as_deref(), &self.host, handle,
                     )) => match result.unwrap_or(Err("acp_setup_timeout")) {
                         Ok(session) => Ok(session),
                         Err("acp_session_resume_failed" | "acp_session_resume_unsupported") => {
                             session_recreated = true;
-                            tokio::time::timeout(Duration::from_secs(30), Session::open(
+                            tokio::time::timeout(setup_timeout(), Session::open(
                                 executor, &workspace, self.choice.as_ref(), default_model.as_deref(),
                                 changes.as_deref(), &self.host,
                             )).await.unwrap_or(Err("acp_setup_timeout"))
@@ -555,7 +575,7 @@ impl AcpSessionRunner {
                 tokio::select! {
                     biased;
                     _ = cancel.cancelled() => Err("cancelled"),
-                    result = tokio::time::timeout(Duration::from_secs(30), Session::open(
+                    result = tokio::time::timeout(setup_timeout(), Session::open(
                         executor,
                         &workspace,
                         self.choice.as_ref(),
@@ -613,7 +633,7 @@ impl AcpSessionRunner {
         };
 
         let turn = session
-            .turn(&prompt, cancel, TURN_TIMEOUT, |event| timeline.event(event))
+            .turn(&prompt, cancel, turn_timeout(), |event| timeline.event(event))
             .await;
         if let Some(change) = changes {
             change.finish().await;
