@@ -342,8 +342,8 @@ Prompt 和 Skill 里的工具名属于模型可见契约。改名后需要更新
 App 仓库没有定义 Worker 的 ToolSpec，也不负责组装工具。它保存工具活动展示、工具选择和审批提示，必须在工具改名阶段同步更新。
 
 ```text
-../ant3-app/apps/macos/src/chat.rs
-../ant3-app/apps/macos/src/view/channel/reply.rs
+../ant3-app/apps/macos-rust/src/chat.rs
+../ant3-app/apps/macos-rust/src/view/channel/reply.rs
 ../ant3-app/apps/ios/Ant3/Runtime/Activity.swift
 ../ant3-app/apps/ios/Ant3/Runtime/AntAPI.swift
 ../ant3-app/apps/ios/Ant3/Settings/ColonyPresets.swift
@@ -992,7 +992,7 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 - Native Direct Run `745313dc75c1464ea1374b1023f3a779` 成功调用固定名 `skill_load`，返回 `file.read` 等新名称，实际调用 `skill.resource.read.ant3.skills.development` 读取 inventory 和 `web.read` 读取公开网页。默认 Worker 的授权目录包含 `browser`、`computer_use`，不包含旧的 `read`、`bash` 等工具名。渐进加载 `tool_load` 固定名未变，由可选 `progressive-tools` 服务启用，默认 Worker 直接提供完整的授权目录，因此本次常规 Run 未执行该入口。
 - ACP 通过 Arche `gpt-6-luna` 执行 Run `f4921bad903b43d6b7e3c5bb01bb8198`，实际通过 `ant3_colony_environment` 调用点分名称。首次历史检索将检索词误作 project 过滤条件，返回空结果；补跑 Run `bf2a576765ee4d18b9ffccc0aac0284a` 明确项目路径及检索词，`knowledge.search` 返回索引条目，`history.lookup` 返回 `MAPLE-4831`，两次 ACP Run 均完成。这也记录了后续参数语义治理的实际案例。
 - Operator MCP stdio 的只读目录 11 项、写权限目录 20 项均采用 `operator.*`。`operator.preset.list` 正常返回 Preset，旧名 `snapshot` 返回 JSON-RPC `-32602`。内置 Harness Doctor 通过。
-- App 同步 `apps/macos/src/chat.rs`、`apps/ios/Ant3/Runtime/Activity.swift` 和 `apps/ios/Ant3/Workshop/TimelineView.swift` 的工具事件及审批展示。App 原生 Cargo 全工作区锁定检查通过，macOS Debug 包构建通过，iOS 改动文件 Swift 语法解析通过。当前机器只有 Command Line Tools，完整 iOS Xcode 构建、安装及客户端界面验收待补。远程 Worker 与权限路由验收纳入阶段 4。
+- App 同步 `apps/macos-rust/src/chat.rs`、`apps/ios/Ant3/Runtime/Activity.swift` 和 `apps/ios/Ant3/Workshop/TimelineView.swift` 的工具事件及审批展示。App 原生 Cargo 全工作区锁定检查通过，macOS Debug 包构建通过，iOS 改动文件 Swift 语法解析通过。当前机器只有 Command Line Tools，完整 iOS Xcode 构建、安装及客户端界面验收待补。远程 Worker 与权限路由验收纳入阶段 4。
 
 ### 阶段 4 · 同步能力目录、权限和 Preset
 
