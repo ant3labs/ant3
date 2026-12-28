@@ -350,14 +350,22 @@ impl Store {
     pub fn publish_definition(&self, input: Value) -> PResult<Value> {
         self.publish_checked(input, |_| Ok(()))
     }
-    // 版本不可变意味着没有"修改"，删除是唯一的出口。仍在服役（实例、Agent 池、
-    // 进行中的任务或待执行的质检计划）的版本拒绝删除；历史快照与经验记录保留。
+    // 版本不可变意味着没有"修改"，删除是唯一的出口。仍被进行中的任务、活跃实例
+    // 或待执行的质检计划占用的版本拒绝删除；否则先清理闲置待命实例与 Agent 池，
+    // 再软退役版本，保留历史快照、外键引用与经验记录。
     pub fn delete_preset(&self, name: &str, version: &str) -> PResult<Value> {
         if AntKind::from_preset(name, version).is_some() {
             return Err(fault(409, "builtin_preset"));
         }
-        self.database().delete_preset(name, version)?;
-        Ok(json!({"deleted":true,"name":name,"version":version}))
+        let result = self.database().delete_preset(name, version)?;
+        Ok(json!({
+            "deleted":true,
+            "retired":true,
+            "name":name,
+            "version":version,
+            "terminated_instances":result.terminated_instances,
+            "terminated_fleets":result.terminated_fleets
+        }))
     }
     pub fn publish_checked(
         &self,

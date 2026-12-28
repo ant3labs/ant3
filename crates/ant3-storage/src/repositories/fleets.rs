@@ -301,6 +301,18 @@ pub struct SpawnFleetCommand<'a> {
     pub at: i64,
 }
 
+fn require_active_preset_tx(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<()> {
+    let active = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM presets WHERE name=? AND version=? AND retired=0)",
+        rusqlite::params![name, version],
+        |row| row.get::<_, bool>(0),
+    )?;
+    if !active {
+        return Err(fault(404, "preset_not_found"));
+    }
+    Ok(())
+}
+
 impl crate::Database {
     pub fn spawn_fleet(&self, input: SpawnFleetCommand<'_>) -> PResult<Value> {
         self.immediate_transaction(|tx| {
@@ -313,6 +325,7 @@ impl crate::Database {
                 }
                 return Ok(serde_json::from_str(&response)?);
             }
+            require_active_preset_tx(tx, input.preset_name, input.preset_version)?;
             crate::repositories::lifecycle::reconcile_tx(tx, input.at)?;
             if quota_used(tx)? + input.count > input.max_instances {
                 return Err(crate::fault(409, "instance_quota_exceeded"));
@@ -391,6 +404,7 @@ impl crate::Database {
                 }
                 return Ok(serde_json::from_str(&response)?);
             }
+            require_active_preset_tx(tx, input.preset_name, input.preset_version)?;
             crate::repositories::lifecycle::reconcile_tx(tx, input.at)?;
             if quota_used(tx)? + input.count > input.max_instances {
                 return Err(crate::fault(409, "instance_quota_exceeded"));

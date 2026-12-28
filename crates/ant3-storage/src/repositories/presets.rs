@@ -94,32 +94,33 @@ pub fn preset_exists(tx: &Transaction<'_>, name: &str, version: &str) -> PResult
     )?)
 }
 
-pub fn preset_usage(
-    tx: &Transaction<'_>,
-    name: &str,
-    version: &str,
-) -> PResult<(i64, i64, i64, i64)> {
-    let instances = tx.query_row(
-        "SELECT count(*) FROM instances WHERE preset_name=? AND preset_version=? AND state!='terminated'",
+pub fn preset_delete_blocked(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<bool> {
+    let active_tasks = tx.query_row(
+        "SELECT count(*) FROM board_tasks WHERE state NOT IN ('completed','failed','blocked','cancelled','interrupted') AND preset_name=? AND preset_version=?",
         params![name, version],
-        |row| row.get(0),
+        |row| row.get::<_, i64>(0),
     )?;
-    let fleets = tx.query_row(
-        "SELECT count(*) FROM fleets WHERE preset_name=? AND preset_version=? AND state!='terminated'",
+    let active_reviews = tx.query_row(
+        "SELECT count(*) FROM board_tasks WHERE state NOT IN ('completed','failed','blocked','cancelled','interrupted') AND json_extract(verification,'$.preset_name')=? AND json_extract(verification,'$.preset_version')=?",
         params![name, version],
-        |row| row.get(0),
+        |row| row.get::<_, i64>(0),
     )?;
-    let tasks = tx.query_row(
-        "SELECT count(*) FROM board_tasks WHERE preset_name=? AND preset_version=? AND state NOT IN ('completed','failed','cancelled','interrupted')",
+    let pending_followups = tx.query_row(
+        "SELECT count(*) FROM board_settlement_followups f JOIN board_tasks t ON t.id=f.task_id WHERE json_extract(t.verification,'$.preset_name')=? AND json_extract(t.verification,'$.preset_version')=?",
         params![name, version],
-        |row| row.get(0),
+        |row| row.get::<_, i64>(0),
     )?;
-    let verifications = tx.query_row(
-        "SELECT count(*) FROM board_tasks WHERE state NOT IN ('completed','failed','cancelled','interrupted') AND json_extract(verification,'$.preset_name')=? AND json_extract(verification,'$.preset_version')=?",
+    let active_audits = tx.query_row(
+        "SELECT count(*) FROM board_verifications WHERE state IN ('pending','running') AND preset_name=? AND preset_version=?",
         params![name, version],
-        |row| row.get(0),
+        |row| row.get::<_, i64>(0),
     )?;
-    Ok((instances, fleets, tasks, verifications))
+    let active_instances = tx.query_row(
+        "SELECT count(*) FROM instances i WHERE i.preset_name=? AND i.preset_version=? AND i.state!='terminated' AND (i.state NOT IN ('ready','suspended') OR EXISTS(SELECT 1 FROM runs r WHERE r.instance_id=i.id AND r.state IN ('queued','running','waiting')))",
+        params![name, version],
+        |row| row.get::<_, i64>(0),
+    )?;
+    Ok(active_tasks + active_reviews + pending_followups + active_audits + active_instances > 0)
 }
 
 pub fn insert_preset(
@@ -159,12 +160,9 @@ pub fn copy_configuration(tx: &Transaction<'_>, target: &str, source: &str) -> P
     Ok(())
 }
 
-pub fn delete_preset(tx: &Transaction<'_>, name: &str, version: &str) -> PResult<()> {
-    tx.execute(
-        "DELETE FROM presets WHERE name=? AND version=?",
-        params![name, version],
-    )?;
-    Ok(())
+pub struct PresetRetireResult {
+    pub terminated_instances: usize,
+    pub terminated_fleets: usize,
 }
 
 /// Refresh execution selections of wandering fleets. Busy instances keep the
@@ -281,17 +279,99 @@ impl crate::Database {
         self.transaction(|tx| preset_exists(tx, name, version))
     }
 
-    pub fn delete_preset(&self, name: &str, version: &str) -> PResult<()> {
+    pub fn delete_preset(&self, name: &str, version: &str) -> PResult<PresetRetireResult> {
         self.immediate_transaction(|tx| {
-            if !preset_exists(tx, name, version)? {
+            let Some((_, retired)) = preset_record(tx, name, version)? else {
+                return Err(crate::fault(404, "preset_not_found"));
+            };
+            if retired {
                 return Err(crate::fault(404, "preset_not_found"));
             }
-            let (instances, fleets, tasks, verifications) = preset_usage(tx, name, version)?;
-            if instances + fleets + tasks + verifications > 0 {
+            if preset_delete_blocked(tx, name, version)? {
                 return Err(crate::fault(409, "preset_in_use"));
             }
-            delete_preset(tx, name, version)?;
-            delete_configuration_tx(tx, &format!("preset-configuration:{name}@{version}"))
+            let at = crate::now();
+            let fleets = {
+                let mut statement = tx.prepare(
+                    "SELECT id,state,revision FROM fleets WHERE preset_name=? AND preset_version=? AND state NOT IN ('terminated','completed') ORDER BY created_at,rowid",
+                )?;
+                statement
+                    .query_map(params![name, version], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                        ))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            for (fleet, state, revision) in &fleets {
+                let superseded =
+                    crate::repositories::fleets::supersede_operations(tx, fleet, at)?;
+                if superseded > 0 {
+                    crate::repositories::events::append_tx(
+                        tx,
+                        "fleet.operations_superseded",
+                        fleet,
+                        &serde_json::json!({"reason":"preset_retired"}),
+                        at,
+                    )?;
+                }
+                tx.execute(
+                    "UPDATE fleets SET desired_count=0,state='terminated',revision=? WHERE id=?",
+                    params![revision + 1, fleet],
+                )?;
+                tx.execute(
+                    "UPDATE fleet_slots SET enabled=0,fulfilled=0 WHERE fleet_id=?",
+                    [fleet],
+                )?;
+                crate::repositories::events::append_tx(
+                    tx,
+                    "fleet.reconciled",
+                    fleet,
+                    &serde_json::json!({
+                        "from":state,
+                        "to":"terminated",
+                        "current_count":0,
+                        "desired_count":0,
+                        "reason":"preset_retired"
+                    }),
+                    at,
+                )?;
+            }
+            let idle_instances = {
+                let mut statement = tx.prepare(
+                    "SELECT id,state FROM instances WHERE preset_name=? AND preset_version=? AND state IN ('ready','suspended') ORDER BY created_at,id",
+                )?;
+                statement
+                    .query_map(params![name, version], |row| {
+                        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            for (instance, state) in &idle_instances {
+                tx.execute(
+                    "UPDATE instances SET state='terminated' WHERE id=?",
+                    [instance],
+                )?;
+                crate::repositories::events::append_tx(
+                    tx,
+                    "instance.transitioned",
+                    instance,
+                    &serde_json::json!({
+                        "from":state,
+                        "to":"terminated",
+                        "reason":"preset_retired"
+                    }),
+                    at,
+                )?;
+            }
+            retire_preset_tx(tx, name, version)?;
+            delete_configuration_tx(tx, &format!("preset-configuration:{name}@{version}"))?;
+            Ok(PresetRetireResult {
+                terminated_instances: idle_instances.len(),
+                terminated_fleets: fleets.len(),
+            })
         })
     }
 

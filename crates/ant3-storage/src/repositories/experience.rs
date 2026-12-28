@@ -79,6 +79,29 @@ impl crate::Database {
             .collect::<Result<Vec<_>, _>>()
             .map_err(Into::into)
     }
+
+    pub fn active_experience_list(&self) -> PResult<Vec<Experience>> {
+        let connection = self.lock()?;
+        let mut statement = connection.prepare(
+            "SELECT e.preset_name,e.preset_version,e.successes,e.failures,e.energy_spent
+             FROM swarm_experience e
+             JOIN presets p ON p.name=e.preset_name AND p.version=e.preset_version
+             WHERE p.retired=0
+             ORDER BY e.preset_name,e.preset_version",
+        )?;
+        statement
+            .query_map([], |row| {
+                Ok(Experience {
+                    name: row.get(0)?,
+                    version: row.get(1)?,
+                    successes: row.get(2)?,
+                    failures: row.get(3)?,
+                    energy_spent: row.get(4)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
 }
 
 pub fn active_presets(tx: &Transaction<'_>) -> PResult<Vec<Experience>> {

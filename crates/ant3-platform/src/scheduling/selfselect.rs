@@ -25,7 +25,7 @@ fn wandering_targets(
     cfg: &SelfSelectSettings,
 ) -> PResult<Vec<(String, usize)>> {
     let experience = database
-        .experience_list()?
+        .active_experience_list()?
         .into_iter()
         .filter(|row| AntKind::takes_ordinary_work(&row.name, &row.version))
         .map(|row| (row.name, row.successes, row.failures))
