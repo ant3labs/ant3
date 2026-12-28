@@ -510,7 +510,7 @@ impl Ant {
         let mut generation = Duration::ZERO;
         let mut model_retry_checkpoint = false;
         let mut undispatched_request = None;
-        let mut input_limit_error = None;
+        let mut input_limit_error: Option<Error> = None;
         let mut input_limit_repair_attempted = false;
         // Deltas of the model call in flight, kept so an interrupted call still
         // contributes the text the user already saw.
@@ -595,18 +595,55 @@ impl Ant {
                     let mut used = budget.used_tokens(&session, &projected, &model_id, &model_metadata)?;
                     self.trace(&ctx,"context_usage",json!({"used_tokens":used,"window_tokens":budget.window_tokens,"used_percent":used as f64 * 100.0 / budget.window_tokens as f64,"budget":budget})).await;
                     let forced = input_limit_error.take();
+                    let trigger = if forced.is_some() { "input_limit" } else { "threshold" };
                     if used >= budget.trigger_tokens() || forced.is_some() {
                         let target = if forced.is_some() {
                             budget.target_tokens().min(used.saturating_sub(1))
                         } else {
                             budget.target_tokens()
                         };
+                        let fallback_target = target.min(budget.input_limit().saturating_sub(1));
+                        let generations = session
+                            .compaction
+                            .as_ref()
+                            .map_or(1, |current| current.generations.saturating_add(1));
                         while used > target {
                             let before = used;
+                            let summary_chain = session.compaction.as_ref().map_or(0, |c| c.generations);
                             let Some((through, mut input)) = budget.plan(&session)? else {
-                                if let Some(error) = forced { return Err(error); }
-                                if before <= budget.input_limit() { break; }
-                                return Err(Error::new("context_limit"));
+                                let Some(comp) = budget.fallback(
+                                    &session,
+                                    &instructions,
+                                    &tools,
+                                    portable_history_before.unwrap_or(0),
+                                    fallback_target,
+                                )? else {
+                                    if let Some(error) = forced.as_ref() { return Err(error.clone()); }
+                                    if before <= budget.input_limit() { break; }
+                                    return Err(Error::new("context_limit"));
+                                };
+                                let through_fallback = comp.through;
+                                let projected = session::Session::project(
+                                    &session.turns,
+                                    Some(&comp),
+                                    &instructions,
+                                    &tools,
+                                    portable_history_before.unwrap_or(0),
+                                )?;
+                                let after = context::estimated_tokens(&projected)?;
+                                let previous = session.compaction.replace(comp);
+                                if let Err(error) = session.checkpoint(store, session_id).await {
+                                    session.compaction = previous;
+                                    return Err(error);
+                                }
+                                self.trace(&ctx,"compaction_fallback",json!({
+                                    "trigger":trigger,"reason":"no_plan","through":through_fallback,
+                                    "before_tokens":before,"after_tokens_estimate":after,
+                                    "target_tokens":target,"generations":generations,
+                                })).await;
+                                loaded_skills = self.visible_skill_names(&session);
+                                used = after;
+                                continue;
                             };
                             for policy in &self.registry.policies {
                                 tokio::select! { biased;
@@ -622,7 +659,10 @@ impl Ant {
                                 portable_history_before, model_metadata:model.metadata(), compaction:session.compaction.clone(), override_input:Some(input.clone()),
                             });
                             session.checkpoint(store, session_id).await?;
-                            self.trace(&ctx,"compaction_started",json!({"through":through,"before_tokens":before,"input":input})).await;
+                            self.trace(&ctx,"compaction_started",json!({
+                                "trigger":trigger,"through":through,"before_tokens":before,
+                                "target_tokens":target,"generations":summary_chain,"input":input,
+                            })).await;
                             let internal = LiveOutput::internal().with_max_output_tokens(budget.max_summary_tokens as u64)
                                 .with_purpose(ModelPurpose::Compaction);
                             internal.set_metadata(self.call_metadata(
@@ -642,31 +682,99 @@ impl Ant {
                                 return outcome.map(|_| ());
                             }
                             generation += began.elapsed();
-                            self.trace(&ctx,"compaction_reply",json!({"reply":outcome.as_ref().ok(),"error":outcome.as_ref().err()})).await;
-                            let reply = outcome.inspect_err(|error| {
-                                model_retry_checkpoint = durable_model_recovery && FailureKind::from_error(error)
-                                    .is_some_and(FailureKind::can_resume);
-                            })?;
-                            if let Some(tokens) = &reply.usage {
-                                saw_usage = true;
-                                total_input += tokens.input;
-                                total_output += tokens.output;
-                                total_cached = total_cached.zip(tokens.cached_input).map(|(total, cached)| total + cached);
-                            } else { total_cached = None; }
-                            if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
-                            let proposed = budget.proposed(through, &reply)?;
-                            let next = session::Session::project(&session.turns, Some(&proposed), &instructions, &tools,
-                                portable_history_before.unwrap_or(0))?;
-                            let after = context::estimated_tokens(&next)?;
-                            if after >= before { return Err(Error::new("compaction_no_progress")); }
-                            let previous = session.compaction.replace(proposed);
-                            if let Err(error) = session.checkpoint(store, session_id).await {
-                                session.compaction = previous;
-                                return Err(error);
+                            let (installed, fallback_reason, fallback_error) = match outcome {
+                                Ok(reply) => {
+                                    if let Some(tokens) = &reply.usage {
+                                        saw_usage = true;
+                                        total_input += tokens.input;
+                                        total_output += tokens.output;
+                                        total_cached = total_cached.zip(tokens.cached_input).map(|(total, cached)| total + cached);
+                                    } else { total_cached = None; }
+                                    if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
+                                    let proposed = budget.proposed(through, &reply, generations);
+                                    match proposed {
+                                        Ok(proposed) => {
+                                            let next = session::Session::project(&session.turns, Some(&proposed), &instructions, &tools,
+                                                portable_history_before.unwrap_or(0))?;
+                                            let after = context::estimated_tokens(&next)?;
+                                            if after >= before {
+                                                (false, Some("no_progress"), None)
+                                            } else {
+                                                let previous = session.compaction.replace(proposed);
+                                                if let Err(error) = session.checkpoint(store, session_id).await {
+                                                    session.compaction = previous;
+                                                    return Err(error);
+                                                }
+                                                self.trace(&ctx,"compaction_completed",json!({
+                                                    "trigger":trigger,"through":through,"before_tokens":before,
+                                                    "after_tokens_estimate":after,"generations":generations,
+                                                })).await;
+                                                loaded_skills = self.visible_skill_names(&session);
+                                                used = after;
+                                                (true, None, None)
+                                            }
+                                        }
+                                        Err(error) => (false, Some("invalid_summary"), Some(error)),
+                                    }
+                                }
+                                Err(error) if cancel.is_cancelled() || error.code == "cancelled" => {
+                                    return Err(Error::new("cancelled"));
+                                }
+                                Err(error) => (false, Some("summary_error"), Some(error)),
+                            };
+                            if installed {
+                                continue;
                             }
-                            self.trace(&ctx,"compaction_completed",json!({"through":through,"before_tokens":before,"after_tokens_estimate":after})).await;
-                            loaded_skills = self.visible_skill_names(&session);
-                            used = after;
+                            let reason = fallback_reason.unwrap_or("summary_error");
+                            let error = fallback_error;
+                            self.trace(&ctx,"compaction_failed",json!({
+                                "trigger":trigger,"through":through,"reason":reason,
+                                "error":error,"generations":generations,
+                            })).await;
+                            if let Some(comp) = budget.fallback(
+                                &session,
+                                &instructions,
+                                &tools,
+                                portable_history_before.unwrap_or(0),
+                                fallback_target,
+                            )? {
+                                let through_fallback = comp.through;
+                                let projected = session::Session::project(
+                                    &session.turns,
+                                    Some(&comp),
+                                    &instructions,
+                                    &tools,
+                                    portable_history_before.unwrap_or(0),
+                                )?;
+                                let after = context::estimated_tokens(&projected)?;
+                                let previous = session.compaction.replace(comp);
+                                if let Err(error) = session.checkpoint(store, session_id).await {
+                                    session.compaction = previous;
+                                    return Err(error);
+                                }
+                                self.trace(&ctx,"compaction_fallback",json!({
+                                    "trigger":trigger,"reason":reason,"through":through_fallback,
+                                    "before_tokens":before,"after_tokens_estimate":after,
+                                    "target_tokens":target,"generations":generations,
+                                })).await;
+                                loaded_skills = self.visible_skill_names(&session);
+                                used = after;
+                            } else if let Some(error) = forced.as_ref() {
+                                return Err(error.clone());
+                            } else if before <= budget.input_limit() {
+                                break;
+                            } else if let Some(error) = error {
+                                if matches!(error.code.as_str(), "invalid_compaction_summary" | "compaction_no_progress") {
+                                    model_retry_checkpoint = false;
+                                    let _ = error;
+                                    return Err(Error::new("context_limit"));
+                                }
+                                model_retry_checkpoint = durable_model_recovery && FailureKind::from_error(&error)
+                                    .is_some_and(FailureKind::can_resume);
+                                return Err(error);
+                            } else {
+                                return Err(Error::new("context_limit"));
+                            }
                         }
                     }
                 }
@@ -731,6 +839,7 @@ impl Ant {
                 let admitted_tools = input.tools.clone();
                 live.reset();
                 live_unreported = true;
+                let estimated_input_tokens = context::estimated_tokens(&input)?;
                 let model_cancel = cancel.child_token();
                 let response = tokio::time::timeout(remaining, retry_model(&model_cancel, durable_model_recovery, || {
                     live.reset();
@@ -827,6 +936,11 @@ impl Ant {
                     total_input += tokens.input;
                     total_output += tokens.output;
                     total_cached = total_cached.zip(tokens.cached_input).map(|(total, cached)| total + cached);
+                    self.trace(&ctx,"context_calibration",json!({
+                        "estimated_input_tokens":estimated_input_tokens,
+                        "actual_input_tokens":tokens.input,
+                        "delta_tokens":estimated_input_tokens as i64 - tokens.input as i64,
+                    })).await;
                 } else { total_cached = None; }
                 self.trace(&ctx,"model_reply",serde_json::to_value(&reply).map_err(|_|Error::new("protocol"))?).await;
                 if reply.calls.is_empty() && reply.text.trim().is_empty() {

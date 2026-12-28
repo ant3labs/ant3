@@ -387,7 +387,12 @@ pub(crate) trait SessionBudget {
         metadata: &Value,
     ) -> Result<usize>;
     fn plan(&self, session: &Session) -> Result<Option<(usize, ModelInput)>>;
-    fn proposed(&self, through: usize, reply: &crate::ModelReply) -> Result<Compaction>;
+    fn proposed(
+        &self,
+        through: usize,
+        reply: &crate::ModelReply,
+        generations: u32,
+    ) -> Result<Compaction>;
 }
 
 impl SessionBudget for ContextBudget {
@@ -490,7 +495,12 @@ impl SessionBudget for ContextBudget {
         Ok(plan)
     }
 
-    fn proposed(&self, through: usize, reply: &crate::ModelReply) -> Result<Compaction> {
+    fn proposed(
+        &self,
+        through: usize,
+        reply: &crate::ModelReply,
+        generations: u32,
+    ) -> Result<Compaction> {
         let summary = format!("{SUMMARY_PREFIX}{}", reply.text);
         if reply.text.trim().is_empty()
             || reply
@@ -502,6 +512,74 @@ impl SessionBudget for ContextBudget {
         {
             return Err(Error::new("invalid_compaction_summary"));
         }
-        Ok(Compaction { through, summary })
+        Ok(Compaction {
+            through,
+            summary,
+            generations,
+        })
+    }
+}
+
+impl ContextBudget {
+    /// Deterministic degradation when model compaction is unavailable: drop
+    /// the oldest complete exchanges while keeping the current user request,
+    /// the retained recent exchanges, and all evidence in the immutable log.
+    pub fn fallback(
+        &self,
+        session: &Session,
+        instructions: &str,
+        tools: &[crate::ToolSpec],
+        portable_history_before: usize,
+        target_tokens: usize,
+    ) -> Result<Option<Compaction>> {
+        let start = session.compaction.as_ref().map_or(0, |c| c.through);
+        let mut pending = BTreeSet::new();
+        let mut boundaries = vec![];
+        for (index, turn) in session.turns.iter().enumerate() {
+            match turn {
+                Turn::Assistant(reply) => {
+                    pending.extend(reply.calls.iter().map(|call| call.id.clone()));
+                    if pending.is_empty() {
+                        boundaries.push(index + 1);
+                    }
+                }
+                Turn::Tools(results) => {
+                    for result in results {
+                        pending.remove(&result.call.id);
+                    }
+                    if pending.is_empty() {
+                        boundaries.push(index + 1);
+                    }
+                }
+                _ => {}
+            }
+        }
+        boundaries.truncate(boundaries.len().saturating_sub(self.keep_recent_exchanges));
+        boundaries.retain(|boundary| *boundary > start);
+        let generations = session
+            .compaction
+            .as_ref()
+            .map_or(1, |current| current.generations.saturating_add(1));
+        let summary = format!(
+            "{SUMMARY_PREFIX}Earlier exchanges were trimmed deterministically because model compaction was unavailable. Original evidence, tool receipts and source references remain in the session; continue from the retained turns."
+        );
+        for through in boundaries {
+            let proposed = Compaction {
+                through,
+                summary: summary.clone(),
+                generations,
+            };
+            let projected = Session::project(
+                &session.turns,
+                Some(&proposed),
+                instructions,
+                tools,
+                portable_history_before,
+            )?;
+            if estimated_tokens(&projected)? <= target_tokens {
+                return Ok(Some(proposed));
+            }
+        }
+        Ok(None)
     }
 }

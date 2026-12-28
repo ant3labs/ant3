@@ -60,6 +60,9 @@ pub struct Compaction {
     /// Exclusive raw-history boundary; original turns remain immutable.
     pub through: usize,
     pub summary: String,
+    /// Number of summarized/trimmed generations applied to the session.
+    #[serde(default)]
+    pub generations: u32,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -326,7 +329,15 @@ impl Session {
         if !settled {
             return Err(Error::new("invalid_compaction"));
         }
-        self.compaction = Some(Compaction { through, summary });
+        let generations = self
+            .compaction
+            .as_ref()
+            .map_or(1, |current| current.generations.saturating_add(1));
+        self.compaction = Some(Compaction {
+            through,
+            summary,
+            generations,
+        });
         Ok(())
     }
 
