@@ -6,8 +6,9 @@
   "title": "OpenTelemetry 遥测",
   "category": "observers",
   "description": "按 OpenObserve 配置上报新任务的执行 Trace。",
-  "default_enabled": true,
+  "default_enabled": false,
   "locked": false,
+  "readiness": "development",
   "configuration": "telemetry",
   "contributions": {
     "actions": [

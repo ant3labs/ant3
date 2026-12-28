@@ -103,16 +103,21 @@ fn readiness_configured(readiness: Option<&str>, acp_configured: bool) -> bool {
     }
 }
 
+fn plugin_in_development(manifest: &ant3_plugin_api::PluginManifest) -> bool {
+    manifest.readiness.as_deref() == Some("development")
+}
+
 impl Store {
     pub fn builtin_plugin_states(&self) -> PResult<BTreeMap<String, bool>> {
         let registry = builtin_registry()?;
         let stored = self.database().builtin_plugin_states()?;
         let mut states = BTreeMap::new();
         for manifest in registry.manifests() {
-            let enabled = stored
-                .get(&manifest.id)
-                .copied()
-                .unwrap_or(manifest.default_enabled);
+            let enabled = !plugin_in_development(manifest)
+                && stored
+                    .get(&manifest.id)
+                    .copied()
+                    .unwrap_or(manifest.default_enabled);
             states.insert(manifest.id.clone(), enabled);
         }
         let mut groups: BTreeMap<&str, Vec<&ant3_plugin_api::PluginManifest>> = BTreeMap::new();
@@ -190,6 +195,7 @@ impl Store {
             .manifests()
             .iter()
             .map(|manifest| {
+                let development = plugin_in_development(manifest);
                 let enabled = states
                     .get(&manifest.id)
                     .copied()
@@ -197,7 +203,9 @@ impl Store {
                 let requires_configuration = manifest.readiness.is_some();
                 let configured =
                     readiness_configured(manifest.readiness.as_deref(), acp_configured);
-                let status = if enabled {
+                let status = if development {
+                    "development"
+                } else if enabled {
                     "active"
                 } else if requires_configuration && !configured {
                     "needs_configuration"
@@ -212,7 +220,7 @@ impl Store {
                     "description": manifest.description,
                     "enabled": enabled,
                     "default_enabled": manifest.default_enabled,
-                    "toggleable": !manifest.locked,
+                    "toggleable": !manifest.locked && !development,
                     "locked": manifest.locked,
                     "requires_configuration": requires_configuration,
                     "configured": configured,
@@ -262,6 +270,9 @@ impl Store {
             .ok_or_else(|| fault(404, "plugin_not_found"))?;
         if manifest.locked {
             return Err(fault(409, "plugin_locked"));
+        }
+        if plugin_in_development(manifest) && enabled {
+            return Err(fault(409, "plugin_in_development"));
         }
         if manifest.readiness.as_deref() == Some("acp_executor") && enabled && !acp_configured {
             return Err(fault(409, "acp_not_configured"));
