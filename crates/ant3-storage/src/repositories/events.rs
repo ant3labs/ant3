@@ -185,7 +185,6 @@ impl Database {
             "database_bytes": page_count * page_size,
             "free_bytes": freelist_count * page_size,
             "wal_bytes": wal_bytes,
-            "sessions_legacy": count("sessions")?,
             "sessions": count("session_headers")?,
             "session_events": count("session_events")?,
             "events": count("events")?,

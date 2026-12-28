@@ -111,7 +111,7 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 
 数据库版本 56 清理旧会话检查点和运行态数据（sessions、runs、instances、任务板、事件、消息、工作区版本记录等），以移除旧上下文投影格式且不保留回放兼容；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。
 
-数据库版本 57 增加 `session_headers` / `session_events` 增量会话日志和 `events(kind, at)` 索引。既有 `sessions` 行仍可读取，并在首次保存时转换为事件日志，不删除当前会话数据。`/health` 返回数据库、WAL、会话与事件计数和大小告警状态；保留清理默认关闭。
+数据库版本 57 增加 `session_headers` / `session_events` 增量会话日志和 `events(kind, at)` 索引，并清理旧会话、运行态和任务历史（移除旧 `sessions` 表，不保留旧会话兼容）；模型服务、设置、插件、凭据、记忆、知识和技能等配置保留。`/health` 返回数据库、WAL、会话与事件计数和大小告警状态；保留清理默认关闭。
 
 调参后对照 swarm.self_selected、board.trace_deposited、research.demand 事件。OpenObserve 可查 ant3.knowledge.recall.hits、ant3.knowledge.write.items、ant3.research.demand.offers、ant3.web.relevant_results、ant3.web.attempts。零命中和未发起检索分开看。监控只为这些字段添加计数，不把整条记忆写入新属性。
 

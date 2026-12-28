@@ -157,34 +157,27 @@ impl Database {
     }
 
     pub(crate) fn load_session_json_tx(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>> {
-        if let Some((revision, header)) = tx
+        let Some((revision, header)) = tx
             .query_row(
                 "SELECT revision,header FROM session_headers WHERE id=?",
                 [id],
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
             )
             .optional()?
-        {
-            let header: Value = serde_json::from_str(&header)?;
-            let mut statement =
-                tx.prepare("SELECT body FROM session_events WHERE session_id=? ORDER BY idx")?;
-            let rows = statement.query_map([id], |row| row.get::<_, String>(0))?;
-            let mut events = Vec::new();
-            for row in rows {
-                events.push(serde_json::from_str::<Value>(&row?)?);
-            }
-            return Ok(Some(Self::reconstruct_session_json(
-                header, revision, events,
-            )?));
+        else {
+            return Ok(None);
+        };
+        let header: Value = serde_json::from_str(&header)?;
+        let mut statement =
+            tx.prepare("SELECT body FROM session_events WHERE session_id=? ORDER BY idx")?;
+        let rows = statement.query_map([id], |row| row.get::<_, String>(0))?;
+        let mut events = Vec::new();
+        for row in rows {
+            events.push(serde_json::from_str::<Value>(&row?)?);
         }
-        let body = tx
-            .query_row("SELECT body FROM sessions WHERE id=?", [id], |r| {
-                r.get::<_, String>(0)
-            })
-            .optional()?;
-        body.map(|body| serde_json::from_str(&body))
-            .transpose()
-            .map_err(Into::into)
+        Ok(Some(Self::reconstruct_session_json(
+            header, revision, events,
+        )?))
     }
 
     fn session_event_count_tx(tx: &Transaction<'_>, id: &str) -> PResult<usize> {
@@ -319,7 +312,6 @@ impl Database {
     }
 
     /// Append new sealed session events and advance the revision fence.
-    /// Existing legacy `sessions` rows are converted on their first save.
     pub(crate) fn save_session(
         tx: &Transaction<'_>,
         id: &str,
@@ -341,55 +333,19 @@ impl Database {
                 |row| row.get::<_, i64>(0),
             )
             .optional()?;
-        let (expected_prefix, insert_from, legacy_previous) = if let Some(stored) = existing_revision
-        {
+        let insert_from = if let Some(stored) = existing_revision {
             if stored as u64 != expected_revision {
                 return Err(fault(409, "session_conflict"));
             }
-            let count = Self::session_event_count_tx(tx, id)?;
-            (count, count, None)
+            Self::session_event_count_tx(tx, id)?
         } else {
-            let legacy = tx
-                .query_row("SELECT body FROM sessions WHERE id=?", [id], |r| {
-                    r.get::<_, String>(0)
-                })
-                .optional()?;
-            match legacy {
-                Some(body) => {
-                    let previous: Value = serde_json::from_str(&body)?;
-                    if previous["revision"].as_u64().unwrap_or_default() != expected_revision {
-                        return Err(fault(409, "session_conflict"));
-                    }
-                    let previous_events = previous
-                        .get("events")
-                        .and_then(Value::as_array)
-                        .map(Vec::as_slice)
-                        .unwrap_or(&[]);
-                    (
-                        previous_events.len(),
-                        0,
-                        Some(previous_events.to_vec()),
-                    )
-                }
-                None => {
-                    if expected_revision != 0 {
-                        return Err(fault(409, "session_conflict"));
-                    }
-                    (0, 0, None)
-                }
+            if expected_revision != 0 {
+                return Err(fault(409, "session_conflict"));
             }
+            0
         };
-        if events.len() < expected_prefix {
+        if events.len() < insert_from {
             return Err(fault(409, "session_history_rewritten"));
-        }
-        if let Some(previous) = legacy_previous {
-            let same = previous
-                .iter()
-                .zip(events.iter().take(previous.len()))
-                .all(|(stored, incoming)| stored == incoming);
-            if !same {
-                return Err(fault(409, "session_history_rewritten"));
-            }
         }
         if existing_revision.is_some() {
             let changed = tx.execute(
@@ -405,7 +361,6 @@ impl Database {
                 "INSERT INTO session_headers(id,revision,header,updated_at) VALUES(?,?,?,?)",
                 params![id, revision as i64, header, now()],
             )?;
-            tx.execute("DELETE FROM sessions WHERE id=?", [id])?;
         }
         if insert_from < events.len() {
             let mut statement =
