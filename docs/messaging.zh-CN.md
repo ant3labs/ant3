@@ -1,6 +1,6 @@
 # 本地持久协作消息
 
-点对点任务消息通过单机 SQLite 的 Outbox/Inbox 持久投递，与普通 Run、任务板任务共用实例串行约束和 8 个 Worker 槽位。任务认领与拆分契约见[共享任务板](task-board.zh-CN.md)。
+点对点任务消息通过单机 SQLite 的 Outbox/Inbox 持久投递，与普通 Run、任务板任务共用实例串行约束和 默认 16 个并发槽位（可配 1–256）。任务认领与拆分契约见[共享任务板](task-board.zh-CN.md)。
 
 ## 状态与事务
 

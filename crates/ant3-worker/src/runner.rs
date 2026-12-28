@@ -150,6 +150,34 @@ struct StreamingModel {
     store: Host,
     run: String,
 }
+struct RunCallGuard<'a> {
+    store: &'a crate::host::Host,
+    run: String,
+    root: Option<String>,
+    live: &'a ant3_plugin_api::model::LiveOutput,
+    sent_before: u64,
+    input_tokens: u64,
+    done: bool,
+}
+
+impl Drop for RunCallGuard<'_> {
+    fn drop(&mut self) {
+        if self.done || self.live.sent_request_count() <= self.sent_before {
+            return;
+        }
+        let output = self.live.partial_output_tokens();
+        let input = self.input_tokens;
+        let _ = self.store.record_run_round(&self.run);
+        if input.saturating_add(output) > 0 {
+            let _ = self.store.record_run_tokens(&self.run, input.saturating_add(output));
+            if let Some(root) = &self.root {
+                let cost = self.store.turn_energy_cost(input, output, None);
+                let _ = self.store.charge_turn(root, &self.run, cost);
+            }
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl Model for StreamingModel {
     fn metadata(&self) -> Value {
@@ -202,9 +230,6 @@ impl Model for StreamingModel {
                 json!({"rounds":usage.rounds,"max_rounds":budgets.max_rounds}),
             ));
         }
-        self.store
-            .record_run_round(&self.run)
-            .map_err(|error| Error::new(error.1))?;
         if !live.is_internal() {
             self.frames.attach(&mut input);
             if let Some(root) = &self.workspace {
@@ -212,6 +237,19 @@ impl Model for StreamingModel {
             }
         }
         let generation = uuid::Uuid::new_v4().to_string();
+        let input_tokens = serde_json::to_vec(&input)
+            .map(|bytes| u64::try_from(bytes.len().div_ceil(3)).unwrap_or(u64::MAX))
+            .unwrap_or(0);
+        let sent_before = live.sent_request_count();
+        let mut call_guard = RunCallGuard {
+            store: &self.store,
+            run: self.run.clone(),
+            root: root.clone(),
+            live,
+            sent_before,
+            input_tokens,
+            done: false,
+        };
         let future = async {
             if live.is_internal() {
                 self.provider.complete(input, live, cancel).await
@@ -271,34 +309,55 @@ impl Model for StreamingModel {
                 {
                     observation(self.store.record("execution.text_end",&self.run,json!({"generation":generation,"text":result.as_ref().map(|r|r.text.as_str()).unwrap_or(&text),"error":result.as_ref().err()})), "text_end")?;
                 }
-                if let Ok(reply) = &result
-                    && let Some(tokens) = &reply.usage
-                {
-                    let _ = self
-                        .store
-                        .record_run_tokens(&self.run, tokens.input + tokens.output);
+                let capacity_wait = result
+                    .as_ref()
+                    .err()
+                    .is_some_and(|error| error.code == CapacityWait::ERROR_CODE);
+                let dispatched = live.sent_request_count() > sent_before;
+                if capacity_wait || !dispatched {
+                    // Queue/budget parks and local pre-send errors never reached
+                    // the model and do not consume a Run round.
+                    call_guard.done = true;
+                    return result;
                 }
-                if let (Some(root), Ok(reply)) = (&root, &result) {
-                    let cost = reply
-                        .usage
-                        .as_ref()
-                        .map(|u| {
-                            self.store.turn_energy_cost(
-                                u.input,
-                                u.output,
-                                u.cached_input,
-                            )
-                        })
-                        .unwrap_or(
-                            self.store
-                                .execution_settings()
-                                .map_err(|e| Error::new(e.1))?
-                                .unknown_energy_cost,
-                        );
+                self.store
+                    .record_run_round(&self.run)
+                    .map_err(|error| Error::new(error.1))?;
+                let exact = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|reply| reply.usage.as_ref());
+                let (input_used, output_used) = exact
+                    .map(|tokens| (tokens.input, tokens.output))
+                    .unwrap_or((input_tokens, live.partial_output_tokens()));
+                let _ = self
+                    .store
+                    .record_run_tokens(&self.run, input_used.saturating_add(output_used));
+                if let Some(root) = &root {
+                    let cost = match result.as_ref().ok() {
+                        Some(reply) => reply
+                            .usage
+                            .as_ref()
+                            .map(|u| {
+                                self.store.turn_energy_cost(
+                                    u.input,
+                                    u.output,
+                                    u.cached_input,
+                                )
+                            })
+                            .unwrap_or(
+                                self.store
+                                    .execution_settings()
+                                    .map_err(|e| Error::new(e.1))?
+                                    .unknown_energy_cost,
+                            ),
+                        None => self.store.turn_energy_cost(input_used, output_used, None),
+                    };
                     self.store
                         .charge_turn(root, &self.run, cost)
                         .map_err(|e| Error::new(e.1))?;
                 }
+                call_guard.done = true;
                 return result;
             }
         }

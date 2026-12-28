@@ -271,8 +271,14 @@ async fn health(
     if shutdown.is_some_and(|token| token.is_cancelled()) {
         return fault(503, "worker_unavailable").into_response();
     }
-    let storage = app.store.storage_stats().ok();
-    Json(json!({"status":"ok","product":"Ant³","stage":"kernel-preview","storage":storage})).into_response()
+    match app.store.storage_stats() {
+        Ok(storage) => Json(json!({"status":"ok","product":"Ant³","stage":"kernel-preview","storage":storage})).into_response(),
+        Err(error) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"status":"degraded","product":"Ant³","error":error.1})),
+        )
+            .into_response(),
+    }
 }
 
 pub(super) fn task_routes() -> Router<App> {

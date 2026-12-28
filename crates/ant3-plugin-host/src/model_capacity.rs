@@ -5,11 +5,11 @@ use ant3_plugin_api::{
     model::{
         CapacityAdmission, CapacityWait, CapacityWaitReason, DEFAULT_EXECUTION_SLOTS, FailureKind,
         LiveOutput, ModelBackend, ModelContextLimits, ModelInput, ModelPurpose, ModelReply,
-        ModelServiceError,
+        ModelServiceError, TokenUsage,
     },
     tool::{Error, Result},
 };
-use crate::model_budget::{check_global_budget, record_global_budget};
+use crate::model_budget::{BudgetReservation, check_global_budget, record_global_budget, reserve_global_budget};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -24,6 +24,7 @@ use tokio::sync::Notify;
 /// Native Runs can persist waits after this much time in the local queue.
 const INLINE_RUN_WAIT: Duration = Duration::from_secs(5);
 const QUEUE_RECHECK_MS: i64 = 5_000;
+const MAX_RETRY_AFTER_SECONDS: u64 = 300;
 const SUCCESSES_TO_INCREASE_LIMIT: usize = 3;
 
 struct Admission {
@@ -189,8 +190,9 @@ impl Permit<'_> {
                 let hinted_ms = error.details["retry_after_seconds"]
                     .as_u64()
                     .unwrap_or(0)
+                    .min(MAX_RETRY_AFTER_SECONDS)
                     .saturating_mul(1_000);
-                let delay = i64::try_from(hinted_ms).unwrap_or(i64::MAX).max(default_ms);
+                let delay = i64::try_from(hinted_ms).unwrap_or(300_000).max(default_ms);
                 state.cooldown_until_ms = state.cooldown_until_ms.max(now.saturating_add(delay));
                 state.limit = (state.limit / 2).max(1);
                 error.details["capacity_group"] = serde_json::json!(group);
@@ -341,6 +343,42 @@ pub(crate) struct ScheduledModel {
     resumed_queue_at: AtomicI64,
 }
 
+fn partial_usage(live: &LiveOutput, estimated_input: u64, reply: Option<&TokenUsage>) -> TokenUsage {
+    reply.cloned().unwrap_or(TokenUsage {
+        input: estimated_input,
+        output: live.partial_output_tokens(),
+        cached_input: None,
+    })
+}
+
+struct GlobalUsageDropGuard<'a> {
+    live: &'a LiveOutput,
+    purpose: ModelPurpose,
+    sent_before: u64,
+    estimated_input: u64,
+    reservation: Option<Box<dyn BudgetReservation>>,
+    done: bool,
+}
+
+impl GlobalUsageDropGuard<'_> {
+    fn commit_usage(&mut self, usage: &TokenUsage) {
+        if let Some(reservation) = self.reservation.take() {
+            reservation.commit(Some(usage));
+        } else {
+            record_global_budget(self.purpose, Some(usage));
+        }
+    }
+}
+
+impl Drop for GlobalUsageDropGuard<'_> {
+    fn drop(&mut self) {
+        if !self.done && self.live.sent_request_count() > self.sent_before {
+            let usage = partial_usage(self.live, self.estimated_input, None);
+            self.commit_usage(&usage);
+        }
+    }
+}
+
 impl ScheduledModel {
     pub(crate) fn wrap(
         inner: Arc<dyn ModelBackend>,
@@ -371,6 +409,9 @@ impl ScheduledModel {
                 ModelPurpose::Title | ModelPurpose::Learning | ModelPurpose::Probe
             );
         check_global_budget(purpose, park_run)?;
+        let estimated_input = serde_json::to_vec(&input)
+            .map(|bytes| u64::try_from(bytes.len().div_ceil(3)).unwrap_or(u64::MAX))
+            .unwrap_or(0);
         let queued_at = if park_run {
             self.resumed_queue_at.swap(0, Ordering::Relaxed)
         } else {
@@ -393,6 +434,22 @@ impl ScheduledModel {
             ),
             None => None,
         };
+        // Atomically check and reserve after queueing: concurrent calls cannot all
+        // pass max_requests, and unreleased reservations roll back on drop.
+        let reservation = reserve_global_budget(
+            purpose,
+            estimated_input.min(i64::MAX as u64) as i64,
+            park_run,
+        )?;
+        let sent_before = live.sent_request_count();
+        let mut usage_guard = GlobalUsageDropGuard {
+            live,
+            purpose,
+            sent_before,
+            estimated_input,
+            reservation,
+            done: false,
+        };
         let request = async {
             if streamed {
                 self.inner
@@ -410,10 +467,15 @@ impl ScheduledModel {
         if let (Some(group), Some(permit)) = (self.group.as_deref(), permit) {
             permit.observe(&mut result, group);
         }
-        record_global_budget(
-            purpose,
-            result.as_ref().ok().and_then(|reply| reply.usage.as_ref()),
-        );
+        if result.is_ok() || live.sent_request_count() > sent_before {
+            let usage = partial_usage(
+                live,
+                estimated_input,
+                result.as_ref().ok().and_then(|reply| reply.usage.as_ref()),
+            );
+            usage_guard.commit_usage(&usage);
+        }
+        usage_guard.done = true;
         result
     }
 }

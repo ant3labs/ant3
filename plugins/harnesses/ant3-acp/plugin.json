@@ -9,7 +9,7 @@
   "default_enabled": false,
   "locked": false,
   "configuration": "acp",
-  "readiness": "acp_executor",
+  "readiness": "development",
   "exclusive_group": "execution-harness",
   "contributions": {}
 }

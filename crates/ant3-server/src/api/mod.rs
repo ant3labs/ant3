@@ -80,7 +80,7 @@ async fn localize(mut request: Request, next: Next) -> Response {
             "invalid_task_input" => "消息不能为空，最长为 64 KB。",
             "board_review_result_changed" => "任务结果已变化，请刷新后查看最新状态。",
             "board_result_already_reviewed" => "此结果已读。",
-            "task_attachments_limit" => "每条任务最多可发送 10 个附件，合计不超过 100 MB。",
+            "task_attachments_limit" => "每条任务最多可发送 32 个附件，合计不超过 512 MiB。",
             "board_no_eligible_preset" => "没有可接下此任务的蚂蚁。",
             "board_schedule_limit" => "定时任务数量已达到上限。",
             "preset_in_use" => "该蚁种仍被进行中的任务、活跃实例或待质检计划占用，暂时无法删除。",

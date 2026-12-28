@@ -26,14 +26,62 @@ impl ModelSpeed {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone)]
 pub struct ModelSelection {
     pub model: String,
-    #[serde(default)]
     pub activate: bool,
     pub reasoning_effort: Option<String>,
     pub speed: Option<ModelSpeed>,
+    pub clear_reasoning_effort: bool,
+    pub clear_speed: bool,
+}
+
+impl<'de> Deserialize<'de> for ModelSelection {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Raw {
+            model: String,
+            #[serde(default)]
+            activate: bool,
+            #[serde(default, deserialize_with = "present_value")]
+            reasoning_effort: Option<serde_json::Value>,
+            #[serde(default, deserialize_with = "present_value")]
+            speed: Option<serde_json::Value>,
+        }
+        fn present_value<'de, D>(
+            deserializer: D,
+        ) -> std::result::Result<Option<serde_json::Value>, D::Error>
+        where
+            D: serde::Deserializer<'de>,
+        {
+            serde_json::Value::deserialize(deserializer).map(Some)
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        let clear_reasoning_effort =
+            matches!(raw.reasoning_effort, Some(serde_json::Value::Null));
+        let clear_speed = matches!(raw.speed, Some(serde_json::Value::Null));
+        fn parse_optional<T: serde::de::DeserializeOwned>(
+            value: Option<serde_json::Value>,
+        ) -> std::result::Result<Option<T>, serde_json::Error> {
+            match value {
+                None | Some(serde_json::Value::Null) => Ok(None),
+                Some(value) => serde_json::from_value(value).map(Some),
+            }
+        }
+        Ok(Self {
+            model: raw.model,
+            activate: raw.activate,
+            reasoning_effort: parse_optional(raw.reasoning_effort)
+                .map_err(serde::de::Error::custom)?,
+            speed: parse_optional(raw.speed).map_err(serde::de::Error::custom)?,
+            clear_reasoning_effort,
+            clear_speed,
+        })
+    }
 }
 
 #[derive(Debug, Clone, thiserror::Error)]
@@ -388,6 +436,7 @@ pub struct LiveOutput {
     purpose: Option<ModelPurpose>,
     admission: Mutex<Option<CapacityAdmission>>,
     attempts: Mutex<Vec<TransportAttempt>>,
+    sent_requests: AtomicU64,
     observing_first_output: AtomicBool,
 }
 impl LiveOutput {
@@ -416,6 +465,7 @@ impl LiveOutput {
     }
 
     pub fn request_sent(&self) {
+        self.sent_requests.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut attempts) = self.attempts.lock() {
             attempts.push(TransportAttempt {
                 sent_at_ms: SystemTime::now()
@@ -521,6 +571,16 @@ impl LiveOutput {
     }
     pub fn text_so_far(&self) -> String {
         self.text.lock().map(|t| t.clone()).unwrap_or_default()
+    }
+    /// Count of requests actually handed to the transport. Used to distinguish
+    /// dropped in-flight calls from pre-send queue/preflight errors.
+    pub fn sent_request_count(&self) -> u64 {
+        self.sent_requests.load(Ordering::Relaxed)
+    }
+    pub fn partial_output_tokens(&self) -> u64 {
+        let text = self.text.lock().map(|t| t.len()).unwrap_or_default();
+        let reasoning = self.reasoning.lock().map(|r| r.len()).unwrap_or_default();
+        u64::try_from(text.saturating_add(reasoning).div_ceil(3)).unwrap_or(u64::MAX)
     }
     pub fn reset(&self) {
         if let Ok(mut text) = self.text.lock() {

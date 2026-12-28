@@ -339,6 +339,15 @@ impl crate::Database {
                     )?;
                 }
                 resume_count += 1;
+                if wait_reason.as_deref() == Some("model_capacity")
+                    && let Some(queued_at_ms) = model_queued_at_ms
+                {
+                    let parked_ms = request.at.saturating_sub(queued_at_ms).max(0);
+                    tx.execute(
+                        "UPDATE runs SET started_at = started_at + ? WHERE id=? AND started_at IS NOT NULL",
+                        params![parked_ms, run],
+                    )?;
+                }
                 crate::repositories::runs::resume_wait_tx(tx, &run, resume_count)?;
                 crate::repositories::events::append_tx(
                     tx,
@@ -457,7 +466,7 @@ impl crate::Database {
         at: i64,
     ) -> PResult<()> {
         let fingerprint = serde_json::json!({"state":state,"report":report}).to_string();
-        if state == "failed" && self.recover_remote_dispatch(lease, &fingerprint, at)? {
+        if state == "failed" && self.recover_remote_dispatch(lease, &fingerprint, &report, at)? {
             return Ok(());
         }
         self.immediate_transaction(|tx| {
@@ -508,10 +517,55 @@ impl crate::Database {
                 )?;
             }
             release_tx(tx, &lease.run_id)?;
+            record_remote_usage_tx(tx, &lease.run_id, &report, at)?;
             save_remote_settle_tx(tx, &key, &fingerprint, &lease.run_id)?;
             crate::repositories::lifecycle::reconcile_tx(tx, at)
         })
     }
+}
+
+fn record_remote_usage_tx(
+    tx: &Transaction<'_>,
+    run: &str,
+    report: &serde_json::Value,
+    at: i64,
+) -> PResult<()> {
+    let usage = report.get("usage").filter(|value| value.is_object());
+    let tokens = usage
+        .map(|value| {
+            value["input"]
+                .as_u64()
+                .unwrap_or_default()
+                .saturating_add(value["output"].as_u64().unwrap_or_default())
+                .min(i64::MAX as u64) as i64
+        })
+        .unwrap_or(0);
+    let unknown = usage.is_none();
+    if tokens > 0 {
+        tx.execute(
+            "INSERT INTO run_usage(run_id,tokens,updated_at) VALUES(?1,?3,?2)
+             ON CONFLICT(run_id) DO UPDATE SET tokens=tokens+excluded.tokens,updated_at=excluded.updated_at",
+            rusqlite::params![run, at, tokens],
+        )?;
+    }
+    tx.execute(
+        "INSERT INTO global_model_usage(at,purpose,tokens,unknown_usage) VALUES(?1,'execution',?2,?3)",
+        rusqlite::params![at, tokens.max(0), unknown as i64],
+    )?;
+    // Keep rows bounded by the configured budget window (matching GlobalBudgetGuard).
+    let window_seconds: i64 = tx
+        .query_row(
+            "SELECT COALESCE(json_extract(value,'$.window_seconds'),86400) FROM settings WHERE key='global_budget'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(86_400);
+    let keep_ms = window_seconds.max(1).saturating_mul(1000).max(24 * 60 * 60 * 1000);
+    tx.execute(
+        "DELETE FROM global_model_usage WHERE at < ?",
+        rusqlite::params![at.saturating_sub(keep_ms)],
+    )?;
+    Ok(())
 }
 
 fn recover_remote_tx(tx: &Transaction<'_>, run: &str, agent: &str, at: i64) -> PResult<()> {
@@ -534,6 +588,7 @@ impl crate::Database {
         &self,
         lease: &ant3_plugin_api::lease::RunLease,
         fingerprint: &str,
+        report: &serde_json::Value,
         at: i64,
     ) -> PResult<bool> {
         self.immediate_transaction(|tx| {
@@ -567,6 +622,7 @@ impl crate::Database {
             }
             requeue_tx(tx, &lease.run_id)?;
             release_tx(tx, &lease.run_id)?;
+            record_remote_usage_tx(tx, &lease.run_id, report, at)?;
             save_remote_settle_tx(tx, &key, fingerprint, &lease.run_id)?;
             crate::repositories::events::append_tx(
                 tx,

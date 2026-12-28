@@ -66,15 +66,9 @@ fn wake_shutdown_drained_runs_tx(tx: &rusqlite::Transaction<'_>, at: i64) -> PRe
             .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
             .collect::<Result<Vec<_>, _>>()?
     };
+    let unknown_cost = crate::repositories::lifecycle::energy_unknown_cost_tx(tx)?;
     for (run, agent) in cancelled {
-        super::finish_run_tx(
-            tx,
-            &run,
-            &agent,
-            "cancelled",
-            json!({"error":{"code":"cancelled"}}),
-            at,
-        )?;
+        crate::repositories::lifecycle::cancel_parked_run_tx(tx, &run, &agent, at, unknown_cost)?;
     }
     Ok(())
 }
@@ -150,10 +144,9 @@ fn recover_running_run(
             Some(_) => "failed",
         };
         (state, report)
-    } else if resume_count > 0
-        && session
-            .as_ref()
-            .is_some_and(|s| s["inputs"].get(&delivery).is_none())
+    } else if session
+        .as_ref()
+        .is_none_or(|s| s["inputs"].get(&delivery).is_none())
     {
         let cancelled = !super::cancel_allowed_tx(tx, run)?;
         if cancelled {

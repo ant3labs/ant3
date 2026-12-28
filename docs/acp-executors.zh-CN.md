@@ -1,5 +1,8 @@
 # ACP 外部执行器
 
+> **当前状态：开发中，暂停迭代。** `ant3-acp` 插件的 `readiness` 标为 `development`，默认停用且在插件目录中不可启用；即使数据库里保留过旧的启用记录，`builtin_plugin_states` 也会强制关闭它并保持内置 Native Harness 可用。下文描述的是暂停前的设计与既有配置格式，恢复迭代前不保证外部 ACP 行为持续兼容。
+
+
 Ant³ daemon 可以注册支持 Agent Client Protocol（ACP）v1 stdio 的外部执行器。Preset 选择 ACP 智能体后，Worker 通过 `AcpHarnessBackend` 将整次 Run 交给该执行器，并把回复、停止原因和活动时间线纳入统一 Run 结果。当前 ACP 执行器作为 Harness 后端使用，不再作为原生 Harness 的额外委派工具。
 
 ## 注册执行器

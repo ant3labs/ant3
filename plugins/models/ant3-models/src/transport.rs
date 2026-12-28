@@ -230,7 +230,8 @@ impl Provider {
                             .saturating_add(1),
                     )
                 })
-            });
+            })
+            .map(|seconds| seconds.min(300));
         if streaming
             && status.is_success()
             && response

@@ -18,12 +18,14 @@ pub struct ModelOptions {
     pub reasoning: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Serialized as null when unset so an explicit clear is distinguishable
+    /// from a legacy partial save that omitted the key.
+    #[serde(default)]
     pub speed: Option<ModelSpeed>,
-    /// Route this model through the OpenCode catalog endpoint instead of the
-    /// Go endpoint when the saved service points at OpenCode Go.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub opencode_free: bool,
+    /// Explicit true/false overrides OpenCode free routing; None uses conservative
+    /// fallback detection for manually configured model IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opencode_free: Option<bool>,
 }
 
 pub fn valid_reasoning_effort(level: &str) -> bool {

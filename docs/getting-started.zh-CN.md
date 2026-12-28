@@ -70,6 +70,8 @@ OpenCode Go 订阅使用控制台个人 API Key（`oc_sk_...`）。模型服务�
 - `POST /api/v1/settings/model-services/discover`：返回模型 ID 字符串数组，兼容既有客户端。
 - `POST /api/v1/settings/model-services/catalog`：返回 `{id, name, free, opencode_free, context_window_tokens, max_output_tokens}` 数组，供设置界面展示 Free 模型并自动填充模型参数。
 
+`options.<model>.opencode_free` 为三态布尔：显式 `true` / `false` 强制或禁止改走通用 Free 端点，省略时才对少数已知模型使用保守回退判断。模型列表中的 `limit.context` 若不在 `1..=100,000,000` 内会被忽略；保存服务时也会校验窗口范围、`max_output_tokens > 0` 以及 `speed` 与协议是否兼容。`PUT /api/v1/settings/model-services/{id}` 的模型选择请求显式传 `"speed": null` 或 `"reasoning_effort": null` 可清除已保存的档位，省略字段则保持原值。
+
 在客户端的协作设置里调整「蚁群并发槽」，或通过内核设置 `concurrency.max_concurrent_runs` 配置，范围为 1 至 256，默认 16。所有模型服务共用这个总额度。在 `models save` 的服务 JSON 中可配置 `"capacity":{"group":"studio","max_concurrent":8}`，让配置为 `studio` 的不同地址共用最多 8 个名额。同组配置了不同上限时取最小值，且仍受总额度约束。编辑服务时省略 `capacity` 会保留当前配置，提交 `"capacity":{}` 会恢复按地址分组并继承总额度。
 
 也可以通过 `ant3 up --codex-config-dir /path/to/codex-config --model gpt-6-luna` 读取已有的 Responses 配置。该方式使用 `config.toml` 中的服务地址与 `env_key`，未指定 `env_key` 时读取同目录 `auth.json` 的 `OPENAI_API_KEY`。如需安排智能体直接执行任务，在 Preset 中选择已注册的 ACP 执行器。[ACP 执行器](acp-executors.zh-CN.md)

@@ -127,12 +127,17 @@ impl Store {
             }
         }
         for members in groups.into_values() {
-            let explicitly_enabled = members
+            let available = members
+                .iter()
+                .copied()
+                .filter(|manifest| !plugin_in_development(manifest))
+                .collect::<Vec<_>>();
+            let explicitly_enabled = available
                 .iter()
                 .copied()
                 .find(|manifest| stored.get(&manifest.id).copied() == Some(true));
             let active = explicitly_enabled.or_else(|| {
-                members
+                available
                     .iter()
                     .copied()
                     .find(|manifest| manifest.default_enabled)

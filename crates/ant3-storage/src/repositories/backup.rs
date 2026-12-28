@@ -1,7 +1,7 @@
 //! Online consistent SQLite backup and offline restore helpers.
 
 use crate::{Database, PResult, fault};
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::fs;
@@ -28,27 +28,99 @@ fn set_private(path: &Path, mode: u32) {
     let _ = (path, mode);
 }
 
+fn lexical_path(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            _ => out.push(component.as_os_str()),
+        }
+    }
+    out
+}
+
+fn clean_relative(path: &Path) -> Option<PathBuf> {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::Normal(part) => out.push(part),
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+fn canonical_existing(path: &Path) -> std::io::Result<PathBuf> {
+    if let Ok(canonical) = path.canonicalize() {
+        return Ok(canonical);
+    }
+    let mut ancestor = path.to_path_buf();
+    let mut suffix = Vec::new();
+    loop {
+        let Some(name) = ancestor.file_name() else {
+            return path.canonicalize();
+        };
+        suffix.push(name.to_os_string());
+        ancestor.pop();
+        if let Ok(mut base) = ancestor.canonicalize() {
+            for part in suffix.iter().rev() {
+                base.push(part);
+            }
+            return Ok(lexical_path(&base));
+        }
+    }
+}
+
 fn copy_tree(
+    root: &Path,
     source: &Path,
     destination: &Path,
     files: &mut u64,
     bytes: &mut u64,
-    skipped_symlinks: &mut u64,
+    links: &mut Vec<Value>,
 ) -> std::io::Result<()> {
     fs::create_dir_all(destination)?;
     set_private(destination, 0o700);
+    let canonical_root = root.canonicalize()?;
     for entry in fs::read_dir(source)? {
         let entry = entry?;
         let path = entry.path();
         let meta = fs::symlink_metadata(&path)?;
         if meta.file_type().is_symlink() {
-            *skipped_symlinks += 1;
-            continue;
-        }
-        let target = destination.join(entry.file_name());
-        if meta.is_dir() {
-            copy_tree(&path, &target, files, bytes, skipped_symlinks)?;
+            let link = fs::read_link(&path)?;
+            // Preserve only relative links that stay inside the backed-up tree.
+            // Escaping or broken links fail the backup instead of being lost silently.
+            let resolved = lexical_path(&path.parent().unwrap_or(root).join(&link));
+            if !link.is_relative()
+                || !resolved.starts_with(canonical_root.as_path())
+                || !path.canonicalize().is_ok_and(|target| target.starts_with(&canonical_root))
+            {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "workspace contains an external or broken symlink",
+                ));
+            }
+            let rel = path
+                .strip_prefix(root)
+                .map_err(|_| std::io::Error::other("symlink outside workspace"))?;
+            links.push(json!({
+                "path": rel.to_string_lossy().replace('\\', "/"),
+                "target": link.to_string_lossy(),
+            }));
+        } else if meta.is_dir() {
+            let target = destination.join(entry.file_name());
+            copy_tree(root, &path, &target, files, bytes, links)?;
         } else if meta.is_file() {
+            let target = destination.join(entry.file_name());
             fs::copy(&path, &target)?;
             set_private(&target, 0o600);
             *files += 1;
@@ -139,24 +211,128 @@ fn restore_tree(target: &Path, snapshot: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn manifest_target(data_dir: &Path, workspace_root: &str) -> Result<PathBuf, ()> {
-    if workspace_root.is_empty() {
+fn current_workspace_root(data_dir: &Path, database: &Path) -> PathBuf {
+    let configured = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .ok()
+        .and_then(|connection| {
+            connection
+                .query_row(
+                    "SELECT json_extract(value,'$') FROM settings WHERE key='workspace_root'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()
+                .ok()
+                .flatten()
+        });
+    if let Some(value) = configured {
+        let expanded = if let Some(rest) = value.strip_prefix('~') {
+            std::env::home_dir()
+                .map(|home| home.join(rest))
+                .unwrap_or_else(|| PathBuf::from(&value))
+        } else {
+            PathBuf::from(&value)
+        };
+        let joined = if expanded.is_absolute() {
+            expanded
+        } else {
+            data_dir.join(expanded)
+        };
+        if let Ok(canonical) = canonical_existing(&joined) {
+            return canonical;
+        }
+    }
+    if let Some(home) = std::env::home_dir()
+        && data_dir == home.join("Library/Application Support/Ant3")
+        && let Ok(canonical) = canonical_existing(&home.join(".ant3"))
+    {
+        return canonical;
+    }
+    canonical_existing(&data_dir.join("workspaces")).unwrap_or_else(|_| data_dir.join("workspaces"))
+}
+
+fn manifest_target(
+    data_dir: &Path,
+    workspace_root: &str,
+    current_workspace: &Path,
+) -> Result<PathBuf, ()> {
+    if workspace_root.is_empty() || workspace_root.contains('\0') {
         return Err(());
     }
+    let data_abs = canonical_existing(data_dir).map_err(|_| ())?;
     let path = Path::new(workspace_root);
-    let target = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        data_dir.join(path)
-    };
-    if target == data_dir
-        || target == Path::new("/")
-        || target.is_symlink()
-        || (target.exists() && !target.is_dir())
+    if !path.is_absolute()
+        && path.components().any(|part| matches!(part, std::path::Component::ParentDir))
     {
         return Err(());
     }
-    Ok(target)
+    let target = if path.is_absolute() {
+        lexical_path(path)
+    } else {
+        lexical_path(&data_abs.join(path))
+    };
+    let canonical_target = canonical_existing(&target).map_err(|_| ())?;
+    let current = canonical_existing(current_workspace).unwrap_or_else(|_| current_workspace.to_path_buf());
+    let inside_data = canonical_target.starts_with(&data_abs) && canonical_target != data_abs;
+    let is_current_workspace = canonical_target == current && canonical_target != data_abs;
+    if (!inside_data && !is_current_workspace)
+        || canonical_target == Path::new("/")
+        || canonical_target == std::env::home_dir().as_deref().unwrap_or(Path::new(""))
+        || canonical_target.is_symlink()
+    {
+        return Err(());
+    }
+    Ok(canonical_target)
+}
+
+fn validated_links(
+    links_value: &Value,
+) -> Result<Vec<(PathBuf, PathBuf)>, ()> {
+    let mut links = Vec::new();
+    let Some(items) = links_value.as_array() else {
+        return Ok(links);
+    };
+    for item in items {
+        let rel = item["path"].as_str().ok_or(())?;
+        let link = item["target"].as_str().ok_or(())?;
+        if link.is_empty() || link.contains('\0') {
+            return Err(());
+        }
+        let rel_path = clean_relative(Path::new(rel)).ok_or(())?;
+        if rel_path.as_os_str().is_empty() {
+            return Err(());
+        }
+        let link_path = Path::new(link);
+        let parent = rel_path.parent().unwrap_or_else(|| Path::new(""));
+        let combined = clean_relative(&parent.join(link_path)).ok_or(())?;
+        links.push((rel_path, combined));
+    }
+    Ok(links)
+}
+
+fn restore_links(target: &Path, links: &[(PathBuf, PathBuf)]) -> std::io::Result<()> {
+    if links.is_empty() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        for (rel, link) in links {
+            let destination = target.join(rel);
+            if let Some(parent) = destination.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            std::os::unix::fs::symlink(link, destination)?;
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (target, links);
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "symlink restore unsupported on this platform",
+        ))
+    }
 }
 
 pub fn validate_backup(file: &Path) -> PResult<Value> {
@@ -169,7 +345,7 @@ pub fn validate_backup(file: &Path) -> PResult<Value> {
         return Err(fault(422, "backup_integrity_failed"));
     }
     let schema_version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if schema_version <= 0 || schema_version > crate::SCHEMA_VERSION {
+    if !(55..=crate::SCHEMA_VERSION).contains(&schema_version) {
         return Err(fault(422, "database_version_unsupported"));
     }
     let tables: i64 = connection.query_row(
@@ -177,6 +353,18 @@ pub fn validate_backup(file: &Path) -> PResult<Value> {
         [],
         |row| row.get(0),
     )?;
+    for required in ["runs", "model_services", "settings", "instances"] {
+        let exists: i64 = connection
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",
+                [required],
+                |row| row.get(0),
+            )
+            .unwrap_or_default();
+        if exists != 1 {
+            return Err(fault(422, "backup_integrity_failed"));
+        }
+    }
     if tables == 0 {
         return Err(fault(422, "backup_integrity_failed"));
     }
@@ -208,17 +396,18 @@ pub fn write_workspace_snapshot(
         set_private(&files_dir, 0o700);
         let mut workspace_files = 0u64;
         let mut workspace_bytes = 0u64;
-        let mut skipped_symlinks = 0u64;
+        let mut links = Vec::new();
         let mut workspace_included = false;
         let workspace_value = match workspace_root.filter(|root| root.is_dir()) {
             Some(root) => {
                 workspace_included = true;
                 copy_tree(
                     root,
+                    root,
                     &files_dir.join("workspace"),
                     &mut workspace_files,
                     &mut workspace_bytes,
-                    &mut skipped_symlinks,
+                    &mut links,
                 )
                 .map_err(|_| fault(500, "backup_write_failed"))?;
                 if root.starts_with(data_dir) {
@@ -240,7 +429,8 @@ pub fn write_workspace_snapshot(
             "workspace_included": workspace_included,
             "workspace_files": workspace_files,
             "workspace_bytes": workspace_bytes,
-            "workspace_skipped_symlinks": skipped_symlinks,
+            "workspace_skipped_symlinks": 0,
+            "workspace_links": links,
         });
         fs::write(
             files_dir.join("manifest.json"),
@@ -254,7 +444,8 @@ pub fn write_workspace_snapshot(
             "workspace_included": workspace_included,
             "workspace_files": workspace_files,
             "workspace_bytes": workspace_bytes,
-            "workspace_skipped_symlinks": skipped_symlinks,
+            "workspace_skipped_symlinks": 0,
+            "workspace_links": links,
         }))
     })();
     if result.is_err() {
@@ -280,11 +471,16 @@ impl Database {
             .to_str()
             .ok_or_else(|| fault(400, "backup_path_invalid"))?;
         {
-            let connection = self.lock()?;
-            if connection
-                .execute("VACUUM INTO ?1", params![destination_text])
-                .is_err()
-            {
+            // Use a dedicated connection so a long VACUUM INTO does not hold the
+            // daemon's single-connection Mutex and starve lease heartbeats/writes.
+            let source_file = self.database_file()?;
+            let result = Connection::open(&source_file)
+                .and_then(|connection| {
+                    connection.busy_timeout(std::time::Duration::from_secs(10))?;
+                    connection.execute("VACUUM INTO ?1", params![destination_text])?;
+                    Ok(connection)
+                });
+            if result.is_err() {
                 let _ = std::fs::remove_file(destination);
                 return Err(fault(500, "backup_write_failed"));
             }
@@ -306,6 +502,27 @@ impl Database {
 
 /// Restore a validated backup while the daemon is stopped. The current database
 /// files are preserved together in a pre-restore directory for manual rollback.
+fn count_snapshot_files(root: &Path) -> Result<(u64, u64), ()> {
+    let mut files = 0u64;
+    let mut bytes = 0u64;
+    for entry in fs::read_dir(root).map_err(|_| ())? {
+        let entry = entry.map_err(|_| ())?;
+        let meta = fs::symlink_metadata(entry.path()).map_err(|_| ())?;
+        if meta.file_type().is_symlink() {
+            return Err(());
+        }
+        if meta.is_dir() {
+            let (sub_files, sub_bytes) = count_snapshot_files(&entry.path())?;
+            files = files.checked_add(sub_files).ok_or(())?;
+            bytes = bytes.checked_add(sub_bytes).ok_or(())?;
+        } else if meta.is_file() {
+            files = files.checked_add(1).ok_or(())?;
+            bytes = bytes.checked_add(meta.len()).ok_or(())?;
+        }
+    }
+    Ok((files, bytes))
+}
+
 pub fn restore_backup(data_dir: &Path, source: &Path) -> PResult<Value> {
     let validated = validate_backup(source)?;
     std::fs::create_dir_all(data_dir).map_err(|_| fault(500, "restore_write_failed"))?;
@@ -332,7 +549,9 @@ pub fn restore_backup(data_dir: &Path, source: &Path) -> PResult<Value> {
             .map_err(|_| fault(422, "backup_manifest_invalid"))?;
         let manifest: Value =
             serde_json::from_slice(&bytes).map_err(|_| fault(422, "backup_manifest_invalid"))?;
-        if manifest["format"].as_i64() != Some(BUNDLE_FORMAT) {
+        if manifest["format"].as_i64() != Some(BUNDLE_FORMAT)
+            || manifest["schema_version"].as_i64() != validated["schema_version"].as_i64()
+        {
             return Err(fault(422, "backup_manifest_invalid"));
         }
         Some(manifest)
@@ -341,6 +560,37 @@ pub fn restore_backup(data_dir: &Path, source: &Path) -> PResult<Value> {
     };
 
     let database = data_dir.join("ant3.db");
+    let prepared_workspace = if let Some(manifest) = &manifest
+        && manifest["workspace_included"] == true
+    {
+        let current_workspace = current_workspace_root(data_dir, &database);
+        let target = manifest_target(
+            data_dir,
+            manifest["workspace_root"].as_str().unwrap_or_default(),
+            &current_workspace,
+        )
+        .map_err(|()| fault(422, "backup_manifest_invalid"))?;
+        let links = validated_links(&manifest["workspace_links"])
+            .map_err(|()| fault(422, "backup_manifest_invalid"))?;
+        if !links.is_empty() && !cfg!(unix) {
+            return Err(fault(422, "backup_symlink_restore_unsupported"));
+        }
+        let snapshot = files_dir.join("workspace");
+        if !snapshot.is_dir() {
+            return Err(fault(422, "backup_manifest_invalid"));
+        }
+        let (actual_files, actual_bytes) =
+            count_snapshot_files(&snapshot).map_err(|()| fault(422, "backup_manifest_invalid"))?;
+        if manifest["workspace_files"].as_u64() != Some(actual_files)
+            || manifest["workspace_bytes"].as_u64() != Some(actual_bytes)
+        {
+            return Err(fault(422, "backup_manifest_invalid"));
+        }
+        Some((target, links, snapshot))
+    } else {
+        None
+    };
+
     let mut moved = Vec::new();
     for file in [
         database.clone(),
@@ -380,41 +630,32 @@ pub fn restore_backup(data_dir: &Path, source: &Path) -> PResult<Value> {
     }
 
     let mut workspace_restored = Value::Null;
-    if let Some(manifest) = &manifest
-        && manifest["workspace_included"] == true
-    {
-            let target = match manifest_target(
-                data_dir,
-                manifest["workspace_root"].as_str().unwrap_or_default(),
-            ) {
-                Ok(target) => target,
-                Err(()) => {
-                    rollback_database(&moved);
-                    return Err(fault(422, "backup_manifest_invalid"));
-                }
-            };
-            if let Some(parent) = target.parent() {
-                let _ = fs::create_dir_all(parent);
+    if let Some((target, links, snapshot)) = prepared_workspace {
+        if let Some(parent) = target.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let saved_workspace = safety_dir.join("workspace");
+        if target.exists() && move_to_safety(&target, &saved_workspace).is_err() {
+            rollback_database(&moved);
+            return Err(fault(500, "restore_write_failed"));
+        }
+        if restore_tree(&target, &snapshot)
+            .and_then(|_| restore_links(&target, &links))
+            .is_err()
+        {
+            remove_path(&target);
+            if saved_workspace.exists() {
+                let _ = move_to_safety(&saved_workspace, &target);
             }
-            let saved_workspace = safety_dir.join("workspace");
-            if target.exists() && move_to_safety(&target, &saved_workspace).is_err() {
-                rollback_database(&moved);
-                return Err(fault(500, "restore_write_failed"));
-            }
-            let snapshot = files_dir.join("workspace");
-            if restore_tree(&target, &snapshot).is_err() {
-                remove_path(&target);
-                if saved_workspace.exists() {
-                    let _ = move_to_safety(&saved_workspace, &target);
-                }
-                rollback_database(&moved);
-                return Err(fault(500, "restore_write_failed"));
-            }
-            workspace_restored = json!({
-                "workspace_root": target,
-                "files": manifest["workspace_files"],
-                "bytes": manifest["workspace_bytes"],
-            });
+            rollback_database(&moved);
+            return Err(fault(500, "restore_write_failed"));
+        }
+        let manifest = manifest.as_ref();
+        workspace_restored = json!({
+            "workspace_root": target,
+            "files": manifest.map(|m| m["workspace_files"].clone()).unwrap_or(Value::from(0)),
+            "bytes": manifest.map(|m| m["workspace_bytes"].clone()).unwrap_or(Value::from(0)),
+        });
     }
     Ok(json!({
         "restored_from": source,
@@ -424,5 +665,10 @@ pub fn restore_backup(data_dir: &Path, source: &Path) -> PResult<Value> {
         "schema_version": validated["schema_version"],
         "bytes": validated["bytes"],
         "workspace": workspace_restored,
+        "workspace_warning": if manifest.is_none() {
+            json!("backup_manifest_missing")
+        } else {
+            Value::Null
+        },
     }))
 }

@@ -25,7 +25,7 @@ use std::{
 pub use ant3_plugin_api::{Output, StaticPlugin};
 
 mod model_budget;
-pub use model_budget::{GlobalBudgetBlock, GlobalModelBudget, configure_global_model_budget, record_external_model_usage};
+pub use model_budget::{BudgetReservation, GlobalBudgetBlock, GlobalModelBudget, configure_global_model_budget, record_external_model_usage};
 mod model_capacity;
 pub use model_capacity::{ModelCall, admission_status, configure_model_capacity, configure_model_slots};
 mod transport;

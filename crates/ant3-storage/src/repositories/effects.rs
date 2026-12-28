@@ -75,6 +75,32 @@ impl crate::Database {
         Ok(map)
     }
 
+    pub fn prune_tool_effects(&self, cutoff_at: i64) -> PResult<usize> {
+        self.immediate_transaction(|tx| {
+            let mut total = 0usize;
+            loop {
+                let removed = tx.execute(
+                    "DELETE FROM tool_effects WHERE rowid IN (
+                         SELECT e.rowid FROM tool_effects e
+                         WHERE e.updated_at < ?1
+                           AND (
+                               NOT EXISTS(SELECT 1 FROM runs r WHERE r.id=e.attempt_id)
+                               OR EXISTS(SELECT 1 FROM runs r WHERE r.id=e.attempt_id
+                                         AND r.state IN ('completed','failed','cancelled','interrupted'))
+                           )
+                         LIMIT 2000
+                     )",
+                    params![cutoff_at],
+                )?;
+                total += removed;
+                if removed < 2000 {
+                    break;
+                }
+            }
+            Ok(total)
+        })
+    }
+
     pub fn tool_effect(
         &self,
         attempt_id: &str,

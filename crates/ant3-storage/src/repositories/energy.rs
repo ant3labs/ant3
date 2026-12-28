@@ -47,8 +47,8 @@ pub fn root_for_run(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> 
 impl crate::Database {
     pub fn charge_turn(&self, root: &str, run: &str, cost: i64, at: i64) -> PResult<()> {
         self.immediate_transaction(|tx| {
-            let (budget, reserved, spent, refunded) = balance(tx, root)?;
             add_spent(tx, root, cost)?;
+            let (budget, reserved, spent, refunded) = balance(tx, root)?;
             let available = budget + refunded - spent - reserved;
             if !crate::repositories::events::append_ledger_tx(
                 tx,

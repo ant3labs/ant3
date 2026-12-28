@@ -57,7 +57,7 @@ DP 描述当前实际承担这些功能的物理设计单元。这里按依赖�
 | DP-05 | Worker Runtime | `crates/ant3-worker` | Run 执行、租约、取消、恢复、工作区、Harness 选择和工具授权装配 |
 | DP-06 | Harness 与 Model Plugins | `plugins/harnesses/ant3-harness`、`plugins/harnesses/ant3-acp`、`plugins/models/ant3-models` | 模型循环、ACP 会话、模型协议、上下文、检查点和统一 HarnessBackend |
 | DP-07 | Tool 与 Skill Plugins | `plugins/tools/*`、`plugins/skills/*` | 文件、Shell、Browser、Search、Computer Use、Documents、Workspace 和技能实现 |
-| DP-08 | Link 与 SSH Transport | `crates/ant3-link`、`plugins/transports/ant3-ssh` | 设备身份、配对、路由证明、Connector、SSH 隧道和中继 |
+| DP-08 | Link 与 SSH Transport | `crates/ant3-server/src/link`、`crates/ant3-server/src/gateway` | 设备身份、配对、路由证明、Connector、SSH 隧道和中继 |
 | DP-09 | Core Orchestrator | `plugins/orchestrators/ant3-core` | 蚁群协作协议、任务板决策、Workshop 策略、协作工具和 Core 启停 |
 | DP-10 | Telemetry Observer | `plugins/observers/ant3-telemetry` | 事件导出、Trace 投影和观测后端适配 |
 | DP-11 | Distributed Isolation | `crates/ant3-distributed` | 多设备 Workshop 的未来协议和隔离实现，当前不接入主链路 |

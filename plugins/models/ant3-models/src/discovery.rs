@@ -1,7 +1,8 @@
 use crate::Protocol;
 use crate::Provider;
 use ant3_plugin_api::error::{PResult, fault};
-use serde_json::{Value, json};
+use ant3_plugin_api::model::ModelInput;
+use serde_json::Value;
 
 /// A model returned by a service's model list endpoint, including optional
 /// limits the service already reports for it.
@@ -21,11 +22,23 @@ pub struct DiscoveredModel {
     pub max_output_tokens: Option<usize>,
 }
 
-fn positive(value: &Value) -> Option<usize> {
+const MAX_MODEL_LIST_BYTES: usize = 32 * 1024 * 1024;
+const MAX_CONTEXT_TOKENS: usize = 100_000_000;
+
+fn positive(value: &Value, max: usize) -> Option<usize> {
     value
         .as_u64()
         .and_then(|number| usize::try_from(number).ok())
-        .filter(|number| *number > 0)
+        .filter(|number| *number > 0 && *number <= max)
+}
+
+fn non_chat_id(id: &str) -> bool {
+    let lower = id.to_ascii_lowercase();
+    lower.contains("embedding")
+        || lower.starts_with("text-embedding")
+        || lower.starts_with("tts-")
+        || lower.starts_with("whisper-")
+        || lower.starts_with("rerank")
 }
 
 fn zero_price(value: &Value) -> bool {
@@ -49,12 +62,21 @@ impl Provider {
             .collect())
     }
 
+    async fn fetch_json(&self, response: reqwest::Response, invalid_code: &str) -> PResult<Value> {
+        let mut bytes = Vec::new();
+        let mut response = response;
+        while let Some(chunk) = response.chunk().await.map_err(|_| fault(502, invalid_code))? {
+            if bytes.len().saturating_add(chunk.len()) > MAX_MODEL_LIST_BYTES {
+                return Err(fault(502, invalid_code));
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        serde_json::from_slice(&bytes).map_err(|_| fault(502, invalid_code))
+    }
+
     async fn fetch_model_list(&self, url: &str) -> PResult<Vec<Value>> {
         let response = self.settings_request(self.client.get(url)).await?;
-        let models: Value = response
-            .json()
-            .await
-            .map_err(|_| fault(502, "invalid_model_list"))?;
+        let models = self.fetch_json(response, "invalid_model_list").await?;
         models["data"]
             .as_array()
             .cloned()
@@ -68,7 +90,10 @@ impl Provider {
         for model in models {
             // OpenCode's catalog also contains embeddings and decision models.
             // Model services here only serve chat protocols.
-            if opencode_gateway && model["type"].as_str().is_some_and(|kind| kind != "chat") {
+            if model["type"].as_str().is_some_and(|kind| kind != "chat")
+                || (!opencode_gateway
+                    && model["id"].as_str().is_some_and(non_chat_id))
+            {
                 continue;
             }
             let Some(id) = model["id"].as_str() else {
@@ -89,11 +114,11 @@ impl Provider {
                     .map(str::to_owned),
                 free,
                 opencode_free: false,
-                context_window_tokens: positive(&model["limit"]["context"])
-                    .or_else(|| positive(&model["context_length"])),
-                max_output_tokens: positive(&model["limit"]["output"])
-                    .or_else(|| positive(&model["max_output_tokens"]))
-                    .or_else(|| positive(&model["top_provider"]["max_completion_tokens"])),
+                context_window_tokens: positive(&model["limit"]["context"], MAX_CONTEXT_TOKENS)
+                    .or_else(|| positive(&model["context_length"], MAX_CONTEXT_TOKENS)),
+                max_output_tokens: positive(&model["limit"]["output"], MAX_CONTEXT_TOKENS)
+                    .or_else(|| positive(&model["max_output_tokens"], MAX_CONTEXT_TOKENS))
+                    .or_else(|| positive(&model["top_provider"]["max_completion_tokens"], MAX_CONTEXT_TOKENS)),
             });
         }
         result
@@ -101,8 +126,9 @@ impl Provider {
 
     pub async fn discover_model_catalog(&self) -> PResult<Vec<DiscoveredModel>> {
         let mut result = self.catalog_entries(self.fetch_model_list(&self.models_url()).await?);
-        if let Some(url) = self.opencode_catalog_url() {
-            let listed = self.fetch_model_list(&url).await?;
+        if let Some(url) = self.opencode_catalog_url()
+            && let Ok(listed) = self.fetch_model_list(&url).await
+        {
             let known: std::collections::HashSet<_> = result.iter().map(|model| model.id.clone()).collect();
             result.extend(
                 self.catalog_entries(listed)
@@ -120,38 +146,28 @@ impl Provider {
     }
 
     pub(crate) async fn probe_connection(&self) -> PResult<()> {
-        let (path, body) = match self.protocol {
-            Protocol::OpenaiCompatible => (
-                "chat/completions",
-                json!({
-                    "model":self.model,"messages":[{"role":"user","content":"Reply OK."}],"max_completion_tokens":32
-                }),
-            ),
-            Protocol::OpenaiResponses => (
-                "responses",
-                json!({
-                    "model":self.model,"input":"Reply OK.","max_output_tokens":32
-                }),
-            ),
-            Protocol::Anthropic => (
-                "messages",
-                json!({
-                    "model":self.model,"messages":[{"role":"user","content":"Reply OK."}],"max_tokens":32
-                }),
-            ),
+        if matches!(
+            self.protocol,
+            Protocol::CodexCli | Protocol::Demo
+        ) {
+            return Err(fault(400, "invalid_provider_protocol"));
+        }
+        let path = match self.protocol {
+            Protocol::OpenaiCompatible => "chat/completions",
+            Protocol::OpenaiResponses => "responses",
+            Protocol::Anthropic => "messages",
             _ => return Err(fault(400, "invalid_provider_protocol")),
         };
-        let request = self
-            .client
-            .post(format!("{}/{path}", self.base))
-            .json(&body);
-        let reply: Value = self
-            .settings_request(request)
-            .await?
-            .json()
-            .await
-            .map_err(|_| fault(502, "invalid_model_response"))?;
-        // Some proxy services report upstream failures inside a 200 response.
+        let input = ModelInput {
+            system: String::new(),
+            text: "Reply OK.".into(),
+            tools: Vec::new(),
+            turns: Vec::new(),
+        };
+        let body = crate::wire::request_body(self, &input, Some(32));
+        let request = self.client.post(format!("{}/{path}", self.request_base())).json(&body);
+        let response = self.settings_request(request).await?;
+        let reply = self.fetch_json(response, "invalid_model_response").await?;
         let field = match self.protocol {
             Protocol::OpenaiCompatible => "choices",
             Protocol::OpenaiResponses => "output",

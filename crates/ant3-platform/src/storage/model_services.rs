@@ -1,7 +1,7 @@
 //! Persisted model services and the revisioned runtime provider cache.
 use crate::store::Store;
 use ant3_models::Protocol;
-use ant3_plugin_api::model::CapacitySettings;
+use ant3_plugin_api::model::{CapacitySettings, ModelSpeed};
 use ant3_storage::error::{PResult, fault};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -271,8 +271,11 @@ impl Store {
         }
         if input.options.keys().any(|model| !models.contains(model))
             || input.options.values().any(|options| {
-                options.context_window_tokens == Some(0)
+                options.context_window_tokens.is_some_and(|window| !(1..=100_000_000).contains(&window))
                     || options.max_output_tokens == Some(0)
+                    || options
+                        .speed
+                        .is_some_and(|speed| speed == ModelSpeed::Fast && !ModelSpeed::supports_fast(json!(input.protocol).as_str().unwrap_or_default()))
                     || options
                         .input_types
                         .iter()

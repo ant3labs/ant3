@@ -214,7 +214,10 @@ pub fn finish_run_tx(
 
 fn model_recovery_deadline(details: &Value, attempts: u64, at: i64) -> Option<i64> {
     let delay = *MODEL_RECOVERY_DELAYS_SECONDS.get(usize::try_from(attempts).ok()?)?;
-    let retry_after = details["retry_after_seconds"].as_u64().unwrap_or_default();
+    let retry_after = details["retry_after_seconds"]
+        .as_u64()
+        .unwrap_or_default()
+        .min(300);
     let delay_ms = i64::try_from(delay.max(retry_after).saturating_mul(1_000)).unwrap_or(i64::MAX);
     Some(
         at.saturating_add(delay_ms).max(

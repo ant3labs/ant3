@@ -674,18 +674,26 @@ impl Store {
         if usage.soft_notified {
             return Ok(());
         }
-        let budgets = self.settings_config()?.budgets;
+        let budgets = self
+            .database()
+            .run_config_snapshot(run)?
+            .and_then(|snapshot| snapshot.get("settings").cloned())
+            .and_then(|value| serde_json::from_value::<crate::settings::Settings>(value).ok())
+            .map_or_else(
+                || self.settings_config().map(|config| config.budgets),
+                |settings| Ok(settings.budgets),
+            )?;
         let percent = budgets.soft_percent as u64;
         let now = ant3_storage::now();
         let elapsed_ms = usage
             .started_at
             .map_or(0, |started| now.saturating_sub(started).max(0) as u64);
-        let reached = |value: u64, limit: i64| limit > 0 && value * 100 >= limit as u64 * percent;
+        let reached = |value: u64, limit: i64| limit > 0 && value.saturating_mul(100) >= (limit as u64).saturating_mul(percent);
         let wall_ms = budgets.wall_clock_seconds.saturating_mul(1000).max(0) as u64;
         if reached(usage.rounds, budgets.max_rounds)
             || reached(usage.tool_calls, budgets.max_tool_calls)
             || reached(usage.tokens, budgets.max_tokens)
-            || (budgets.wall_clock_seconds > 0 && elapsed_ms * 100 >= wall_ms * percent)
+            || (budgets.wall_clock_seconds > 0 && elapsed_ms.saturating_mul(100) >= wall_ms.saturating_mul(percent))
         {
             let first = self.database().mark_run_soft_notified(run, now, true)?;
             if first {

@@ -195,8 +195,10 @@ impl Database {
                         let current = options
                             .entry(model)
                             .or_insert_with(|| json!({"input_types": ["text"]}));
-                        if let Some(fields) = current.as_object_mut() {
-                            fields.entry("speed").or_insert_with(|| speed.clone());
+                        if let Some(fields) = current.as_object_mut()
+                            && !fields.contains_key("speed")
+                        {
+                            fields.insert("speed".into(), speed.clone());
                         }
                     }
                 }
@@ -261,16 +263,26 @@ impl Database {
             if selection.speed == Some(ModelSpeed::Fast) && !ModelSpeed::supports_fast(&protocol) {
                 return Err(fault(400, "model_speed_not_supported"));
             }
-            if selection.reasoning_effort.is_some() || selection.speed.is_some() {
+            if selection.reasoning_effort.is_some()
+                || selection.speed.is_some()
+                || selection.clear_reasoning_effort
+                || selection.clear_speed
+            {
                 let mut options: serde_json::Map<String, Value> = serde_json::from_str(&options)?;
                 let entry = options
                     .entry(selection.model.clone())
                     .or_insert_with(|| json!({"input_types": ["text"]}));
-                if let Some(level) = &selection.reasoning_effort {
-                    entry["reasoning_effort"] = json!(level);
-                }
-                if let Some(speed) = selection.speed {
-                    entry["speed"] = json!(speed);
+                if let Some(entry) = entry.as_object_mut() {
+                    if let Some(level) = &selection.reasoning_effort {
+                        entry.insert("reasoning_effort".into(), json!(level));
+                    } else if selection.clear_reasoning_effort {
+                        entry.remove("reasoning_effort");
+                    }
+                    if let Some(speed) = selection.speed {
+                        entry.insert("speed".into(), json!(speed));
+                    } else if selection.clear_speed {
+                        entry.remove("speed");
+                    }
                 }
                 tx.execute(
                     "UPDATE model_services SET options=?2 WHERE id=?1",

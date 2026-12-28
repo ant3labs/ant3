@@ -116,7 +116,7 @@ impl crate::Database {
                      WHERE r.state='running' AND r.cancel_requested=0
                        AND NOT EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id)
                        AND coalesce(
-                             (SELECT max(e.at) FROM events e WHERE e.subject=r.id),
+                             (SELECT max(e.at) FROM events e WHERE e.subject=r.id AND e.kind NOT IN ('run.lease_renewal_failed','run.lease_expired')),
                              r.started_at, r.created_at
                            ) < ?1",
                 )?;

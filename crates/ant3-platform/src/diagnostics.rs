@@ -6,30 +6,6 @@ use ant3_storage::now;
 use serde_json::{Value, json};
 
 impl Store {
-    pub fn record_external_run_usage(
-        &self,
-        run: &str,
-        input: u64,
-        output: u64,
-        cached_input: Option<u64>,
-    ) -> PResult<()> {
-        let tokens = input.saturating_add(output);
-        if tokens > 0 {
-            self.database()
-                .bump_run_tokens(run, tokens, ant3_storage::now())?;
-        }
-        let usage = ant3_plugin_api::model::TokenUsage {
-            input,
-            output,
-            cached_input,
-        };
-        ant3_plugin_host::record_external_model_usage(
-            ant3_plugin_api::model::ModelPurpose::Execution,
-            Some(&usage),
-        );
-        Ok(())
-    }
-
     pub fn diagnostics_overview(&self) -> PResult<Value> {
         let at = now();
         let mut value = self.database().diagnostics_overview(at)?;

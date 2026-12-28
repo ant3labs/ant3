@@ -323,7 +323,10 @@ impl ContextBudget {
         let window_tokens = limits
             .window_tokens
             .unwrap_or(settings.default_window_tokens);
-        let trigger_tokens = window_tokens * settings.trigger_percent / 100;
+        if window_tokens == 0 || window_tokens > 100_000_000 {
+            return Err(Error::new("invalid_context_budget"));
+        }
+        let trigger_tokens = window_tokens.saturating_mul(settings.trigger_percent) / 100;
         // The output reservation may not push the trigger above the input
         // limit, otherwise compaction could never run before the hard limit.
         let reserve_ceiling = window_tokens.saturating_sub(trigger_tokens);
@@ -362,10 +365,10 @@ impl ContextBudget {
         Ok(())
     }
     pub fn trigger_tokens(&self) -> usize {
-        self.window_tokens * self.trigger_percent / 100
+        self.window_tokens.saturating_mul(self.trigger_percent) / 100
     }
     pub fn target_tokens(&self) -> usize {
-        self.window_tokens * self.target_percent / 100
+        self.window_tokens.saturating_mul(self.target_percent) / 100
     }
     pub fn input_limit(&self) -> usize {
         self.window_tokens
@@ -379,10 +382,36 @@ impl ContextBudget {
 }
 
 pub(crate) fn estimated_tokens(input: &ModelInput) -> Result<usize> {
-    // ponytail: rough UTF-8 byte/3 estimate only for content without provider
-    // usage; no tokenizer dependency or claim of billing-level precision.
+    // Rough UTF-8 byte/3 estimate; base64 image payloads are estimated by fixed
+    // visual-token allowance instead of wire byte size.
+    let mut image_bytes = 0usize;
+    let mut image_count = 0usize;
+    for turn in &input.turns {
+        match turn {
+            Turn::Context(value) => {
+                if let Some(text) = value.get("ant3_image").and_then(Value::as_str) {
+                    image_bytes = image_bytes.saturating_add(text.len());
+                    image_count = image_count.saturating_add(1);
+                }
+            }
+            Turn::Tools(items) => {
+                for item in items {
+                    if let Some(text) = item.output.content.get("ant3_image").and_then(Value::as_str) {
+                        image_bytes = image_bytes.saturating_add(text.len());
+                        image_count = image_count.saturating_add(1);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
     serde_json::to_vec(input)
-        .map(|v| v.len().div_ceil(3))
+        .map(|v| {
+            v.len()
+                .saturating_sub(image_bytes)
+                .saturating_add(image_count.saturating_mul(4_096))
+                .div_ceil(3)
+        })
         .map_err(|_| Error::new("protocol"))
 }
 

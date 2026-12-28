@@ -61,6 +61,24 @@ fn opencode_gateway(protocol: &Protocol, url: &reqwest::Url) -> Option<(String, 
         .then(|| format!("https://opencode.ai/inference{suffix}"));
     Some((format!("{root}{suffix}"), root, free_base))
 }
+fn uses_free_route(
+    model: &str,
+    option: Option<bool>,
+    free_base: Option<&str>,
+    base: &str,
+) -> bool {
+    let Some(free_base) = free_base else {
+        return false;
+    };
+    if free_base == base {
+        return false;
+    }
+    option.unwrap_or_else(|| {
+        model == "big-pickle"
+            || (model.ends_with("-free") && model != "iceman-contributor-free")
+    })
+}
+
 impl Provider {
     pub fn new(protocol: Protocol, model: String, base: String, key: String) -> PResult<Self> {
         Self::new_with_reasoning(protocol, model, base, key, None)
@@ -86,6 +104,20 @@ impl Provider {
         options: ModelOptions,
     ) -> PResult<Self> {
         let url = reqwest::Url::parse(&base).map_err(|_| fault(400, "invalid_model_base_url"))?;
+        let protocol_key = serde_json::to_value(&protocol)
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        if options
+            .context_window_tokens
+            .is_some_and(|window| !(1..=100_000_000).contains(&window))
+            || options.max_output_tokens == Some(0)
+            || options
+                .speed
+                .is_some_and(|speed| speed == ant3_plugin_api::model::ModelSpeed::Fast && !ant3_plugin_api::model::ModelSpeed::supports_fast(&protocol_key))
+        {
+            return Err(fault(400, "invalid_model_options"));
+        }
         if model.trim().is_empty()
             || model.len() > crate::limits::MODEL_SERVICE_MODEL_BYTES
             || !["http", "https"].contains(&url.scheme())
@@ -100,7 +132,15 @@ impl Provider {
             Some((base, root, free_base)) => (base, Some(root), free_base),
             None => (base.trim_end_matches('/').to_owned(), None, None),
         };
-        let capacity_group = format!("endpoint:{}", base.trim_end_matches('/'));
+        let free_route = uses_free_route(&model, options.opencode_free, opencode_free_base.as_deref(), &base);
+        let capacity_group = format!(
+            "endpoint:{}",
+            if free_route {
+                opencode_free_base.as_deref().unwrap_or(&base).trim_end_matches('/')
+            } else {
+                base.trim_end_matches('/')
+            }
+        );
         let client = reqwest::Client::builder()
             .user_agent(concat!("ant3/", env!("CARGO_PKG_VERSION")))
             .redirect(reqwest::redirect::Policy::none())
@@ -168,12 +208,12 @@ impl Provider {
     }
 
     fn uses_opencode_free_route(&self) -> bool {
-        self.opencode_free_base
-            .as_deref()
-            .is_some_and(|base| base != self.base)
-            && (self.options.opencode_free
-                || self.model == "big-pickle"
-                || (self.model.ends_with("-free") && self.model != "iceman-contributor-free"))
+        uses_free_route(
+            &self.model,
+            self.options.opencode_free,
+            self.opencode_free_base.as_deref(),
+            &self.base,
+        )
     }
 
     pub(crate) fn request_base(&self) -> &str {

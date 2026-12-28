@@ -301,12 +301,6 @@ pub(super) async fn service(
                 ),
             };
             if let Some(usage) = usage.as_ref() {
-                store.record_external_run_usage(
-                    &lease.run_id,
-                    usage.input,
-                    usage.output,
-                    usage.cached_input,
-                )?;
                 report["usage"] = json!(usage);
             } else {
                 store.for_execution(lease.clone()).record(
@@ -315,10 +309,6 @@ pub(super) async fn service(
                     json!({"executor":"remote","worker_id":worker,"reason":"executor_did_not_report_usage"}),
                 )?;
             }
-            ant3_plugin_host::record_external_model_usage(
-                ant3_plugin_api::model::ModelPurpose::Execution,
-                usage.as_ref(),
-            );
             store.finish_remote_dispatch(&lease, state, report)?;
             json!({})
         }

@@ -151,8 +151,8 @@ impl Database {
             let ids = {
                 let mut statement = tx.prepare(
                     "SELECT h.id FROM session_headers h
-                     JOIN instances i ON i.id=h.id
-                     WHERE i.state='terminated' AND h.updated_at < ?1
+                     LEFT JOIN instances i ON i.id=h.id
+                     WHERE (i.id IS NULL OR i.state='terminated') AND h.updated_at < ?1
                        AND NOT EXISTS (
                          SELECT 1 FROM runs r
                          WHERE r.instance_id=h.id
@@ -173,6 +173,10 @@ impl Database {
     }
 
     pub fn maintain_storage(&self) -> PResult<Value> {
+        // Effect-ledger rows are only consulted while a Run is active; expire rows
+        // for long-settled or deleted Runs and orphan sessions on each maintenance pass.
+        let pruned_tool_effects =
+            self.prune_tool_effects(crate::now() - 7 * 24 * 60 * 60 * 1000)?;
         let connection = self.lock()?;
         connection.execute_batch("PRAGMA optimize;")?;
         let (busy, log, checkpointed): (i64, i64, i64) =
@@ -183,6 +187,7 @@ impl Database {
             "busy": busy != 0,
             "wal_frames": log,
             "checkpointed_frames": checkpointed,
+            "pruned_tool_effects": pruned_tool_effects,
         }))
     }
 

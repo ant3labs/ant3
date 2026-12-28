@@ -1,6 +1,14 @@
 name: Check
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '**'
+      - '!*.md'
+      - '!docs/**/*.md'
+      - 'docs/capabilities.zh-CN.md'
+      - 'docs/getting-started.zh-CN.md'
   pull_request:
     branches: [main]
     paths:
@@ -68,11 +76,9 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Run the offline quickstart
-        if: github.event_name == 'workflow_dispatch'
         run: cargo run --locked --example quickstart --offline
 
       - name: Build API documentation
-        if: github.event_name == 'workflow_dispatch'
         run: cargo doc --locked --workspace --no-deps
         env:
           RUSTDOCFLAGS: -D warnings

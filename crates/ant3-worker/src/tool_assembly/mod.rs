@@ -401,7 +401,7 @@ impl Tool for EffectTrackedTool {
             .execute_with_progress(context, arguments, cancel, progress)
             .await;
         let (status, result_digest) = match &result {
-            Ok(output) if output_committed(output) || output.changed => (
+            Ok(output) if output_committed(output) => (
                 "committed",
                 Some(ant3_plugin_api::workspace::digest(output.content.to_string())),
             ),

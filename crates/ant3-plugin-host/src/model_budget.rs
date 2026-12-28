@@ -53,9 +53,24 @@ impl GlobalBudgetBlock {
     }
 }
 
+pub trait BudgetReservation: Send {
+    fn commit(self: Box<Self>, usage: Option<&TokenUsage>);
+}
+
 pub trait GlobalModelBudget: Send + Sync {
     fn check(&self, purpose: ModelPurpose) -> std::result::Result<(), GlobalBudgetBlock>;
     fn record(&self, purpose: ModelPurpose, usage: Option<&TokenUsage>);
+    /// Atomically check budget and hold an in-flight slot until commit or drop.
+    /// Default implementation falls back to non-reserving check + record.
+    fn reserve(
+        &self,
+        purpose: ModelPurpose,
+        estimated_tokens: i64,
+    ) -> std::result::Result<Option<Box<dyn BudgetReservation>>, GlobalBudgetBlock> {
+        let _ = estimated_tokens;
+        self.check(purpose)?;
+        Ok(None)
+    }
 }
 
 static BUDGET: LazyLock<RwLock<Option<Arc<dyn GlobalModelBudget>>>> =
@@ -89,6 +104,20 @@ pub(crate) fn record_global_budget(purpose: ModelPurpose, usage: Option<&TokenUs
 /// adapters without usage contribute one unknown-usage request attempt.
 pub fn record_external_model_usage(purpose: ModelPurpose, usage: Option<&TokenUsage>) {
     record_global_budget(purpose, usage);
+}
+
+pub(crate) fn reserve_global_budget(
+    purpose: ModelPurpose,
+    estimated_tokens: i64,
+    park_run: bool,
+) -> Result<Option<Box<dyn BudgetReservation>>> {
+    let budget = BUDGET.read().ok().and_then(|guard| guard.clone());
+    let Some(budget) = budget else {
+        return Ok(None);
+    };
+    budget
+        .reserve(purpose, estimated_tokens)
+        .map_err(|block| block.into_error(park_run))
 }
 
 fn now_ms() -> i64 {

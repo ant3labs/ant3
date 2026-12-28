@@ -426,7 +426,7 @@
     "phase": "P2",
     "status": "implemented",
     "scope": "current",
-    "detail": "每个实例有私有工作区，可向同根成员发布不可变构件。文本读写和 JSON 快照每份最多 8 MiB，文件快照最多 256 MiB 并支持二进制。CLI 可读取私有工作区，Mac 成果库分页读取已完成工作与交付文件。跨轮次可写工作区分支仍在设计中。",
+    "detail": "每个实例有私有工作区，可向同根成员发布不可变构件。文本读写和 JSON 快照每份最多 8 MiB，文件快照最多 512 MiB 并支持二进制。CLI 可读取私有工作区，Mac 成果库分页读取已完成工作与交付文件。跨轮次可写工作区分支仍在设计中。",
     "source": [
       "crates/ant3-platform/src/workspaces/mod.rs",
       "plugins/tools/ant3-workspace/src/package.rs",

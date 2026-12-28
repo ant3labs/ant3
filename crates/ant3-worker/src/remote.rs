@@ -10,7 +10,7 @@ use ant3::{
     ToolReceipt,
 };
 use ant3_plugin_api::lease::RunLease;
-use ant3_plugin_api::model::TokenUsage;
+use ant3_plugin_api::model::{CapacityWait, TokenUsage};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{error::Error, sync::Arc, time::Duration};
@@ -301,9 +301,26 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
             if round == limit {
                 input.tools.clear();
             }
-            let reply = model
-                .complete_streamed(input.clone(), &output, cancel.clone())
-                .await?;
+            output.reset();
+            let reply = loop {
+                match model
+                    .complete_streamed(input.clone(), &output, cancel.clone())
+                    .await
+                {
+                    Ok(reply) => break reply,
+                    Err(error) if error.code == CapacityWait::ERROR_CODE => {
+                        let wait_ms = error.details["wake_at_ms"]
+                            .as_i64()
+                            .map(|wake| (wake - ant3_storage::now()).clamp(1_000, 60_000))
+                            .unwrap_or(5_000) as u64;
+                        tokio::select! {
+                            _ = cancel.cancelled() => return Err("remote_capacity_cancelled".into()),
+                            _ = tokio::time::sleep(Duration::from_millis(wait_ms)) => {}
+                        }
+                    }
+                    Err(error) => return Err(error.into()),
+                }
+            };
             if let Some(usage) = &reply.usage {
                 let mut total = usage_state
                     .lock()
@@ -418,6 +435,7 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
         Err("workshop round limit".into())
     };
     tokio::pin!(result);
+    let mut heartbeat_failures = 0usize;
     let mut heartbeat = tokio::time::interval_at(
         tokio::time::Instant::now() + Duration::from_secs(3),
         Duration::from_secs(3),
@@ -439,7 +457,19 @@ pub async fn execute<T: RemoteTransport + ?Sized>(
                 _ => Outcome::Failed { usage: usage() },
             },
             _ = heartbeat.tick() => {
-                let status = transport.call(&Operation::Renew { lease: lease.clone() }).await?;
+                let status = match transport.call(&Operation::Renew { lease: lease.clone() }).await {
+                    Ok(status) => {
+                        heartbeat_failures = 0;
+                        status
+                    }
+                    Err(_) => {
+                        heartbeat_failures += 1;
+                        if heartbeat_failures >= 3 {
+                            break Outcome::Failed { usage: usage() };
+                        }
+                        continue;
+                    }
+                };
                 if status["stop"] == true { break Outcome::Cancelled { usage: usage() }; }
                 if progress.stalled(tokio::time::Instant::now(), &output, actions.load(std::sync::atomic::Ordering::Relaxed)) {
                     cancel.cancel();

@@ -18,6 +18,7 @@ open /Applications/Ant3.app --args --kernel concurrency.max_concurrent_runs=16 -
 
 | 键 | 出厂值 | 范围和作用 |
 | --- | --- | --- |
+| core_enabled | true | 蚁群编排总开关。关闭后停止接收新的蚁群工作，在途执行收尾，直接执行保持可用。 |
 | collaboration | true | 新任务发布时记录协作意愿。关闭后新任务单兵执行，已认领任务保留。 |
 | self_select.enabled | false | 协作任务由待命池竞争认领。关闭时走默认工蚁和候选选型，回收空闲待命实例。 |
 | concurrency.max_concurrent_runs | 16 | 1–256。限制本机同时执行的 Run 和宿主管理的并发模型请求，设置变更从下一轮调度生效。 |

@@ -70,6 +70,9 @@ pub async fn run(args: Args, data_dir: &Path, mode: Mode) -> ClientResult<()> {
         }
         Action::Restore { file } => {
             let value = ant3_storage::repositories::backup::restore_backup(data_dir, &file)?;
+            if value.get("workspace_warning").is_some_and(|w| !w.is_null()) {
+                eprintln!("warning: backup bundle manifest not found; workspace files were not restored");
+            }
             mode.detail("Database restored", value)
         }
     }

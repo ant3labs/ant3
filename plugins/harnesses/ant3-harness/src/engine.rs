@@ -615,8 +615,9 @@ impl Ant {
                         crate::prompts::REPEATED_TOOL_CYCLE.text, json!({"reason":"repeated_tool_cycle","cycles":cycles})));
                 }
                 {
-                    let projected = session::Session::project(&session.turns, session.compaction.as_ref(),
+                    let mut projected = session::Session::project(&session.turns, session.compaction.as_ref(),
                         &instructions, &tools, portable_history_before.unwrap_or(0))?;
+                    crate::context::project(&mut projected)?;
                     let mut used = budget.used_tokens(&session, &projected, &model_id, &model_metadata)?;
                     self.trace(&ctx,"context_usage",json!({"used_tokens":used,"window_tokens":budget.window_tokens,"used_percent":used as f64 * 100.0 / budget.window_tokens as f64,"budget":budget})).await;
                     let forced = input_limit_error.take();
@@ -711,9 +712,9 @@ impl Ant {
                                 Ok(reply) => {
                                     if let Some(tokens) = &reply.usage {
                                         saw_usage = true;
-                                        total_input += tokens.input;
-                                        total_output += tokens.output;
-                                        total_cached = total_cached.zip(tokens.cached_input).map(|(total, cached)| total + cached);
+                                        total_input = total_input.saturating_add(tokens.input);
+                                        total_output = total_output.saturating_add(tokens.output);
+                                        total_cached = total_cached.zip(tokens.cached_input).map(|(total, cached)| total.saturating_add(cached));
                                     } else { total_cached = None; }
                                     if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
                                     let proposed = budget.proposed(through, &reply, generations);
@@ -958,9 +959,9 @@ impl Ant {
                 };
                 if let Some(tokens) = &reply.usage {
                     saw_usage = true;
-                    total_input += tokens.input;
-                    total_output += tokens.output;
-                    total_cached = total_cached.zip(tokens.cached_input).map(|(total, cached)| total + cached);
+                    total_input = total_input.saturating_add(tokens.input);
+                    total_output = total_output.saturating_add(tokens.output);
+                    total_cached = total_cached.zip(tokens.cached_input).map(|(total, cached)| total.saturating_add(cached));
                     self.trace(&ctx,"context_calibration",json!({
                         "estimated_input_tokens":estimated_input_tokens,
                         "raw_estimated_input_tokens":context::estimated_tokens(&input)?,

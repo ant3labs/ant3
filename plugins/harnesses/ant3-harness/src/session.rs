@@ -338,6 +338,7 @@ impl Session {
             summary,
             generations,
         });
+        self.seal()?;
         Ok(())
     }
 
@@ -646,13 +647,18 @@ impl Session {
             let resolution = match effects.get(&id) {
                 Some(ToolEffectResolution::Committed) => ToolEffectResolution::Committed,
                 Some(ToolEffectResolution::NotStarted) => ToolEffectResolution::NotStarted,
-                _ => match dispatch {
-                    Some(dispatch) if dispatch.effect_policy == ToolEffectPolicy::Effectful => {
-                        unresolved_effectful = true;
-                        ToolEffectResolution::Unknown
-                    }
-                    _ => ToolEffectResolution::NotStarted,
-                },
+                _ if dispatch.is_none_or(|dispatch| dispatch.denied.is_some()) => {
+                    ToolEffectResolution::NotStarted
+                }
+                _ if dispatch
+                    .is_some_and(|dispatch| dispatch.effect_policy == ToolEffectPolicy::Effectful) =>
+                {
+                    unresolved_effectful = true;
+                    ToolEffectResolution::Unknown
+                }
+                // An idempotent write may already have run even when its final
+                // ledger write did not land. Never tell the model it never started.
+                _ => ToolEffectResolution::Unknown,
             };
             let (output, execution, effect_committed) = match resolution {
                 ToolEffectResolution::Committed => (
