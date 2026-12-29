@@ -17,6 +17,10 @@ pub fn router(app: App) -> Router {
             "/api/v1/chat/workshop/confirm",
             post(super::chat::confirm_workshop_collaboration),
         )
+        .route(
+            "/api/v1/chat/workshop/runs/{run}/cancel",
+            post(super::chat::cancel_workshop_run),
+        )
         .route("/api/chat/stream", get(super::chat::stream))
         .route("/api/chat/history", get(super::chat::history))
         .route(

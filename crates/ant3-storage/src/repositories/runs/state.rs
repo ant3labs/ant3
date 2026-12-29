@@ -32,7 +32,33 @@ pub fn run_json_tx(tx: &Transaction<'_>, run: &str) -> PResult<Option<String>> {
 
 impl crate::Database {
     pub fn cancel_run(&self, run: &str, at: i64, unknown_cost: i64) -> PResult<serde_json::Value> {
+        self.cancel_run_in_scope(run, at, unknown_cost, false)
+    }
+
+    pub fn cancel_workshop_run(
+        &self,
+        run: &str,
+        at: i64,
+        unknown_cost: i64,
+    ) -> PResult<serde_json::Value> {
+        self.cancel_run_in_scope(run, at, unknown_cost, true)
+    }
+
+    fn cancel_run_in_scope(
+        &self,
+        run: &str,
+        at: i64,
+        unknown_cost: i64,
+        workshop_only: bool,
+    ) -> PResult<serde_json::Value> {
         self.immediate_transaction(|tx| {
+            if workshop_only && !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM workshop_turns WHERE run_id=?)",
+                [run],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Err(crate::fault(404, "workshop_turn_not_found"));
+            }
             let (state, agent) = run_state_instance_tx(tx, run)?
                 .ok_or_else(|| crate::fault(404, "run_not_found"))?;
             let parked = matches!(state.as_str(), "queued" | "waiting");

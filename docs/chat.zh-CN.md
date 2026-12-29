@@ -38,6 +38,7 @@
 | `POST /api/v1/chat/messages` | 保存普通频道消息，携带 `Idempotency-Key`。正文最多 64 KiB，可选 `reply_to` |
 | `POST /api/v1/chat/workshop` | 通过 `Idempotency-Key` 接纳一轮工作坊对话，复用该工作坊的 Harness 会话 |
 | `POST /api/v1/chat/workshop/confirm` | 提交工作坊回复的 `run_id` 和用户确认后的 `text`。相同回复和内容重试返回原任务 |
+| `POST /api/v1/chat/workshop/runs/{run}/cancel` | 停止指定工作坊回复。排队或等待的轮次立即取消，执行中的轮次收到停止信号后结算 |
 | `GET /api/chat/history` | 活动历史，使用 `root_id` 过滤、`before` 翻页或 `after` 补读 |
 | `GET /api/chat/stream` | SSE 活动流，连接可使用 `after`，重连优先使用 `Last-Event-ID` |
 | `GET /api/v1/board/tasks/{id}/interaction` | 读取当前执行摘要、等待状态和输入记录 |

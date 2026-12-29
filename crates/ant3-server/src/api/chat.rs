@@ -232,3 +232,13 @@ pub(super) async fn confirm_workshop_collaboration(
         Json(app.store.confirm_workshop_collaboration(&run, &input.text)?),
     ))
 }
+
+pub(super) async fn cancel_workshop_run(
+    State(app): State<App>,
+    Path(run): Path<String>,
+) -> PResult<Json<Value>> {
+    let run = app.store.canonical_id(ResourceId::Run, run)?;
+    let result = app.store.cancel_workshop_run(&run)?;
+    handlers::signal_run_cancellation(&app, &run).await;
+    Ok(Json(result))
+}

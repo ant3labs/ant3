@@ -16,6 +16,10 @@ impl Store {
         let unknown_cost = self.settings_config()?.energy.unknown_cost;
         self.database().cancel_run(run, now(), unknown_cost)
     }
+    pub fn cancel_workshop_run(&self, run: &str) -> PResult<Value> {
+        let unknown_cost = self.settings_config()?.energy.unknown_cost;
+        self.database().cancel_workshop_run(run, now(), unknown_cost)
+    }
     pub fn cancel_requested(&self, run: &str) -> PResult<bool> {
         self.database().cancel_requested(run)
     }

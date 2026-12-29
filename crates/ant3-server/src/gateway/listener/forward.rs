@@ -172,6 +172,9 @@ pub(super) async fn forward(
         Method::POST => {
             attachments
                 || matches!(path, "/api/v1/chat/workshop" | "/api/v1/chat/workshop/confirm")
+                || path.strip_prefix("/api/v1/chat/workshop/runs/")
+                    .and_then(|rest| rest.strip_suffix("/cancel"))
+                    .is_some_and(|run| run.len() == 32 && run.bytes().all(|b| b.is_ascii_hexdigit()))
                 || path == "/api/v1/board/tasks"
                 || [
                     "/review",

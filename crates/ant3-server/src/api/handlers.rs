@@ -828,10 +828,14 @@ pub(super) async fn cancel(
 ) -> PResult<Json<Value>> {
     let run = app.store.canonical_id(ResourceId::Run, run)?;
     let result = app.store.cancel(&run)?;
-    if let Some(token) = app.cancellations.lock().await.get(&run) {
+    signal_run_cancellation(&app, &run).await;
+    Ok(Json(result))
+}
+
+pub(super) async fn signal_run_cancellation(app: &App, run: &str) {
+    if let Some(token) = app.cancellations.lock().await.get(run) {
         token.cancel();
     }
-    Ok(Json(result))
 }
 
 pub(super) async fn direct_run(
