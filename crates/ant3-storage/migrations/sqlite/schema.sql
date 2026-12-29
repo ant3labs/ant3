@@ -296,3 +296,12 @@ CREATE TABLE IF NOT EXISTS plugin_domain_views (
 
 CREATE INDEX IF NOT EXISTS plugin_domain_views_owner
     ON plugin_domain_views(owner_plugin_id, domain);
+
+CREATE TABLE IF NOT EXISTS run_attachments(
+ run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+ position INTEGER NOT NULL,
+ name TEXT NOT NULL,
+ media_type TEXT NOT NULL,
+ content BLOB NOT NULL,
+ PRIMARY KEY(run_id,position)
+);

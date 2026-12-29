@@ -143,11 +143,14 @@ impl crate::Database {
 
     pub fn queue_workshop_message(
         &self, instance: &str, key: &str, text: &str, input: &str, run: &str,
+        files: &super::direct::RunFiles<'_>,
     ) -> PResult<ChatEventRow> {
         self.immediate_transaction(|tx| {
             if let Some(existing) = message_by_key(tx, key)? {
                 let message: serde_json::Value = serde_json::from_str(&existing.2)?;
-                if message["text"] != text || !message["run_id"].is_string() {
+                if message["text"] != text || !message["run_id"].is_string()
+                    || message["attachments"].as_array().map_or(&[][..], Vec::as_slice) != files.metadata
+                {
                     return Err(crate::fault(409, "idempotency_conflict"));
                 }
                 return Ok(existing);
@@ -160,10 +163,15 @@ impl crate::Database {
                 ),
                 None => input.to_owned(),
             };
-            let receipt = super::direct::queue_direct_tx(tx, instance, &input, key, run, at, None)?;
-            super::events::append_tx(tx, "chat.message", key, &serde_json::json!({
+            let request = super::direct::DirectInput { text: &input, files };
+            let receipt = super::direct::queue_direct_tx(tx, instance, request, key, run, at, None)?;
+            let mut message = serde_json::json!({
                 "text":text, "run_id":receipt["run_id"], "run_state":"queued"
-            }), at)?;
+            });
+            if !files.records.is_empty() {
+                message["attachments"] = serde_json::json!(files.metadata);
+            }
+            super::events::append_tx(tx, "chat.message", key, &message, at)?;
             message_by_key(tx, key)?.ok_or_else(|| crate::fault(500, "channel_message_missing"))
         })
     }

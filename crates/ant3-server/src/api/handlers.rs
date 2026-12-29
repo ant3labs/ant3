@@ -467,7 +467,7 @@ pub(super) async fn board_create(
 
 #[derive(Deserialize)]
 pub(super) struct BoardTaskQuery {
-    attachment: Option<u32>,
+    pub(super) attachment: Option<u32>,
 }
 
 pub(super) async fn board_show(
@@ -495,15 +495,12 @@ struct AttachedInteraction {
     input: ant3_platform::scheduling::interaction::TaskInput,
 }
 
-pub(super) async fn board_create_with_attachments(
-    State(app): State<App>,
-    shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>,
-    headers: HeaderMap,
+pub(super) async fn read_upload(
     mut multipart: axum::extract::Multipart,
-) -> PResult<(StatusCode, Json<Value>)> {
+    allowed: &[&str],
+) -> PResult<(String, Vec<u8>, Vec<ant3_platform::board::AttachmentInput>)> {
     use ant3_platform::board::{AttachmentInput, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS};
 
-    let key = key(&headers)?.to_owned();
     let multipart_error = |error: axum::extract::multipart::MultipartError| {
         if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
             fault(413, "task_attachments_limit")
@@ -511,16 +508,15 @@ pub(super) async fn board_create_with_attachments(
             fault(400, "invalid_task_attachment")
         }
     };
-    let mut input = None;
-    let mut interaction = None;
+    let mut payload = None;
     let mut attachments = Vec::new();
     let mut remaining = MAX_ATTACHMENT_BYTES;
     while let Some(mut field) = multipart.next_field().await.map_err(multipart_error)? {
         match field.name() {
-            Some(kind @ ("task" | "interaction"))
-                if input.is_none() && interaction.is_none() && field.file_name().is_none() =>
+            Some(kind)
+                if allowed.contains(&kind) && payload.is_none() && field.file_name().is_none() =>
             {
-                let live = kind == "interaction";
+                let kind = kind.to_owned();
                 let mut data = Vec::new();
                 while let Some(chunk) = field.chunk().await.map_err(multipart_error)? {
                     if data.len() + chunk.len() > crate::limits::TASK_MULTIPART_JSON_BYTES {
@@ -528,17 +524,7 @@ pub(super) async fn board_create_with_attachments(
                     }
                     data.extend_from_slice(&chunk);
                 }
-                if live {
-                    interaction = Some(
-                        serde_json::from_slice::<AttachedInteraction>(&data)
-                            .map_err(|_| fault(400, "invalid_task_input"))?,
-                    );
-                } else {
-                    input = Some(
-                        serde_json::from_slice::<BoardPublication>(&data)
-                            .map_err(|_| fault(400, "invalid_task_input"))?,
-                    );
-                }
+                payload = Some((kind, data));
             }
             Some("attachment") => {
                 if attachments.len() == MAX_ATTACHMENTS {
@@ -566,7 +552,53 @@ pub(super) async fn board_create_with_attachments(
             _ => return Err(fault(400, "invalid_task_attachment")),
         }
     }
-    if let Some(mut message) = interaction {
+    let (kind, data) = payload.ok_or_else(|| fault(400, "invalid_task_input"))?;
+    Ok((kind, data, attachments))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachedConversation {
+    task_id: String,
+    instance_id: String,
+    input: String,
+}
+
+pub(super) async fn board_create_with_attachments(
+    State(app): State<App>,
+    shutdown: Option<axum::Extension<ant3_plugin_api::CancellationToken>>,
+    headers: HeaderMap,
+    multipart: axum::extract::Multipart,
+) -> PResult<(StatusCode, Json<Value>)> {
+    let key = key(&headers)?.to_owned();
+    let (kind, data, attachments) =
+        read_upload(multipart, &["task", "interaction", "conversation"]).await?;
+    if kind == "conversation" {
+        if attachments.is_empty() {
+            return Err(fault(400, "invalid_task_attachment"));
+        }
+        let message: AttachedConversation =
+            serde_json::from_slice(&data).map_err(|_| fault(400, "invalid_direct_input"))?;
+        let receipt = tokio::task::spawn_blocking(move || {
+            let root = app.store.canonical_id(ResourceId::Task, message.task_id)?;
+            let instance = app
+                .store
+                .canonical_id(ResourceId::Instance, message.instance_id)?;
+            app.store.queue_direct_with_files(
+                &instance,
+                &message.input,
+                &key,
+                Some(&root),
+                &attachments,
+            )
+        })
+        .await
+        .map_err(|_| fault(500, "task_input_failed"))??;
+        return Ok((StatusCode::ACCEPTED, Json(receipt)));
+    }
+    if kind == "interaction" {
+        let mut message: AttachedInteraction =
+            serde_json::from_slice(&data).map_err(|_| fault(400, "invalid_task_input"))?;
         let task = tokio::task::spawn_blocking(move || -> PResult<_> {
             let id = app.store.canonical_id(ResourceId::Task, message.task_id)?;
             if let Some(run) = message.input.run_id.take() {
@@ -581,7 +613,8 @@ pub(super) async fn board_create_with_attachments(
         return Ok((StatusCode::OK, Json(task)));
     }
     require_worker(shutdown)?;
-    let input = input.ok_or_else(|| fault(400, "invalid_task_input"))?;
+    let input: BoardPublication =
+        serde_json::from_slice(&data).map_err(|_| fault(400, "invalid_task_input"))?;
     if input.request.text.trim().is_empty() {
         return Err(fault(400, "invalid_task_input"));
     }
@@ -1222,7 +1255,7 @@ pub(super) async fn workspace_artifact(
     Ok(Json(app.store.workspace_artifact(&id)?).into_response())
 }
 
-async fn download(
+pub(super) async fn download(
     load: impl FnOnce() -> ant3_storage::error::PResult<Vec<u8>> + Send + 'static,
 ) -> PResult<Response> {
     let bytes = tokio::task::spawn_blocking(load)

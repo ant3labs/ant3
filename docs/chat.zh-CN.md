@@ -1,6 +1,6 @@
 # 蚁群群聊与任务时间线
 
-工作坊把人类消息、根任务和执行活动放进同一段对话。发送协作任务时，工作坊调用任务板发布接口。发布后的选型、认领、拆分与验收沿用共享任务板。普通频道消息使用独立的消息接口，可通过事件序号引用先前消息。[任务板](task-board.zh-CN.md)
+工作坊主会话持续保存用户消息和 Agent 回复。文字、图片和文件都随消息进入同一个会话。本轮执行可在工作区读取附件，用户可从历史消息中预览或下载原件。Agent 可在会话内提出协作草稿，用户确认后才发布任务并带入该轮附件。
 
 ## 活动与回执
 
@@ -14,6 +14,10 @@
 
 | 接口 | 用途 |
 | --- | --- |
+| `POST /api/v1/chat/workshop` | 发送主会话文字，携带 `Idempotency-Key` |
+| `POST /api/v1/chat/workshop/with-attachments` | 主会话 multipart 上传，`workshop` 字段为包含 `text` 的 JSON，每个文件使用一个 `attachment` 字段。重试复用相同的幂等键、文字和附件 |
+| `GET /api/v1/chat/workshop/attachments/{seq}?attachment=0` | 按原消息序号和从零开始的位置读取文件 |
+| `POST /api/v1/chat/workshop/confirm` | 用户确认草稿后，以回复的 Run 和确认内容发布协作任务 |
 | `GET /api/v1/chat/messages` | 频道消息，可用 `before` 加载旧消息，`include_tasks=true` 将根任务纳入会话分页 |
 | `POST /api/v1/chat/messages` | 保存普通频道消息，携带 `Idempotency-Key`。正文最多 64 KiB，可选 `reply_to` |
 | `GET /api/chat/history` | 活动历史，使用 `root_id` 过滤、`before` 翻页或 `after` 补读 |

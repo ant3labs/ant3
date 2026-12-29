@@ -51,7 +51,7 @@ impl Database {
     pub fn queue_direct_run(
         &self,
         instance: &str,
-        input: &str,
+        input: repositories::direct::DirectInput<'_>,
         key: &str,
         run: &str,
         conversation: Option<(&str, usize)>,

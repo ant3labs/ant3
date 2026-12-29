@@ -180,9 +180,41 @@ pub(super) async fn workshop_message(
     Ok(Json(app.store.queue_workshop_message(
         super::handlers::key(&headers)?,
         &msg.text,
+        &[],
     )?))
 }
 
+pub(super) async fn workshop_upload(
+    State(app): State<App>,
+    headers: HeaderMap,
+    multipart: axum::extract::Multipart,
+) -> PResult<Json<Value>> {
+    let key = super::handlers::key(&headers)?.to_owned();
+    let (_, body, files) = super::handlers::read_upload(multipart, &["workshop"]).await?;
+    if files.is_empty() {
+        return Err(fault(400, "invalid_task_attachment"));
+    }
+    let message: WorkshopMessage =
+        serde_json::from_slice(&body).map_err(|_| fault(400, "invalid_channel_message"))?;
+    let receipt = tokio::task::spawn_blocking(move || {
+        app.store
+            .queue_workshop_message(&key, &message.text, &files)
+    })
+    .await
+    .map_err(|_| fault(500, "channel_message_missing"))??;
+    Ok(Json(receipt))
+}
+
+pub(super) async fn workshop_attachment(
+    State(app): State<App>,
+    Path(seq): Path<i64>,
+    Query(query): Query<super::handlers::BoardTaskQuery>,
+) -> PResult<Response> {
+    let position = query
+        .attachment
+        .ok_or_else(|| fault(400, "invalid_task_attachment"))?;
+    super::handlers::download(move || app.store.workshop_attachment(seq, position)).await
+}
 
 #[derive(Deserialize)]
 pub(super) struct WorkshopConfirmation {

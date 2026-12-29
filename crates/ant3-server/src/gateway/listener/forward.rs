@@ -20,7 +20,10 @@ fn shared_route(path: &str) -> bool {
             | "/api/v1/workspace-artifacts"
             | "/api/v1/deliveries/work"
             | "/api/v1/deliveries/files"
-    ) || ["/api/v1/board/tasks/", "/api/v1/workspace-artifacts/"]
+    ) || path
+        .strip_prefix("/api/v1/chat/workshop/attachments/")
+        .is_some_and(|seq| seq.parse::<i64>().is_ok())
+    || ["/api/v1/board/tasks/", "/api/v1/workspace-artifacts/"]
         .iter()
         .any(|prefix| {
             path.strip_prefix(prefix).is_some_and(|id| {
@@ -154,7 +157,11 @@ pub(super) async fn forward(
     {
         return StatusCode::MISDIRECTED_REQUEST.into_response();
     }
-    let attachments = method == Method::POST && path == "/api/v1/board/tasks/with-attachments";
+    let attachments = method == Method::POST
+        && matches!(
+            path,
+            "/api/v1/board/tasks/with-attachments" | "/api/v1/chat/workshop/with-attachments"
+        );
     let allowed = match method {
         Method::GET | Method::HEAD => {
             shared_route(path)

@@ -628,7 +628,7 @@ pub(super) async fn execute(
         .ok()
         .map(|root| super::workspaces::workspace_path(&root, agent))
         .transpose()?;
-    let attachments = if board.is_some() && audit.is_none() {
+    let attachments = if audit.is_none() {
         let store = store.clone();
         let run = run.to_owned();
         tokio::task::spawn_blocking(move || {

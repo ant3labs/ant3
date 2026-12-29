@@ -31,20 +31,36 @@ impl Store {
             energy_budget: None,
             verification: None,
         };
+        let attachments = self
+            .board_attachments_for_run(run)?
+            .map(|(_, files)| files)
+            .unwrap_or_default();
         self.publish_board_request(
             &request.publication(),
             &format!("workshop-collaboration-{run}"),
-            &[],
+            &attachments,
             None,
         )
     }
 
-    pub fn queue_workshop_message(&self, key: &str, text: &str) -> PResult<Value> {
+    pub fn workshop_attachment(&self, seq: i64, position: u32) -> PResult<Vec<u8>> {
+        self.board_registry().workshop_attachment(seq, position)
+    }
+
+    pub fn queue_workshop_message(
+        &self,
+        key: &str,
+        text: &str,
+        attachments: &[crate::board::AttachmentInput],
+    ) -> PResult<Value> {
         crate::board::key_valid(key)?;
         let text = text.trim();
-        if text.is_empty() || text.len() > crate::limits::CHAT_MESSAGE_BYTES {
+        if (text.is_empty() && attachments.is_empty())
+            || text.len() > crate::limits::CHAT_MESSAGE_BYTES
+        {
             return Err(fault(400, "invalid_channel_message"));
         }
+        let files = crate::board::attachments::run_files(attachments)?;
         let (name, version) = crate::core_host::roles::AntKind::Worker.preset();
         let fleet = self.spawn(&crate::control::fleets::Spawn {
             preset_name: name.into(),
@@ -65,7 +81,12 @@ $deliverable = "交付要求"
         );
         let key = format!("workshop-message:{key}");
         channel_message(self.database().queue_workshop_message(
-            instance, &key, text, &input, &crate::identity::new_id(),
+            instance,
+            &key,
+            text,
+            &input,
+            &crate::identity::new_id(),
+            &files,
         )?)
     }
 

@@ -8,6 +8,10 @@ pub fn router(app: App) -> Router {
             "/api/v1/chat/messages",
             get(super::chat::messages).post(super::chat::post_message),
         )
+        .route(
+            "/api/v1/chat/workshop/attachments/{seq}",
+            get(super::chat::workshop_attachment),
+        )
         .route("/api/v1/chat/workshop", post(super::chat::workshop_message))
         .route(
             "/api/v1/chat/workshop/confirm",
@@ -256,6 +260,13 @@ pub fn router(app: App) -> Router {
         .route(
             "/api/v1/board/tasks/with-attachments",
             post(board_create_with_attachments).layer(DefaultBodyLimit::max(
+                ant3_platform::board::MAX_ATTACHMENT_BYTES
+                    + crate::limits::TASK_MULTIPART_OVERHEAD_BYTES,
+            )),
+        )
+        .route(
+            "/api/v1/chat/workshop/with-attachments",
+            post(super::chat::workshop_upload).layer(DefaultBodyLimit::max(
                 ant3_platform::board::MAX_ATTACHMENT_BYTES
                     + crate::limits::TASK_MULTIPART_OVERHEAD_BYTES,
             )),

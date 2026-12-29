@@ -21,6 +21,11 @@ pub(crate) fn fingerprint(
     if attachments.is_empty() {
         return Ok(serde_json::to_string(input)?);
     }
+    let digests = attachment_digests(attachments)?;
+    Ok(serde_json::to_string(&(input, digests))?)
+}
+
+fn attachment_digests(attachments: &[AttachmentInput]) -> PResult<Vec<(&str, &str, String)>> {
     if attachments.len() > MAX_ATTACHMENTS
         || attachments
             .iter()
@@ -38,9 +43,29 @@ pub(crate) fn fingerprint(
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>();
-        digests.push((&item.name, &item.media_type, digest));
+        digests.push((item.name.as_str(), item.media_type.as_str(), digest));
     }
-    Ok(serde_json::to_string(&(input, digests))?)
+    Ok(digests)
+}
+
+pub(crate) fn run_files(
+    attachments: &[AttachmentInput],
+) -> PResult<ant3_storage::repositories::direct::RunFiles<'_>> {
+    let digests = attachment_digests(attachments)?;
+    let mut files = ant3_storage::repositories::direct::RunFiles::default();
+    for ((name, media_type, digest), item) in digests.into_iter().zip(attachments) {
+        files
+            .records
+            .push(ant3_storage::registry::board::AttachmentRecord {
+                name,
+                media_type,
+                content: &item.content,
+            });
+        files.metadata.push(serde_json::json!({
+            "name":name, "media_type":media_type, "bytes":item.content.len(), "sha256":digest,
+        }));
+    }
+    Ok(files)
 }
 
 impl Store {
@@ -53,7 +78,7 @@ impl Store {
         run: &str,
     ) -> PResult<Option<(String, Vec<AttachmentSource>)>> {
         let Some(scope) = self.board_run(run)? else {
-            return Ok(None);
+            return self.board_registry().direct_sources(run);
         };
         let root = scope["root_id"]
             .as_str()

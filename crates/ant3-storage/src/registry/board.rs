@@ -28,16 +28,39 @@ impl BoardRegistry {
     }
 
     pub fn attachment_sources(&self, task: &str) -> PResult<Vec<AttachmentSource>> {
+        self.sources(AttachmentOwner::Task(task.to_owned()))
+    }
+
+    pub fn direct_sources(&self, run: &str) -> PResult<Option<(String, Vec<AttachmentSource>)>> {
+        let instance: Option<String> = self.database.lock()?.query_row(
+            "SELECT instance_id FROM runs WHERE id=? AND EXISTS(SELECT 1 FROM run_attachments WHERE run_id=?)",
+            params![run, run], |row| row.get(0),
+        ).optional()?;
+        instance
+            .map(|id| Ok((id, self.sources(AttachmentOwner::Run(run.to_owned()))?)))
+            .transpose()
+    }
+
+    pub fn workshop_attachment(&self, seq: i64, position: u32) -> PResult<Vec<u8>> {
+        self.database.lock()?.query_row(
+            "SELECT a.content FROM events e JOIN run_attachments a ON a.run_id=json_extract(e.body,'$.run_id')
+             WHERE e.kind='chat.message' AND e.seq=? AND a.position=?",
+            params![seq, position], |row| row.get(0),
+        ).optional()?.ok_or_else(|| fault(404, "task_attachment_not_found"))
+    }
+
+    fn sources(&self, owner: AttachmentOwner) -> PResult<Vec<AttachmentSource>> {
         let connection = self.database.lock()?;
-        let mut statement = connection.prepare(
-            "SELECT rowid,name,media_type,length(content)
-             FROM board_task_attachments WHERE task_id=? ORDER BY position",
-        )?;
+        let mut statement = connection.prepare(&format!(
+            "SELECT rowid,name,media_type,length(content) FROM {} WHERE {}=? ORDER BY position",
+            owner.table(),
+            owner.column(),
+        ))?;
         statement
-            .query_map([task], |row| {
+            .query_map([owner.id()], |row| {
                 Ok(AttachmentSource {
                     registry: self.clone(),
-                    task: task.to_owned(),
+                    owner: owner.clone(),
                     rowid: row.get(0)?,
                     name: row.get(1)?,
                     media_type: row.get(2)?,
@@ -201,9 +224,37 @@ pub fn insert_preserved_attachment(
     Ok(())
 }
 
+#[derive(Clone)]
+enum AttachmentOwner {
+    Task(String),
+    Run(String),
+}
+
+impl AttachmentOwner {
+    fn table(&self) -> &'static str {
+        match self {
+            Self::Task(_) => "board_task_attachments",
+            Self::Run(_) => "run_attachments",
+        }
+    }
+
+    fn column(&self) -> &'static str {
+        match self {
+            Self::Task(_) => "task_id",
+            Self::Run(_) => "run_id",
+        }
+    }
+
+    fn id(&self) -> &str {
+        match self {
+            Self::Task(id) | Self::Run(id) => id,
+        }
+    }
+}
+
 pub struct AttachmentSource {
     registry: BoardRegistry,
-    task: String,
+    owner: AttachmentOwner,
     rowid: i64,
     pub name: String,
     pub media_type: String,
@@ -220,11 +271,9 @@ impl AttachmentSource {
             {
                 let connection = self.registry.database.lock()?;
                 let valid: bool = connection.query_row(
-                    "SELECT EXISTS(
-                        SELECT 1 FROM board_task_attachments
-                        WHERE rowid=? AND task_id=? AND length(content)=?
-                    )",
-                    params![self.rowid, self.task, self.bytes],
+                    &format!("SELECT EXISTS(SELECT 1 FROM {} WHERE rowid=? AND {}=? AND length(content)=?)",
+                             self.owner.table(), self.owner.column()),
+                    params![self.rowid, self.owner.id(), self.bytes],
                     |row| row.get(0),
                 )?;
                 if !valid {
@@ -232,7 +281,7 @@ impl AttachmentSource {
                 }
                 let blob = connection.blob_open(
                     "main",
-                    "board_task_attachments",
+                    self.owner.table(),
                     "content",
                     self.rowid,
                     true,

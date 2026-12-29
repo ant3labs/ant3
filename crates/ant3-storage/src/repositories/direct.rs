@@ -73,18 +73,33 @@ pub fn save_command_tx(
     Ok(())
 }
 
+#[derive(Default)]
+pub struct RunFiles<'a> {
+    pub records: Vec<crate::registry::board::AttachmentRecord<'a>>,
+    pub metadata: Vec<Value>,
+}
+
+pub struct DirectInput<'a> {
+    pub text: &'a str,
+    pub files: &'a RunFiles<'a>,
+}
+
 pub fn queue_direct_tx(
     tx: &Transaction<'_>,
     instance: &str,
-    input: &str,
+    request: DirectInput<'_>,
     key: &str,
     run: &str,
     at: i64,
     conversation: Option<(&str, usize)>,
 ) -> PResult<Value> {
+    let input = request.text;
     let mut fingerprint = serde_json::json!({"instance_id": instance, "input": input});
     if let Some((root, _)) = conversation {
         fingerprint["root_id"] = serde_json::json!(root);
+    }
+    if !request.files.records.is_empty() {
+        fingerprint["attachments"] = serde_json::json!(request.files.metadata);
     }
     let fingerprint = fingerprint.to_string();
     if let Some((old, response)) = command_tx(tx, key)? {
@@ -123,6 +138,12 @@ pub fn queue_direct_tx(
         return Err(fault(409, "direct_instance_unavailable"));
     }
     insert_run_tx(tx, run, instance, input, at)?;
+    for (position, file) in request.files.records.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO run_attachments(run_id,position,name,media_type,content) VALUES (?,?,?,?,?)",
+            params![run, position, file.name, file.media_type, file.content],
+        )?;
+    }
     let response = serde_json::json!({
         "id": run,
         "run_id": run,
