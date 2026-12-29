@@ -62,6 +62,7 @@ Task updates are persisted against the task root. The runtime merges new input b
 
 ## Conversation and recovery contract
 
+- Workshop turns share a durable session across model selections. On a profile change the native Worker marks the existing history as portable before appending the new turn. The Harness keeps visible replies, calls and tool results, omits provider-specific continuation and reasoning in that projection, and persists the boundary for later requests. A switch back starts from the latest turn. Original requests remain replayable with their original model metadata.
 - User messages, complete assistant replies (including tool calls/continuation), and every tool result are persisted. A normal assistant question followed by a normal user message is a multi-turn interaction; no clarification state machine is required.
 - Each admitted request records its prompt, tool schemas, model registration key and history range. `Session::request_input` reconstructs the exact harness-level request. Model adapters own SDK-specific translation; the harness owns history compaction.
 - Tools receive errors as model-visible observations, including optional explanations and structured details. Unknown/disallowed calls cannot execute. Malformed tool JSON and empty model replies each allow one corrective generation within the existing round/deadline budget; completed tool effects are retained.

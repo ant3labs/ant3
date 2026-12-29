@@ -974,21 +974,22 @@ pub(super) async fn execute(
         store: store.clone(),
         run: run.into(),
     });
+    let profile = model_profile(&model.metadata());
     let cache_scope = if native {
-        store.prompt_cache_namespace().ok().map(|namespace| {
-            format!(
-                "workshop-v1:{namespace}:{}",
-                model_profile(&model.metadata())
-            )
-        })
+        store
+            .prompt_cache_namespace()
+            .ok()
+            .map(|namespace| format!("workshop-v1:{namespace}:{profile}"))
     } else {
         None
     };
     let history = store.load(agent).await.map_err(core_error)?;
-    let model_changed = history.requests.last().is_some_and(|previous| {
-        model_profile(&previous.model_metadata) != model_profile(&model.metadata())
-    });
-    if model_changed && !operator_resume {
+    let model_changed = history
+        .requests
+        .last()
+        .is_some_and(|previous| model_profile(&previous.model_metadata) != profile);
+    // A Workshop turn reuses its session and hands off history at the model boundary.
+    if model_changed && !operator_resume && work["workshop_turn"] != true {
         return Err(fault(409, "model_profile_changed_create_new_instance"));
     }
     let mut registry = Registry::default();

@@ -383,6 +383,12 @@ impl crate::Database {
                 payload["task_id"] = json!(task_id);
             } else {
                 payload["direct"] = json!(true);
+                let workshop_turn: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM workshop_turns WHERE run_id=?)",
+                    [&run],
+                    |row| row.get(0),
+                )?;
+                payload["workshop_turn"] = json!(workshop_turn);
             }
             let token = uuid::Uuid::new_v4().simple().to_string();
             let generation = create_or_refresh_lease_tx(
