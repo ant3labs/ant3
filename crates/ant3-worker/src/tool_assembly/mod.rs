@@ -26,6 +26,8 @@ use ant3_storage::error::PResult;
 use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
+const WORKSHOP_BACKGROUND_TASK_TOOL: &str = "workshop.background_task";
+
 const INITIAL_WORK_TOOLS: &[&str] = &[
     "file.read",
     "file.write",
@@ -33,6 +35,7 @@ const INITIAL_WORK_TOOLS: &[&str] = &[
     "shell.run",
     "file.find",
     "file.grep",
+    WORKSHOP_BACKGROUND_TASK_TOOL,
 ];
 
 /// Inspect the same plugin factories as native Run assembly. No capability is
@@ -225,6 +228,13 @@ impl RunToolAssembly<'_> {
                 {
                     register_tool(registry, &mut names, store, guard(tool, false, false))?;
                 }
+            }
+            if policy.workshop_turn {
+                let tool: Arc<dyn Tool> = Arc::new(WorkshopBackgroundTaskTool {
+                    store: store.clone(),
+                    run: run.to_owned(),
+                });
+                register_tool(registry, &mut names, store, tool)?;
             }
         }
         if !policy.audit {
@@ -423,5 +433,68 @@ impl Tool for EffectTrackedTool {
             );
         }
         result
+    }
+}
+
+struct WorkshopBackgroundTaskTool {
+    store: Host,
+    run: String,
+}
+
+#[async_trait::async_trait]
+impl Tool for WorkshopBackgroundTaskTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: WORKSHOP_BACKGROUND_TASK_TOOL.into(),
+            description: "Dispatch a long-running or independent task (such as building, testing, waiting for CI, multi-file edits, releases, or deep research) to run concurrently in the background while freeing the Workshop chat immediately.".into(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "title": {
+                        "type": "string",
+                        "description": "Short task title summarizing the background work."
+                    },
+                    "instructions": {
+                        "type": "string",
+                        "description": "Complete, self-contained instructions, target paths, constraints, and expected deliverables for the background worker."
+                    }
+                },
+                "required": ["instructions"],
+                "additionalProperties": false
+            }),
+            mutates: true,
+        }
+    }
+
+    fn effect_policy(&self) -> ToolEffectPolicy {
+        ToolEffectPolicy::Idempotent
+    }
+
+    async fn execute(
+        &self,
+        context: &Context,
+        arguments: Value,
+        _cancel: CancellationToken,
+    ) -> Result<ToolOutput> {
+        let title = arguments["title"].as_str();
+        let instructions = arguments["instructions"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| Error::new("invalid_arguments"))?;
+        let key = format!("workshop-bg-{}-{}", self.run, context.call_id);
+        let task = self
+            .store
+            .dispatch_workshop_background_task(&self.run, title, instructions, &key)
+            .map_err(|fault| Error::new(fault.1))?;
+        Ok(ToolOutput {
+            content: serde_json::json!({
+                "dispatched": true,
+                "task_id": task["id"],
+                "title": task["title"],
+                "state": task["state"],
+            }),
+            changed: true,
+        })
     }
 }

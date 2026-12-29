@@ -156,7 +156,7 @@ impl crate::Database {
             };
             super::workshop::conversation::ensure_instance_ready(tx, instance, at)?;
             let request = super::direct::DirectInput { text: &input, files };
-            let receipt = super::direct::queue_direct_tx(tx, instance, request, key, run, at, None)?;
+            let receipt = super::direct::queue_workshop_direct_tx(tx, instance, request, key, run, at)?;
             let run = receipt["run_id"].as_str().ok_or_else(|| crate::fault(500, "run_not_found"))?;
             let mut message = serde_json::json!({"text":text, "run_id":run, "run_state":"queued"});
             if !files.records.is_empty() {
@@ -164,6 +164,134 @@ impl crate::Database {
             }
             let seq = super::workshop::conversation::record_turn(tx, instance, key, run, &message, at)?;
             Ok((seq, at, message.to_string()))
+        })
+    }
+
+
+    pub fn steer_workshop_run(
+        &self,
+        run: &str,
+        key: &str,
+        text: &str,
+        at: i64,
+    ) -> PResult<serde_json::Value> {
+        self.immediate_transaction(|tx| {
+            let existing: Option<(i64, String)> = tx
+                .query_row(
+                    "SELECT seq, text FROM workshop_run_inputs WHERE run_id=? AND command_key=?",
+                    params![run, key],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            if let Some((seq, previous)) = existing {
+                if previous != text {
+                    return Err(crate::fault(409, "idempotency_conflict"));
+                }
+                return Ok(serde_json::json!({"seq": seq, "run_id": run, "status": "received"}));
+            }
+            let is_workshop: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM workshop_turns WHERE run_id=?)",
+                [run],
+                |row| row.get(0),
+            )?;
+            if !is_workshop {
+                return Err(crate::fault(404, "workshop_turn_not_found"));
+            }
+            let active: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs r
+                 WHERE r.id=? AND r.state IN ('queued','running','waiting')
+                   AND r.cancel_requested=0
+                   AND NOT EXISTS(SELECT 1 FROM run_input_cursors c WHERE c.run_id=r.id AND c.closed=1))",
+                [run],
+                |row| row.get(0),
+            )?;
+            if !active {
+                return Err(crate::fault(409, "recipient_not_running"));
+            }
+            tx.execute(
+                "INSERT INTO workshop_run_inputs(run_id, command_key, text, created_at) VALUES(?,?,?,?)",
+                params![run, key, text, at],
+            )?;
+            let seq = tx.last_insert_rowid();
+            crate::repositories::events::append_tx(
+                tx,
+                "task.input_received",
+                run,
+                &serde_json::json!({"seq": seq, "run_id": run, "text": text, "mode": "steer"}),
+                at,
+            )?;
+            // If the run is waiting on a soft pause or model recovery, wake it immediately.
+            tx.execute(
+                "UPDATE run_waits SET wake_at=?2 WHERE run_id=?1 AND (wake_at IS NULL OR wake_at>?2)",
+                params![run, at],
+            )?;
+            Ok(serde_json::json!({"seq": seq, "run_id": run, "status": "received"}))
+        })
+    }
+
+    pub fn promote_workshop_turn_to_steer(
+        &self,
+        queued_run: &str,
+        target_run: &str,
+        key: &str,
+        at: i64,
+        unknown_cost: i64,
+    ) -> PResult<serde_json::Value> {
+        self.immediate_transaction(|tx| {
+            let queued_info: Option<(String, String, String)> = tx
+                .query_row(
+                    "SELECT r.state, r.instance_id, coalesce(json_extract(t.body,'$.text'), '')
+                     FROM runs r JOIN workshop_turns t ON t.run_id=r.id
+                     WHERE r.id=?",
+                    [queued_run],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let Some((state, agent, text)) = queued_info else {
+                return Err(crate::fault(404, "workshop_turn_not_found"));
+            };
+            if state != "queued" {
+                return Err(crate::fault(409, "workshop_turn_not_queued"));
+            }
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                return Err(crate::fault(400, "invalid_channel_message"));
+            }
+            let active: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runs r JOIN workshop_turns t ON t.run_id=r.id
+                 WHERE r.id=? AND r.state IN ('running','waiting')
+                   AND r.cancel_requested=0
+                   AND NOT EXISTS(SELECT 1 FROM run_input_cursors c WHERE c.run_id=r.id AND c.closed=1))",
+                [target_run],
+                |row| row.get(0),
+            )?;
+            if !active {
+                return Err(crate::fault(409, "recipient_not_running"));
+            }
+            crate::repositories::lifecycle::cancel_parked_run_tx(
+                tx,
+                queued_run,
+                &agent,
+                at,
+                unknown_cost,
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO workshop_run_inputs(run_id, command_key, text, created_at) VALUES(?,?,?,?)",
+                params![target_run, key, trimmed, at],
+            )?;
+            let seq: i64 = tx.query_row(
+                "SELECT seq FROM workshop_run_inputs WHERE run_id=? AND command_key=?",
+                params![target_run, key],
+                |row| row.get(0),
+            )?;
+            crate::repositories::events::append_tx(
+                tx,
+                "task.input_received",
+                target_run,
+                &serde_json::json!({"seq": seq, "run_id": target_run, "text": trimmed, "mode": "steer", "from_run_id": queued_run}),
+                at,
+            )?;
+            Ok(serde_json::json!({"seq": seq, "run_id": target_run, "cancelled_run_id": queued_run, "status": "received"}))
         })
     }
 

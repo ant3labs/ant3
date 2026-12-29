@@ -419,6 +419,15 @@ impl ant3_worker::host::BoardHost for Store {
     fn enable_operator_input(&self, run: &str) -> PResult<()> {
         self.enable_operator_input(run)
     }
+    fn dispatch_workshop_background_task(
+        &self,
+        run: &str,
+        title: Option<&str>,
+        instructions: &str,
+        key: &str,
+    ) -> PResult<Value> {
+        self.dispatch_workshop_background_task(run, title, instructions, key)
+    }
     fn operator_input_for_run(&self, run: &str) -> PResult<OperatorInput> {
         self.operator_input(run)
     }

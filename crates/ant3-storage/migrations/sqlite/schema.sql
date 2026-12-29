@@ -670,6 +670,15 @@ CREATE TABLE IF NOT EXISTS workshop_task_origins(
  task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
  turn_seq INTEGER NOT NULL UNIQUE REFERENCES workshop_turns(seq)
 );
+CREATE TABLE IF NOT EXISTS workshop_run_inputs(
+ seq INTEGER PRIMARY KEY AUTOINCREMENT,
+ run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+ command_key TEXT NOT NULL,
+ text TEXT NOT NULL,
+ created_at INTEGER NOT NULL,
+ UNIQUE(run_id, command_key)
+);
+CREATE INDEX IF NOT EXISTS workshop_run_inputs_run ON workshop_run_inputs(run_id, seq);
 
 -- Preserve the wire format for channel history and paired devices.
 CREATE VIEW IF NOT EXISTS chat_message_events AS

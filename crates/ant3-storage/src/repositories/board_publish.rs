@@ -23,6 +23,7 @@ pub struct PublishSimpleBoardTaskCommand<'a> {
     pub inline_attachments: &'a [InlineAttachment<'a>],
     pub context: Option<&'a str>,
     pub workshop_run: Option<&'a str>,
+    pub workshop_background: bool,
     pub route: Option<RoutePublication<'a>>,
     pub max_attachments: usize,
     pub max_attachment_bytes: usize,
@@ -111,12 +112,20 @@ fn task_receipt(
 
 fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) -> PResult<Value> {
     let workshop_turn = command.workshop_run.map(|run| {
-        if !command.collaboration {
-            return Err(fault(409, "verification_requires_collaboration"));
+        if command.workshop_background {
+            crate::repositories::workshop::conversation::active_turn_seq(tx, run)
+        } else {
+            if !command.collaboration {
+                return Err(fault(409, "verification_requires_collaboration"));
+            }
+            crate::repositories::workshop::conversation::confirmable_turn(tx, run)
         }
-        crate::repositories::workshop::conversation::confirmable_turn(tx, run)
     }).transpose()?;
-    let scope = if workshop_turn.is_some() { "workshop_confirm" } else { "publish" };
+    let scope = if workshop_turn.is_some() && !command.workshop_background {
+        "workshop_confirm"
+    } else {
+        "publish"
+    };
     if let Some(value) = crate::repositories::board_transitions::replay(
         tx,
         scope,

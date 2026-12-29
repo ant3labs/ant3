@@ -31,6 +31,9 @@ pub fn claim_candidate_tx(
               AND NOT EXISTS(SELECT 1 FROM board_tasks child WHERE child.parent_id=t.id)
          WHERE (r.state='queued' OR (r.state='waiting' AND r.cancel_requested=0
                 AND coalesce(w.wake_at,json_extract(r.report,'$.question.expires_at'))<=?1))
+           AND NOT EXISTS(SELECT 1 FROM runs active
+                WHERE active.instance_id=r.instance_id AND active.id<>r.id
+                  AND active.state IN ('running','waiting'))
            AND (src.worker_id IS NULL OR (src.worker_id=?3 AND portable.task_id IS NOT NULL
                 AND r.created_at>?1-180000
                 AND NOT EXISTS(SELECT 1 FROM run_leases l WHERE l.run_id=r.id AND l.generation>=3)))

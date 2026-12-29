@@ -254,6 +254,13 @@ pub trait BoardHost: Send + Sync {
     fn compose_sections(&self, run: &str, sections: &Value) -> PResult<String>;
     fn claim_board_task(&self, run: &str, task: &str) -> PResult<()>;
     fn enable_operator_input(&self, run: &str) -> PResult<()>;
+    fn dispatch_workshop_background_task(
+        &self,
+        run: &str,
+        title: Option<&str>,
+        instructions: &str,
+        key: &str,
+    ) -> PResult<Value>;
     fn operator_input_for_run(&self, run: &str) -> PResult<OperatorInput>;
     fn operator_input_with_files(&self, run: &str) -> PResult<OperatorInputFiles>;
     fn checkpoint_operator_input(

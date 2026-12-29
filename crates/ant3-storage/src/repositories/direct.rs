@@ -199,3 +199,70 @@ impl crate::Database {
         self.transaction(|tx| active_run_tx(tx, run))
     }
 }
+
+/// Enqueue a Workshop conversation turn on the long-lived Workshop instance.
+/// Unlike ordinary direct runs, Workshop turns may queue behind an active turn
+/// on the same instance so the user can queue follow-up messages while a reply
+/// is still running. The scheduler enforces per-instance serialization in
+/// `claim_candidate_tx`.
+pub fn queue_workshop_direct_tx(
+    tx: &Transaction<'_>,
+    instance: &str,
+    request: DirectInput<'_>,
+    key: &str,
+    run: &str,
+    at: i64,
+) -> PResult<Value> {
+    let input = request.text;
+    let mut fingerprint = serde_json::json!({"instance_id": instance, "input": input});
+    if !request.files.records.is_empty() {
+        fingerprint["attachments"] = serde_json::json!(request.files.metadata);
+    }
+    let fingerprint = fingerprint.to_string();
+    if let Some((old, response)) = command_tx(tx, key)? {
+        if old != fingerprint {
+            return Err(fault(409, "idempotency_conflict"));
+        }
+        return Ok(serde_json::from_str(&response)?);
+    }
+    let profile =
+        instance_profile_tx(tx, instance)?.ok_or_else(|| fault(404, "instance_not_found"))?;
+    let available = match profile.0.as_str() {
+        "ready" => mark_instance_busy_tx(tx, instance)?,
+        "busy" => true,
+        _ => false,
+    };
+    if !available {
+        return Err(fault(409, "direct_instance_unavailable"));
+    }
+    insert_run_tx(tx, run, instance, input, at)?;
+    for (position, file) in request.files.records.iter().enumerate() {
+        tx.execute(
+            "INSERT INTO run_attachments(run_id,position,name,media_type,content) VALUES (?,?,?,?,?)",
+            params![run, position, file.name, file.media_type, file.content],
+        )?;
+    }
+    let response = serde_json::json!({
+        "id": run,
+        "run_id": run,
+        "instance_id": instance,
+        "state": "queued",
+        "mode": "direct",
+        "preset_name": profile.1,
+        "preset_version": profile.2,
+    });
+    save_command_tx(tx, key, &fingerprint, &response, run)?;
+    crate::repositories::events::append_tx(
+        tx,
+        "run.queued",
+        run,
+        &serde_json::json!({
+            "instance_id": instance,
+            "mode": "direct",
+            "preset_name": profile.1,
+            "preset_version": profile.2,
+        }),
+        at,
+    )?;
+    Ok(response)
+}

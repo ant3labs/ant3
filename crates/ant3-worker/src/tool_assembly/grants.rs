@@ -323,6 +323,7 @@ pub(crate) struct RunToolPolicy<'a> {
     pub handoff: bool,
     pub can_recruit: bool,
     pub core_enabled: bool,
+    pub workshop_turn: bool,
 }
 
 impl RunToolPolicy<'_> {

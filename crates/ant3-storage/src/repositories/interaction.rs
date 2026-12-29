@@ -477,6 +477,23 @@ pub fn operator_input_rows(
     run: &str,
     cursor: i64,
 ) -> PResult<Vec<OperatorInputRow>> {
+    let is_workshop: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM workshop_turns WHERE run_id=?)",
+        [run],
+        |row| row.get(0),
+    )?;
+    if is_workshop {
+        let mut statement = tx.prepare(
+            "SELECT seq, text, NULL, NULL FROM workshop_run_inputs
+             WHERE run_id=? AND seq>? ORDER BY seq",
+        )?;
+        return statement
+            .query_map(params![run, cursor], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(Into::into);
+    }
     let mut statement = tx.prepare(
         "SELECT i.seq,i.text,i.question_id,c.response FROM task_inputs i
          LEFT JOIN commands c ON c.scope='board:input-files:' || i.root_id AND c.key=i.command_key
@@ -998,6 +1015,18 @@ pub fn upsert_cursor(tx: &Transaction<'_>, run: &str, seq: i64, closed: bool) ->
 }
 
 pub fn latest_input(tx: &Transaction<'_>, run: &str) -> PResult<i64> {
+    let is_workshop: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM workshop_turns WHERE run_id=?)",
+        [run],
+        |row| row.get(0),
+    )?;
+    if is_workshop {
+        return Ok(tx.query_row(
+            "SELECT coalesce(max(seq),0) FROM workshop_run_inputs WHERE run_id=?",
+            [run],
+            |row| row.get(0),
+        )?);
+    }
     Ok(tx.query_row(
         "SELECT coalesce(max(seq),0) FROM task_inputs WHERE root_id=(SELECT root_id FROM board_members WHERE run_id=?) AND (run_id IS NULL OR run_id=?)",
         params![run, run],

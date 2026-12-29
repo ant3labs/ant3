@@ -552,7 +552,8 @@ pub(super) async fn execute(
     // Every Board Run needs an open input cursor for operator control. ACP
     // Harnesses may decline interactive user input while still supporting
     // pause, resume, follow-up and cancellation at the Run boundary.
-    if board.is_some() {
+    let workshop_turn = work["workshop_turn"] == true;
+    if board.is_some() || workshop_turn {
         store.enable_operator_input(run)?;
     }
     // Bind ownership before preparing the prompt. A parked run already owns
@@ -1042,6 +1043,7 @@ pub(super) async fn execute(
                 t["workshop"]["can_recruit"] == true || t["workshop"]["mode"] == "swarm"
             }),
             core_enabled: settings.core_enabled,
+            workshop_turn,
         },
         context: context_tools,
         workspace,
@@ -1322,7 +1324,8 @@ pub(super) async fn execute(
         research,
         can_coordinate,
     };
-    let session_store: Arc<dyn SessionStore> = if interactive {
+    let accepts_operator_input = interactive || workshop_turn;
+    let session_store: Arc<dyn SessionStore> = if accepts_operator_input {
         Arc::new(interactive_store)
     } else {
         Arc::new(store.clone())
@@ -1381,13 +1384,13 @@ pub(super) async fn execute(
             task_context,
             cache_scope,
             timer_wait: interactive,
-            user_input: interactive,
+            user_input: accepts_operator_input,
             context: settings.context.clone(),
             requirements: HarnessRequirements {
                 session_resume: true,
                 cancellation: true,
                 timer_wait: interactive,
-                user_input: interactive,
+                user_input: accepts_operator_input,
                 model_selection: true,
                 tool_execution: true,
             },

@@ -242,3 +242,36 @@ pub(super) async fn cancel_workshop_run(
     handlers::signal_run_cancellation(&app, &run).await;
     Ok(Json(result))
 }
+
+#[derive(Deserialize)]
+pub(super) struct WorkshopSteer {
+    text: String,
+}
+
+pub(super) async fn steer_workshop_run(
+    State(app): State<App>,
+    Path(run): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<WorkshopSteer>,
+) -> PResult<Json<Value>> {
+    let run = app.store.canonical_id(ResourceId::Run, run)?;
+    let key = super::handlers::key(&headers)?;
+    Ok(Json(app.store.steer_workshop_run(&run, key, &input.text)?))
+}
+
+#[derive(Deserialize)]
+pub(super) struct WorkshopPromote {
+    target_run_id: String,
+}
+
+pub(super) async fn promote_workshop_turn(
+    State(app): State<App>,
+    Path(run): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<WorkshopPromote>,
+) -> PResult<Json<Value>> {
+    let queued = app.store.canonical_id(ResourceId::Run, run)?;
+    let target = app.store.canonical_id(ResourceId::Run, input.target_run_id)?;
+    let key = super::handlers::key(&headers)?;
+    Ok(Json(app.store.promote_workshop_turn_to_steer(&queued, &target, key)?))
+}

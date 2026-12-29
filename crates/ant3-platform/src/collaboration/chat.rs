@@ -39,6 +39,59 @@ impl Store {
         self.board_registry().workshop_attachment(seq, position)
     }
 
+    pub fn steer_workshop_run(&self, run: &str, key: &str, text: &str) -> PResult<Value> {
+        crate::board::key_valid(key)?;
+        let text = text.trim();
+        if text.is_empty() || text.len() > crate::limits::CHAT_MESSAGE_BYTES {
+            return Err(fault(400, "invalid_channel_message"));
+        }
+        self.database()
+            .steer_workshop_run(run, key, text, ant3_storage::now())
+    }
+
+    pub fn promote_workshop_turn_to_steer(
+        &self,
+        queued_run: &str,
+        target_run: &str,
+        key: &str,
+    ) -> PResult<Value> {
+        crate::board::key_valid(key)?;
+        self.database().promote_workshop_turn_to_steer(
+            queued_run,
+            target_run,
+            key,
+            ant3_storage::now(),
+            self.settings_config()?.energy.unknown_cost,
+        )
+    }
+
+    pub fn dispatch_workshop_background_task(
+        &self,
+        run: &str,
+        title: Option<&str>,
+        instructions: &str,
+        key: &str,
+    ) -> PResult<Value> {
+        let instructions = instructions.trim();
+        if instructions.is_empty() || instructions.len() > crate::limits::CHAT_MESSAGE_BYTES {
+            return Err(fault(400, "invalid_channel_message"));
+        }
+        let text = match title.map(str::trim).filter(|t| !t.is_empty()) {
+            Some(title) => format!("{title}\n\n{instructions}"),
+            None => instructions.to_owned(),
+        };
+        let request = crate::core_host::board::TaskRequest {
+            text,
+            energy_budget: None,
+            verification: None,
+        };
+        let attachments = self
+            .board_attachments_for_run(run)?
+            .map(|(_, files)| files)
+            .unwrap_or_default();
+        self.publish_workshop_background_task(&request.publication(), run, key, &attachments)
+    }
+
     pub fn queue_workshop_message(
         &self,
         key: &str,
@@ -64,20 +117,24 @@ impl Store {
         let collaboration_enabled = self.settings_config()?.collaboration;
         let input = if collaboration_enabled {
             format!(
-                r#"你正在工作坊里与用户连续对话。利用此前对话回答问题。
-根据当前消息和此前对话，主动判断用户的目标是否需要蚁群协作，例如多项可独立推进的工作或独立复核。普通问答、讨论或能直接处理的请求直接回复。需要协作时，即使用户没要求草稿，也在原对话中给出可编辑的 OpenUI 提案。提案块只包含下面三行 OpenUI Lang 字符串赋值（如需简短说明，可放在提案块之前，提案块本身用 ```openui 代码块包裹或单独成段）：
+                r#"你正在工作坊里与用户连续对话。工作坊主对话负责短回合问答、快速核查和决策，保持对话线畅通。
+根据当前消息和此前对话主动判断执行方式：
+1. 普通问答、讨论或几秒内可完成的轻量操作（如读少量文件、看 git 状态），直接完成并回复。
+2. 需要较长时间执行的工作（例如构建打包、运行测试、等待 CI、多文件代码改动、完整发布流程或深入调研），不要长时间占用主对话，直接调用 `workshop.background_task` 派发给后台独立并发执行，然后简短回复用户“已转入后台执行”及任务要点，立刻释放主对话。
+3. 需要多蚂蚁明确分工或独立复核的复杂协作，且用户希望先确认方案时，在原对话中给出可编辑的 OpenUI 提案（如需简短说明放在提案块前，提案块仅含下面三行）：
 ```openui
 $goal = "协作目标"
 $work = "建议分工"
 $deliverable = "交付要求"
 ```
-用户会在工作坊的提案卡片里确认。不要自行发起协作。
+用户会在提案卡片里确认。
 
 用户消息：{text}"#
             )
         } else {
             format!(
-                r#"你正在工作坊里与用户连续对话。利用此前对话直接回答或处理用户的问题。当前未开启多蚂蚁协作，直接回复用户，不要输出 OpenUI 协作提案。
+                r#"你正在工作坊里与用户连续对话。工作坊主对话负责短回合问答、快速核查和决策，保持对话线畅通。
+普通问答、讨论或几秒内可完成的轻量操作直接处理并回复。需要较长时间执行的工作（例如构建打包、运行测试、等待 CI、多文件代码改动、完整发布流程或深入调研），直接调用 `workshop.background_task` 派发给后台独立并发执行，然后简短告知用户已转入后台，不要长时间阻塞主对话。当前未开启多蚂蚁协作，不要输出 OpenUI 协作提案。
 
 用户消息：{text}"#
             )

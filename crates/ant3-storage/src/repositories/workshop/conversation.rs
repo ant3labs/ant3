@@ -39,9 +39,19 @@ pub(crate) fn confirmable_turn(tx: &Transaction<'_>, run: &str) -> PResult<i64> 
     .ok_or_else(|| fault(409, "workshop_reply_unavailable"))
 }
 
+pub(crate) fn active_turn_seq(tx: &Transaction<'_>, run: &str) -> PResult<i64> {
+    tx.query_row(
+        "SELECT seq FROM workshop_turns WHERE run_id=?",
+        [run],
+        |row| row.get(0),
+    )
+    .optional()?
+    .ok_or_else(|| fault(404, "workshop_turn_not_found"))
+}
+
 pub(crate) fn link_task(tx: &Transaction<'_>, task: &str, turn: i64) -> PResult<()> {
     tx.execute(
-        "INSERT INTO workshop_task_origins(task_id,turn_seq) VALUES(?,?)",
+        "INSERT OR IGNORE INTO workshop_task_origins(task_id,turn_seq) VALUES(?,?)",
         params![task, turn],
     )?;
     Ok(())
