@@ -165,3 +165,38 @@ pub(super) async fn post_message(
         msg.reply_to,
     )?))
 }
+
+
+#[derive(Deserialize)]
+pub(super) struct WorkshopMessage {
+    text: String,
+}
+
+pub(super) async fn workshop_message(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(msg): Json<WorkshopMessage>,
+) -> PResult<Json<Value>> {
+    Ok(Json(app.store.queue_workshop_message(
+        super::handlers::key(&headers)?,
+        &msg.text,
+    )?))
+}
+
+
+#[derive(Deserialize)]
+pub(super) struct WorkshopConfirmation {
+    run_id: String,
+    text: String,
+}
+
+pub(super) async fn confirm_workshop_collaboration(
+    State(app): State<App>,
+    Json(input): Json<WorkshopConfirmation>,
+) -> PResult<(StatusCode, Json<Value>)> {
+    let run = app.store.canonical_id(ResourceId::Run, input.run_id)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(app.store.confirm_workshop_collaboration(&run, &input.text)?),
+    ))
+}

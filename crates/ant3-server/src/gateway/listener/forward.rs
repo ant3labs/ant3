@@ -164,6 +164,7 @@ pub(super) async fn forward(
         }
         Method::POST => {
             attachments
+                || matches!(path, "/api/v1/chat/workshop" | "/api/v1/chat/workshop/confirm")
                 || path == "/api/v1/board/tasks"
                 || [
                     "/review",
@@ -172,6 +173,7 @@ pub(super) async fn forward(
                     "/interaction",
                     "/control",
                     "/follow-up",
+                    "/ant-conversation",
                     "/approval",
                 ]
                 .into_iter()

@@ -312,6 +312,19 @@ pub(super) async fn decide_approval(
     )?))
 }
 
+pub(super) async fn ant_conversation(
+    State(app): State<App>,
+    Path(task): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<DirectRunRequest>,
+) -> PResult<(StatusCode, Json<Value>)> {
+    let root = app.store.canonical_id(ResourceId::Task, task)?;
+    let instance = app.store.canonical_id(ResourceId::Instance, input.instance_id)?;
+    Ok((StatusCode::ACCEPTED, Json(app.store.queue_direct_run(
+        &instance, &input.input, key(&headers)?, Some(&root),
+    )?)))
+}
+
 pub(super) async fn queue_followup(
     State(app): State<App>,
     Path(task): Path<String>,
@@ -800,7 +813,7 @@ pub(super) async fn direct_run(
         StatusCode::ACCEPTED,
         Json(
             app.store
-                .queue_direct_run(&instance, &input.input, key(&headers)?)?,
+                .queue_direct_run(&instance, &input.input, key(&headers)?, None)?,
         ),
     ))
 }

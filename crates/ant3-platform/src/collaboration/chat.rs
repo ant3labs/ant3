@@ -19,6 +19,56 @@ fn channel_message_values(seq: i64, at: i64, body: &str) -> PResult<Value> {
 }
 
 impl Store {
+    pub fn confirm_workshop_collaboration(&self, run: &str, text: &str) -> PResult<Value> {
+        if !self.database().workshop_reply_completed(run)? {
+            return Err(fault(409, "workshop_reply_unavailable"));
+        }
+        if !self.settings_config()?.collaboration {
+            return Err(fault(409, "verification_requires_collaboration"));
+        }
+        let request = crate::core_host::board::TaskRequest {
+            text: text.to_owned(),
+            energy_budget: None,
+            verification: None,
+        };
+        self.publish_board_request(
+            &request.publication(),
+            &format!("workshop-collaboration-{run}"),
+            &[],
+            None,
+        )
+    }
+
+    pub fn queue_workshop_message(&self, key: &str, text: &str) -> PResult<Value> {
+        crate::board::key_valid(key)?;
+        let text = text.trim();
+        if text.is_empty() || text.len() > crate::limits::CHAT_MESSAGE_BYTES {
+            return Err(fault(400, "invalid_channel_message"));
+        }
+        let (name, version) = crate::core_host::roles::AntKind::Worker.preset();
+        let fleet = self.spawn(&crate::control::fleets::Spawn {
+            preset_name: name.into(),
+            preset_version: version.into(),
+            count: 1,
+        }, "workshop-conversation-v1")?;
+        let instance = fleet["instance_ids"][0].as_str()
+            .ok_or_else(|| fault(500, "instance_not_found"))?;
+        let input = format!(
+            r#"你正在工作坊里与用户连续对话。利用此前对话回答问题。
+当用户明确希望拟定协作草稿或准备发起蚁群协作时，在原对话中给出一张可编辑的 OpenUI 草稿。仅在该情况下只输出下面三行 OpenUI Lang 字符串赋值：
+$goal = "协作目标"
+$work = "建议分工"
+$deliverable = "交付要求"
+用户会在工作坊的草稿卡片里确认。不要自行发起协作。
+
+用户消息：{text}"#
+        );
+        let key = format!("workshop-message:{key}");
+        channel_message(self.database().queue_workshop_message(
+            instance, &key, text, &input, &crate::identity::new_id(),
+        )?)
+    }
+
     pub fn post_channel_message(
         &self,
         key: &str,

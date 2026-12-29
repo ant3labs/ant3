@@ -43,7 +43,11 @@ pub fn set_instance_state_tx(tx: &Transaction<'_>, agent: &str, state: &str) -> 
 
 pub fn expiring_instances_tx(tx: &Transaction<'_>, at: i64) -> PResult<Vec<String>> {
     let mut statement =
-        tx.prepare("SELECT id FROM instances WHERE state!='terminated' AND expires_at<=?")?;
+        tx.prepare("SELECT id FROM instances i WHERE state!='terminated' AND expires_at<=?
+         AND NOT EXISTS(SELECT 1 FROM runs r JOIN events e ON e.ledger_run_id=r.id
+             WHERE r.instance_id=i.id AND r.state IN ('queued','running','waiting')
+               AND e.kind='task.input_received' AND e.ledger_root_id IS NOT NULL
+               AND json_extract(e.body,'$.restore_terminated')=1)")?;
     Ok(statement
         .query_map([at], |row| row.get(0))?
         .collect::<Result<Vec<_>, _>>()?)

@@ -54,9 +54,10 @@ impl Database {
         input: &str,
         key: &str,
         run: &str,
+        conversation: Option<(&str, usize)>,
     ) -> PResult<serde_json::Value> {
         self.immediate_transaction(|tx| {
-            repositories::direct::queue_direct_tx(tx, instance, input, key, run, now())
+            repositories::direct::queue_direct_tx(tx, instance, input, key, run, now(), conversation)
         })
     }
 

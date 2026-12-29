@@ -325,10 +325,13 @@ pub fn settle_cleanup_tx(
     tx.execute("DELETE FROM run_pauses WHERE run_id=?", [run])?;
     set_run_finished_tx(tx, run, state, report, at)?;
     tx.execute(
-        "UPDATE instances SET state='ready',snapshot=coalesce(
+        "UPDATE instances SET state=CASE WHEN EXISTS(
+             SELECT 1 FROM events WHERE ledger_run_id=?2 AND ledger_root_id IS NOT NULL
+               AND kind='task.input_received' AND json_extract(body,'$.restore_terminated')=1
+         ) THEN 'terminated' ELSE 'ready' END,snapshot=coalesce(
             (SELECT snapshot FROM fleets WHERE id=instances.fleet_id AND wandering=1),snapshot)
-         WHERE id=? AND state='busy'",
-        [agent],
+         WHERE id=?1 AND state='busy'",
+        params![agent, run],
     )?;
     tx.execute("DELETE FROM board_probes WHERE offered_by=?", [run])?;
     Ok(())

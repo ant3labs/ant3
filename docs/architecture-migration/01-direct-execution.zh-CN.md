@@ -54,6 +54,12 @@ Content-Type: application/json
 
 任务板路径仍然走原有 `board_members`、路由、拆分、认领、交付和审查流程。直接路径只把一次用户请求映射为一个 Run，`run.claimed` 事件的 `task_id` 为 `null`。
 
+## 工作坊对话和单蚁续聊
+
+- `POST /api/v1/chat/workshop` 接收 `{"text":"…"}` 和 `Idempotency-Key`。同一个工作坊在当前 daemon 上复用持久执行实例和 Harness 会话。请求和运行在同一事务接纳，`GET /api/v1/chat/messages?include_tasks=true` 返回用户消息、运行状态与已完成回复。一次只接受一轮执行。首次发送时，最近 12 条旧消息或已完成任务的摘录作为背景导入。
+- 用户可以在对话里请助手拟定协作草稿，客户端在原对话中用现有 OpenUI 卡片渲染。用户确认后，`POST /api/v1/chat/workshop/confirm` 接收 `{"run_id":"…","text":"…"}`，验证工作坊回复已完成。相同回复的重复确认复用同一个任务发布键。
+- `POST /api/v1/board/tasks/{id}/ant-conversation` 接收 `{"instance_id":"…","input":"…"}` 和 `Idempotency-Key`。内核核对实例属于原任务，执行只使用这个实例的快照与已有会话。消息和回复投影到原任务的时间线。已终止实例可临时唤醒一轮，结算后回到终止态。
+
 ## 验收记录
 
 验证使用本轮临时目录 `/tmp/ant3-stage1-direct`，daemon 端口为 `54427`。目录仅用于本次验收，未写入主工作区数据库。

@@ -8,6 +8,11 @@ pub fn router(app: App) -> Router {
             "/api/v1/chat/messages",
             get(super::chat::messages).post(super::chat::post_message),
         )
+        .route("/api/v1/chat/workshop", post(super::chat::workshop_message))
+        .route(
+            "/api/v1/chat/workshop/confirm",
+            post(super::chat::confirm_workshop_collaboration),
+        )
         .route("/api/chat/stream", get(super::chat::stream))
         .route("/api/chat/history", get(super::chat::history))
         .route(
@@ -294,6 +299,10 @@ pub(super) fn task_routes() -> Router<App> {
         .route(
             "/api/v1/board/tasks/{id}/interaction",
             get(task_execution_status).post(post_task_input),
+        )
+        .route(
+            "/api/v1/board/tasks/{id}/ant-conversation",
+            post(ant_conversation),
         )
         .route("/api/v1/board/tasks/{id}/follow-up", post(queue_followup))
         .route("/api/v1/board/tasks/{id}/approval", post(decide_approval))

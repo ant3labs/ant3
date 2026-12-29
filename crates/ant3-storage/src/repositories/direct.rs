@@ -80,8 +80,13 @@ pub fn queue_direct_tx(
     key: &str,
     run: &str,
     at: i64,
+    conversation: Option<(&str, usize)>,
 ) -> PResult<Value> {
-    let fingerprint = serde_json::json!({"instance_id": instance, "input": input}).to_string();
+    let mut fingerprint = serde_json::json!({"instance_id": instance, "input": input});
+    if let Some((root, _)) = conversation {
+        fingerprint["root_id"] = serde_json::json!(root);
+    }
+    let fingerprint = fingerprint.to_string();
     if let Some((old, response)) = command_tx(tx, key)? {
         if old != fingerprint {
             return Err(fault(409, "idempotency_conflict"));
@@ -90,10 +95,31 @@ pub fn queue_direct_tx(
     }
     let profile =
         instance_profile_tx(tx, instance)?.ok_or_else(|| fault(404, "instance_not_found"))?;
-    if profile.0 != "ready" {
-        return Err(fault(409, "direct_instance_unavailable"));
-    }
-    if instance_busy_tx(tx, instance)? || !mark_instance_busy_tx(tx, instance)? {
+    let available = if let Some((root, max_instances)) = conversation {
+        let authorized: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM instances i
+             JOIN presets p ON p.name=i.preset_name AND p.version=i.preset_version
+             JOIN board_members m ON m.instance_id=i.id
+             WHERE i.id=?1 AND m.root_id=?2 AND p.retired=0)",
+            params![instance, root],
+            |row| row.get(0),
+        )?;
+        if !authorized || (profile.0 == "terminated"
+            && crate::repositories::fleets::live_instances(tx)? >= max_instances)
+        {
+            return Err(fault(409, "direct_instance_unavailable"));
+        }
+        !instance_busy_tx(tx, instance)? && tx.execute(
+            "UPDATE instances SET state='busy' WHERE id=?1
+             AND (state='terminated' OR
+                  (state IN ('ready','suspended') AND (expires_at IS NULL OR expires_at>?2)))",
+            params![instance, at],
+        )? == 1
+    } else {
+        profile.0 == "ready" && !instance_busy_tx(tx, instance)?
+            && mark_instance_busy_tx(tx, instance)?
+    };
+    if !available {
         return Err(fault(409, "direct_instance_unavailable"));
     }
     insert_run_tx(tx, run, instance, input, at)?;
@@ -119,6 +145,22 @@ pub fn queue_direct_tx(
         }),
         at,
     )?;
+    if let Some((root, _)) = conversation {
+        crate::repositories::events::append_ledger_tx(
+            tx,
+            "task.input_received",
+            root,
+            Some(run),
+            &serde_json::json!({
+                "text": input,
+                "instance_id": instance,
+                "run_id": run,
+                "mode": "direct",
+                "restore_terminated": profile.0 == "terminated",
+            }),
+            at,
+        )?;
+    }
     Ok(response)
 }
 

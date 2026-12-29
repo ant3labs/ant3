@@ -10,13 +10,13 @@ use serde_json::Value;
 /// this first migration slice. The profile remains immutable while the run is
 /// active, and the existing run lease loop handles dispatch and recovery.
 impl Store {
-    pub fn queue_direct_run(&self, instance: &str, input: &str, key: &str) -> PResult<Value> {
+    pub fn queue_direct_run(&self, instance: &str, input: &str, key: &str, root: Option<&str>) -> PResult<Value> {
         crate::board::key_valid(key)?;
         let input = input.trim();
         if input.is_empty() || input.len() > crate::limits::RUN_INPUT_BYTES {
             return Err(fault(400, "invalid_direct_input"));
         }
         self.database()
-            .queue_direct_run(instance, input, key, &new_id())
+            .queue_direct_run(instance, input, key, &new_id(), root.map(|id| (id, crate::limits::INSTANCES)))
     }
 }
