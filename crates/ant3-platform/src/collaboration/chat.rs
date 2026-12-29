@@ -115,13 +115,18 @@ impl Store {
         let instance = fleet["instance_ids"][0].as_str()
             .ok_or_else(|| fault(500, "instance_not_found"))?;
         let collaboration_enabled = self.settings_config()?.collaboration;
+        let openui_guidance = r#"交互式 UI 能力（macOS 与 iOS 客户端原生支持 OpenUI 渲染）：
+当回复适合用可交互界面呈现时（例如参数计算器、方案对比表格/图表、勾选清单、多选项决策表单、分步引导或可调参数的工具），可以在回复中嵌入 `openui` 代码块（可与普通 Markdown 说明文字混排），使用 OpenUI Lang 编写以 `root = Col([...])` 为根的界面：
+- 常用布局与展示组件：`Col`、`Row`、`Grid`、`Card`、`Box`、`Divider`、`Spacer`、`Title`、`Text`、`Caption`、`Badge`、`Table`、`Chart`、`Markdown`、`Code`、`Icon`、`Svg`。
+- 常用交互组件与状态：用 `$var = 初始字面量` 定义状态，用 `Input`、`TextArea`、`Select`、`SegmentedControl`、`Slider`、`Checkbox`、`RadioGroup`、`DatePicker`、`Button`、`IconButton`、`Pressable`、`Form` 交互；本地状态计算用 `@Set($var, 表达式)`、`@Clamp`、`@Toggle`、`@Includes`、`@Each`、`@Format`、`@Round`；需要把用户选择或表单提交回发给你继续对话时，使用 `@ToAssistant("简短第一人称消息")` 或在 `Form` 中放提交按钮（表单值会自动随消息附上）。
+- 普通文字问答无需强行套用 OpenUI；只有在可视化、交互调节或结构化填写明显更好用时再嵌入 `openui` 代码块。"#;
         let input = if collaboration_enabled {
             format!(
                 r#"你正在工作坊里与用户连续对话。工作坊主对话负责短回合问答、快速核查和决策，保持对话线畅通。
 根据当前消息和此前对话主动判断执行方式：
 1. 普通问答、讨论或几秒内可完成的轻量操作（如读少量文件、看 git 状态），直接完成并回复。
 2. 需要较长时间执行的工作（例如构建打包、运行测试、等待 CI、多文件代码改动、完整发布流程或深入调研），不要长时间占用主对话，直接调用 `workshop.background_task` 派发给后台独立并发执行，然后简短回复用户“已转入后台执行”及任务要点，立刻释放主对话。
-3. 需要多蚂蚁明确分工或独立复核的复杂协作，且用户希望先确认方案时，在原对话中给出可编辑的 OpenUI 提案（如需简短说明放在提案块前，提案块仅含下面三行）：
+3. 需要多蚂蚁明确分工或独立复核的复杂协作，且用户希望先确认方案时，在原对话中给出可编辑的 OpenUI 协作提案（如需简短说明放在提案块前，提案块仅含下面三行，不要写 `root =`）：
 ```openui
 $goal = "协作目标"
 $work = "建议分工"
@@ -129,12 +134,16 @@ $deliverable = "交付要求"
 ```
 用户会在提案卡片里确认。
 
+{openui_guidance}
+
 用户消息：{text}"#
             )
         } else {
             format!(
                 r#"你正在工作坊里与用户连续对话。工作坊主对话负责短回合问答、快速核查和决策，保持对话线畅通。
-普通问答、讨论或几秒内可完成的轻量操作直接处理并回复。需要较长时间执行的工作（例如构建打包、运行测试、等待 CI、多文件代码改动、完整发布流程或深入调研），直接调用 `workshop.background_task` 派发给后台独立并发执行，然后简短告知用户已转入后台，不要长时间阻塞主对话。当前未开启多蚂蚁协作，不要输出 OpenUI 协作提案。
+普通问答、讨论或几秒内可完成的轻量操作直接处理并回复。需要较长时间执行的工作（例如构建打包、运行测试、等待 CI、多文件代码改动、完整发布流程或深入调研），直接调用 `workshop.background_task` 派发给后台独立并发执行，然后简短告知用户已转入后台，不要长时间阻塞主对话。当前未开启多蚂蚁协作，不要输出仅含 `$goal/$work/$deliverable` 三行的协作提案。
+
+{openui_guidance}
 
 用户消息：{text}"#
             )
