@@ -68,13 +68,13 @@
 | Agent 池与异步 Operation | `crates/ant3-platform/src/control/fleets.rs` | `crates/ant3-platform/src/control/`<br>`crates/ant3-platform/src/control/` |
 | 受限子任务拆分 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`plugins/orchestrators/ant3-core/src/tools/board.rs` | `crates/ant3-platform/src/scheduling/board/` |
 | 持久队列与取消 | `crates/ant3-platform/src/scheduling/leases.rs`<br>`crates/ant3-server/src/api/worker.rs`<br>`crates/ant3-worker/src/runner.rs` | `crates/ant3-platform/src/scheduling/` |
-| SQLite 与恢复 | `crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-storage/migrations/sqlite/schema.sql`<br>`crates/ant3-storage/src/lib.rs`<br>`crates/ant3-storage/src/plugin_domains/mod.rs`<br>`crates/ant3-storage/migrations/sqlite/upgrade-55.sql` | `crates/ant3-storage/src/` |
+| SQLite 与恢复 | `crates/ant3-platform/src/storage/sqlite.rs`<br>`crates/ant3-storage/migrations/sqlite/schema.sql`<br>`crates/ant3-storage/src/lib.rs`<br>`crates/ant3-storage/src/plugin_domains/mod.rs` | `crates/ant3-storage/src/` |
 | 三类模型协议 | `crates/ant3-plugin-api/src/model.rs`<br>`plugins/models/ant3-models/src/provider.rs`<br>`plugins/models/ant3-models/src/plugin.rs`<br>`plugins/models/ant3-models/src/transport.rs` | `plugins/models/ant3-models/src/` |
 | 内置工具与提示词包 | `crates/ant3-platform/src/control/organization.rs` | `crates/ant3-platform/` |
 | ACP 外部执行器 | `crates/ant3-server/src/desktop_acp.rs`<br>`plugins/harnesses/ant3-acp/src/lib.rs`<br>`plugins/harnesses/ant3-acp/src/timeline.rs`<br>`plugins/harnesses/ant3-acp/src/transport.rs` | `plugins/harnesses/ant3-acp/src/` |
 | 内部工具扩展 | `crates/ant3-plugin-api/src/lib.rs`<br>`crates/ant3-plugin-api/src/action.rs`<br>`crates/ant3-plugin-api/src/contribution.rs`<br>`crates/ant3-plugin-api/src/storage.rs`<br>`crates/ant3-plugin-api/src/orchestrator.rs`<br>`crates/ant3-plugin-host/src/lib.rs`<br>`crates/ant3-plugin-host/src/contributions.rs`<br>`crates/ant3-plugin-host/src/runtime.rs`<br>`crates/ant3-plugin-host/src/trigger.rs`<br>`plugins/orchestrators/ant3-core/src/lib.rs`<br>`plugins/orchestrators/ant3-core/src/scheduling/routing.rs`<br>`plugins/orchestrators/ant3-core/src/scheduling/settlement.rs`<br>`crates/ant3-platform/src/core_host.rs`<br>`crates/ant3-platform/src/contribution_runtime.rs`<br>`crates/ant3-platform/src/plugin_domains.rs`<br>`crates/ant3-platform/src/learning.rs`<br>`crates/ant3-platform/src/memory_learning.rs`<br>`crates/ant3-platform/src/colony_environment.rs`<br>`crates/ant3-platform/src/colony_knowledge/mod.rs`<br>`crates/ant3-platform/src/scheduling/board/schedules.rs`<br>`crates/ant3-storage/src/repositories/plugin_state.rs`<br>`crates/ant3-storage/src/repositories/contribution_runtime.rs`<br>`crates/ant3-storage/src/plugin_domains/mod.rs`<br>`crates/ant3-storage/src/repositories/user_skills.rs`<br>`plugins/integrations/ant3-mcp/src/mcp.rs`<br>`plugins/integrations/ant3-mcp/src/external.rs`<br>`crates/ant3-worker/src/tool_assembly/mod.rs`<br>`crates/ant3-worker/src/tool_assembly/factories.rs`<br>`crates/ant3-worker/src/tool_assembly/grants.rs`<br>`crates/ant3-worker/src/tool_assembly/context.rs`<br>`plugins/knowledge/ant3-knowledge/src/lib.rs`<br>`plugins/knowledge/ant3-knowledge/src/knowledge.rs`<br>`plugins/knowledge/ant3-knowledge/src/search.rs`<br>`plugins/knowledge/ant3-knowledge/src/harvest.rs`<br>`plugins/knowledge/ant3-knowledge/src/subject.rs`<br>`plugins/memory/ant3-memory/src/lib.rs`<br>`plugins/memory/ant3-memory/src/policy.rs`<br>`crates/ant3-worker/src/learning.rs`<br>`crates/ant3-worker/src/colony_index.rs`<br>`plugins/tools/ant3-browser/src/lib.rs`<br>`plugins/tools/ant3-computer-use/src/tool.rs`<br>`crates/ant3-plugin-api/src/tool.rs`<br>`crates/ant3-worker/src/tool_assembly/hosts.rs`<br>`crates/ant3-worker/src/tool_assembly/interaction.rs`<br>`crates/ant3-worker/src/tool_assembly/local.rs`<br>`plugins/tools/ant3-filesystem/src/lib.rs`<br>`plugins/tools/ant3-shell/src/lib.rs`<br>`plugins/tools/ant3-workspace/src/lib.rs`<br>`plugins/tools/ant3-search/src/lib.rs`<br>`plugins/tools/ant3-documents/src/lib.rs`<br>`plugins/tools/ant3-media/src/lib.rs`<br>`plugins/tools/ant3-image/src/lib.rs`<br>`plugins/tools/ant3-analysis/src/lib.rs`<br>`plugins/tools/ant3-session/src/lib.rs`<br>`plugins/tools/ant3-automation/src/lib.rs`<br>`plugins/tools/ant3-automation/src/schedule.rs`<br>`plugins/tools/ant3-automation/src/runtime.rs`<br>`plugins/observers/ant3-telemetry/src/lib.rs`<br>`plugins/tools/ant3-snippets/src/lib.rs`<br>`crates/ant3-server/src/api/plugin_domains.rs` | `crates/ant3-plugin-api/`<br>`crates/ant3-plugin-host/`<br>`plugins/integrations/ant3-mcp/`<br>`plugins/tools/` |
-| 对等 Agent 共享任务板 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`plugins/orchestrators/ant3-core/src/tools/board.rs`<br>`crates/ant3-storage/migrations/sqlite/board.sql`<br>`crates/ant3-platform/src/scheduling/routing.rs`<br>`crates/ant3-platform/src/scheduling/decision.rs`<br>`crates/ant3-platform/src/scheduling/audit.rs` | `crates/ant3-platform/src/collaboration/`<br>`crates/ant3-platform/src/scheduling/` |
-| 信息素痕迹场 | `plugins/orchestrators/ant3-core/src/traces.rs`<br>`plugins/orchestrators/ant3-core/src/algorithms/traces.rs`<br>`crates/ant3-platform/src/scheduling/traces.rs`<br>`crates/ant3-storage/migrations/sqlite/traces.sql`<br>`plugins/orchestrators/ant3-core/src/tools/board.rs` | `crates/ant3-platform/src/scheduling/` |
+| 对等 Agent 共享任务板 | `crates/ant3-platform/src/scheduling/board/mod.rs`<br>`plugins/orchestrators/ant3-core/src/tools/board.rs`<br>`crates/ant3-storage/migrations/sqlite/schema.sql`<br>`crates/ant3-platform/src/scheduling/routing.rs`<br>`crates/ant3-platform/src/scheduling/decision.rs`<br>`crates/ant3-platform/src/scheduling/audit.rs` | `crates/ant3-platform/src/collaboration/`<br>`crates/ant3-platform/src/scheduling/` |
+| 信息素痕迹场 | `plugins/orchestrators/ant3-core/src/traces.rs`<br>`plugins/orchestrators/ant3-core/src/algorithms/traces.rs`<br>`crates/ant3-platform/src/scheduling/traces.rs`<br>`crates/ant3-storage/migrations/sqlite/schema.sql`<br>`plugins/orchestrators/ant3-core/src/tools/board.rs` | `crates/ant3-platform/src/scheduling/` |
 | 根任务黑板与冲突裁决 | `plugins/orchestrators/ant3-core/src/notes.rs`<br>`plugins/orchestrators/ant3-core/src/algorithms/notes.rs`<br>`crates/ant3-platform/src/scheduling/notes.rs` | `crates/ant3-platform/src/scheduling/` |
 | 响应阈值分工与拥挤规避 | `plugins/orchestrators/ant3-core/src/algorithms/division.rs`<br>`crates/ant3-platform/src/scheduling/division.rs`<br>`crates/ant3-platform/src/scheduling/routing.rs` | `crates/ant3-platform/src/scheduling/` |
 | 个体自选认领（选型下沉） | `plugins/orchestrators/ant3-core/src/algorithms/division.rs`<br>`crates/ant3-platform/src/scheduling/selfselect.rs` | `crates/ant3-platform/src/scheduling/` |
@@ -317,49 +317,7 @@ crates/
 ├── ant3-storage/
 │   ├── migrations/
 │   │   └── sqlite/
-│   │       ├── board.sql
-│   │       ├── cli.sql
-│   │       ├── desktop.sql
-│   │       ├── desktop_client.sql
-│   │       ├── link.sql
-│   │       ├── post_schema.sql
-│   │       ├── remote_worker.sql
-│   │       ├── schema.sql
-│   │       ├── sources.sql
-│   │       ├── telemetry.sql
-│   │       ├── tool_executions.sql
-│   │       ├── traces.sql
-│   │       ├── upgrade-20.sql
-│   │       ├── upgrade-22.sql
-│   │       ├── upgrade-30.sql
-│   │       ├── upgrade-31.sql
-│   │       ├── upgrade-32.sql
-│   │       ├── upgrade-33.sql
-│   │       ├── upgrade-34.sql
-│   │       ├── upgrade-38.sql
-│   │       ├── upgrade-40.sql
-│   │       ├── upgrade-43.sql
-│   │       ├── upgrade-45.sql
-│   │       ├── upgrade-46.sql
-│   │       ├── upgrade-47.sql
-│   │       ├── upgrade-48.sql
-│   │       ├── upgrade-49.sql
-│   │       ├── upgrade-51.sql
-│   │       ├── upgrade-52.sql
-│   │       ├── upgrade-53.sql
-│   │       ├── upgrade-54.sql
-│   │       ├── upgrade-55.sql
-│   │       ├── upgrade-56.sql
-│   │       ├── upgrade-57.sql
-│   │       ├── upgrade-58.sql
-│   │       ├── upgrade-59.sql
-│   │       ├── upgrade-60.sql
-│   │       ├── upgrade-61.sql
-│   │       ├── upgrade-62.sql
-│   │       ├── upgrade-63.sql
-│   │       ├── upgrade-64.sql
-│   │       ├── workshop.sql
-│   │       └── workshop_conversation.sql
+│   │       └── schema.sql
 │   ├── src/
 │   │   ├── plugin_domains/
 │   │   │   ├── mod.rs

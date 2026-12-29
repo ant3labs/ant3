@@ -142,7 +142,7 @@
 | 模型 Provider | `plugins/models/ant3-models/src/` | ToolSpec 编码、工具调用和回执解码 |
 | MCP/ACP | `plugins/integrations/ant3-mcp/`、`plugins/harnesses/ant3-acp/` | 外部协议目录和调用 |
 | Server/CLI | `crates/ant3-server/src/api/`、`crates/ant3-cli/src/mcp.rs` | HTTP、远程 Worker 和 Operator MCP |
-| Storage/Telemetry | `crates/ant3-storage/src/repositories/`、`migrations/sqlite/tool_executions.sql`、`plugins/observers/ant3-telemetry/` | 工具事件、回执和历史查询 |
+| Storage/Telemetry | `crates/ant3-storage/src/repositories/`、`migrations/sqlite/schema.sql`、`plugins/observers/ant3-telemetry/` | 工具事件、回执和历史查询 |
 | Prompt/Skill | `crates/ant3-worker/src/prompts.rs`、`plugins/skills/`、`docs/` | 模型可见说明 |
 | App 展示 | `../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | 工具活动、审批和能力选择 |
 

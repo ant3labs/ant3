@@ -68,13 +68,12 @@ Board 结算在写入前检查任务、Run、待结算成员和邀请状态。�
 
 ## 已完成的第一批收口
 
-- 新增 `migrations/sqlite/cli.sql`、`link.sql`、`workshop.sql`、`remote_worker.sql` 和 `telemetry.sql`。
-- `Database::open` 统一加载这些 schema，旧 `pairing_links.url` 和 `paired_clients.device_type` 列也由 Storage 负责兼容升级。
+- [schema.sql](../../crates/ant3-storage/migrations/sqlite/schema.sql) 集中定义运行时和桌面客户端的表、索引、视图与初始数据。桌面桥可先初始化客户端部分，内核在持有运行时锁后初始化其余部分。
 - CLI 的 daemon 注册、请求投递、状态查询和输出模式使用 `Database` 的类型化状态 API。
 - Link 的 host identity 和 route identity 使用 Storage API，Link 不再现场 `CREATE TABLE` 或 `ALTER TABLE`。
 - Server 不再在 Workshop 请求路径创建持久表，Remote Worker 状态通过 Storage API 保存和读取。
 - Telemetry 不再执行 `otel.sql` 或创建导出索引，Exporter 只负责导出循环。
-- 版本升级脚本已统一放在 `crates/ant3-storage/migrations/sqlite/upgrade-XX.sql`，Rust 代码只负责按 `user_version` 顺序调度 SQL，不再保留 `src/migrations/*.rs` 迁移实现。
+- 新库在事务内建表并写入 `user_version = 64`。当前版本可重复打开，历史升级链已移除，备份恢复仅接受同版库。
 
 ## 当前迁移进度
 

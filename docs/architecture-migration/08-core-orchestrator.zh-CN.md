@@ -159,7 +159,7 @@ flowchart TB
 
 阶段 5 和阶段 8 第一批在全新数据库复现的 Board 发布故障来自历史升级与初始 schema 的差异。`upgrade-33.sql` 创建的 `energy_entries`、`trace_entries` 视图在全新库中缺失，任务投影执行复用统计时即返回 SQLite 错误 1，能量结算也依赖同一账本视图。
 
-- 新增 `crates/ant3-storage/migrations/sqlite/post_schema.sql`，在 Storage::Database 的原子升级事务中加载，无论数据库来自全新初始化或历史版本。补齐两个账本视图、账本及审查索引，以及初始 schema 遗漏的 12 个既有升级索引。
+- 两个账本视图、账本及审查索引和 12 个既有索引已纳入当前 `crates/ant3-storage/migrations/sqlite/schema.sql`，随业务表原子创建。
 - 新任务尚无 routing_order，首次派发读取 routing_retry_at 时不能附加已排序条件。routing Repository 改为直接对可派发任务读取可空重试时间，避免将未开始路由的任务误判为缺失行（storage_row_missing）。
 - 账本读取与写入由 energy、traces Repository 管理；经验读写移入 experience Repository；任务插入、根策略、认领、幂等回执、审查写入、自选认领及部分终态持久化操作集中于 board_transitions Repository。
 - 所有本批新增 SQL 和 DDL 均位于 Storage；Core 无 SQLite 代码及持久化依赖。Platform 既有事务内的部分查询仍属阶段 3 暂停项，继续通过类型化 Repository 替换，禁止将其搬入 Core。

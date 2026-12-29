@@ -181,39 +181,13 @@ impl DesktopDatabase {
             [],
             |row| row.get(0),
         )?;
-        schema.execute_batch(include_str!("../../migrations/sqlite/desktop_client.sql"))?;
+        schema.execute_batch(crate::desktop_schema())?;
         migration::migrate_imported_sessions(&schema)?;
         schema.execute(
             "INSERT OR IGNORE INTO desktop_preferences (key, value) VALUES (?1, ?2)",
             params![ONBOARDING_COMPLETE, if existing { "true" } else { "false" }],
         )?;
         schema.commit()?;
-        let upgrade = Transaction::new_unchecked(&db, TransactionBehavior::Immediate)?;
-        for (table, definition) in [
-            ("workshop_outbox", "execution_device TEXT"),
-            ("linked_environments", "name TEXT NOT NULL DEFAULT ''"),
-            ("linked_environments", "endpoint TEXT NOT NULL DEFAULT ''"),
-            ("linked_environments", "token TEXT NOT NULL DEFAULT ''"),
-            (
-                "linked_environments",
-                "permissions INTEGER NOT NULL DEFAULT 0",
-            ),
-            ("linked_environments", "enabled INTEGER NOT NULL DEFAULT 1"),
-            ("linked_environments", "routes TEXT NOT NULL DEFAULT '[]'"),
-            ("linked_environments", "host_id TEXT"),
-            ("linked_environments", "route_catalog TEXT"),
-        ] {
-            let column = definition.split_whitespace().next().unwrap();
-            let exists: bool = upgrade.query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
-                params![table, column],
-                |row| row.get(0),
-            )?;
-            if !exists {
-                upgrade.execute(&format!("ALTER TABLE {table} ADD COLUMN {definition}"), [])?;
-            }
-        }
-        upgrade.commit()?;
         migration::migrate_route_catalogs(&db, app_dir)?;
         Ok(Self {
             app_dir: app_dir.into(),

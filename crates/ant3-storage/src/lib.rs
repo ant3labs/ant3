@@ -15,39 +15,24 @@ mod source_terms;
 pub use error::{Fault, PResult};
 pub const SCHEMA_VERSION: i64 = 64;
 
-const MIGRATIONS: &[(i64, &str)] = &[
-    (20, include_str!("../migrations/sqlite/upgrade-20.sql")),
-    (22, include_str!("../migrations/sqlite/upgrade-22.sql")),
-    (30, include_str!("../migrations/sqlite/upgrade-30.sql")),
-    (31, include_str!("../migrations/sqlite/upgrade-31.sql")),
-    (32, include_str!("../migrations/sqlite/upgrade-32.sql")),
-    (33, include_str!("../migrations/sqlite/upgrade-33.sql")),
-    (34, include_str!("../migrations/sqlite/upgrade-34.sql")),
-    (38, include_str!("../migrations/sqlite/upgrade-38.sql")),
-    (40, include_str!("../migrations/sqlite/upgrade-40.sql")),
-    (43, include_str!("../migrations/sqlite/upgrade-43.sql")),
-    (45, include_str!("../migrations/sqlite/upgrade-45.sql")),
-    (46, include_str!("../migrations/sqlite/upgrade-46.sql")),
-    (47, include_str!("../migrations/sqlite/upgrade-47.sql")),
-    (48, include_str!("../migrations/sqlite/upgrade-48.sql")),
-    (49, include_str!("../migrations/sqlite/upgrade-49.sql")),
-    (51, include_str!("../migrations/sqlite/upgrade-51.sql")),
-    (52, include_str!("../migrations/sqlite/upgrade-52.sql")),
-    (53, include_str!("../migrations/sqlite/upgrade-53.sql")),
-    (54, include_str!("../migrations/sqlite/upgrade-54.sql")),
-    (55, include_str!("../migrations/sqlite/upgrade-55.sql")),
-    (56, include_str!("../migrations/sqlite/upgrade-56.sql")),
-    (57, include_str!("../migrations/sqlite/upgrade-57.sql")),
-    (58, include_str!("../migrations/sqlite/upgrade-58.sql")),
-    (59, include_str!("../migrations/sqlite/upgrade-59.sql")),
-    (60, include_str!("../migrations/sqlite/upgrade-60.sql")),
-    (61, include_str!("../migrations/sqlite/upgrade-61.sql")),
-    (62, include_str!("../migrations/sqlite/upgrade-62.sql")),
-    (63, include_str!("../migrations/sqlite/upgrade-63.sql")),
-    (64, include_str!("../migrations/sqlite/upgrade-64.sql")),
-];
+// The desktop bridge can open the file before the runtime owns it.
+const SCHEMA: &str = include_str!("../migrations/sqlite/schema.sql");
+fn runtime_schema() -> &'static str {
+    SCHEMA
+        .split_once("-- Desktop client")
+        .expect("desktop section")
+        .0
+}
+
+fn desktop_schema() -> &'static str {
+    SCHEMA
+        .split_once("-- Shared with desktop")
+        .expect("shared section")
+        .1
+}
+
 #[derive(Clone)]
-pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
+pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>);
 impl Database {
     pub fn queue_direct_run(
         &self,
@@ -63,58 +48,26 @@ impl Database {
     }
 
     pub fn open(path: &Path) -> PResult<Self> {
-        let connection = Connection::open(path)?;
+        let mut connection = Connection::open(path)?;
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
         // Keep committed tool receipts durable even if the host loses power.
         connection.pragma_update(None, "synchronous", "FULL")?;
-        let version: i64 = connection.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        let has_existing_schema: bool = connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table')",
-            [],
-            |row| row.get(0),
-        )?;
-        if version > SCHEMA_VERSION {
+        connection.pragma_update(None, "journal_mode", "WAL")?;
+        connection.pragma_update(None, "foreign_keys", true)?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
+        // An unversioned desktop-only file is valid until the runtime first opens it.
+        if version != SCHEMA_VERSION && (version != 0 || tx.table_exists(Some("main"), "runs")?) {
             return Err(fault(500, "database_version_unsupported"));
         }
-        connection.execute_batch(include_str!("../migrations/sqlite/schema.sql"))?;
-        connection.execute_batch(include_str!("../migrations/sqlite/board.sql"))?;
-        connection.execute_batch(include_str!("../migrations/sqlite/traces.sql"))?;
-        connection.execute_batch(include_str!("../migrations/sqlite/sources.sql"))?;
-        connection.execute_batch(include_str!("../migrations/sqlite/cli.sql"))?;
-        connection.execute_batch(include_str!("../migrations/sqlite/link.sql"))?;
-        connection.execute_batch(include_str!("../migrations/sqlite/workshop.sql"))?;
-        connection.execute_batch(include_str!("../migrations/sqlite/workshop_conversation.sql"))?;
-        connection.execute_batch(include_str!("../migrations/sqlite/remote_worker.sql"))?;
-        connection.execute_batch(include_str!("../migrations/sqlite/telemetry.sql"))?;
-        connection.execute_batch(include_str!("../migrations/sqlite/desktop.sql"))?;
-        if version == 0 && !has_existing_schema {
-            connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-        }
+        tx.execute_batch(runtime_schema())?;
+        repositories::sources::backfill_index(&tx)?;
+        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        tx.commit()?;
         Ok(Self(
             Arc::new(Mutex::new(connection)),
             Arc::new(Mutex::new(None)),
-            version,
         ))
-    }
-    /// Apply Storage-owned structural migrations and finalize the schema
-    /// version atomically.
-    pub fn upgrade(&self) -> PResult<()> {
-        self.immediate_transaction(|tx| {
-            let version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
-            for (target, script) in MIGRATIONS {
-                if version < *target {
-                    tx.execute_batch(script)?;
-                }
-            }
-            tx.execute_batch(include_str!("../migrations/sqlite/post_schema.sql"))?;
-            tx.execute_batch(include_str!("../migrations/sqlite/tool_executions.sql"))?;
-            repositories::sources::backfill_index(tx)?;
-            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-            Ok(())
-        })
-    }
-    pub fn previous_version(&self) -> i64 {
-        self.2
     }
     pub fn set_workspace_root(&self, root: &Path) -> PResult<()> {
         std::fs::create_dir_all(root).map_err(|_| fault(500, "workspace_root_unavailable"))?;

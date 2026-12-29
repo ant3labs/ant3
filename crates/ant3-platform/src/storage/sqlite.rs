@@ -31,7 +31,6 @@ pub use super::model_services::ModelServiceInput;
 impl Store {
     pub fn open(path: &Path) -> PResult<Self> {
         let database = ant3_storage::Database::open(path)?;
-        database.upgrade()?;
         database.prepare_model_experience_views()?;
         let models = super::model_services::load(database.model_service_records()?)?;
         let board_registry = ant3_storage::registry::board::BoardRegistry::new(database.clone());

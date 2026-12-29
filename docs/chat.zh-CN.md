@@ -16,7 +16,7 @@
 
 工作坊主会话的身份独立于模型选择。切换模型服务或模型后，下一轮沿用原实例、会话修订和历史消息。内核把此前轮次按通用格式交给新模型，保留用户消息、回复正文、工具调用和结果，过滤旧模型专属的续接状态与推理字段。再次切回时也从最新一轮交接。原始检查点和旧请求记录继续保留，已执行的工具沿用原回执。
 
-数据库第 64 版在一个事务里迁移旧工作坊轮次、Harness 检查点和已确认任务的来源与回执，保留原消息序号和 Run ID。用旧版本内核回滚时，恢复升级前的数据库备份。
+工作坊表与任务来源由 [schema.sql](../crates/ant3-storage/migrations/sqlite/schema.sql) 直接创建。现有第 64 版数据库原地使用，保留消息序号和 Run ID。打开或恢复其他版本会返回 `database_version_unsupported`。
 
 概念边界：`workshop_turns`、`workshop_sessions`、`workshop_task_origins` 与 `/api/v1/chat/workshop*` 属于本机主聊天「工作坊会话」；`/api/v1/workshop*`、`workshop_members`、`workshop_knowledge` 属于多设备共享网络层，两者彼此独立。`/api/chat/stream` 与 `/api/chat/history`（未指定 `root_id` 时）同时投影协作任务与工作坊主会话的实时文本和工具活动，其中工作坊主会话活动的 `root_id` 为 `null`。
 

@@ -147,8 +147,7 @@
       "crates/ant3-platform/src/storage/sqlite.rs",
       "crates/ant3-storage/migrations/sqlite/schema.sql",
       "crates/ant3-storage/src/lib.rs",
-      "crates/ant3-storage/src/plugin_domains/mod.rs",
-      "crates/ant3-storage/migrations/sqlite/upgrade-55.sql"
+      "crates/ant3-storage/src/plugin_domains/mod.rs"
     ],
     "target": [
       "crates/ant3-storage/src/"
@@ -298,7 +297,7 @@
     "source": [
       "crates/ant3-platform/src/scheduling/board/mod.rs",
       "plugins/orchestrators/ant3-core/src/tools/board.rs",
-      "crates/ant3-storage/migrations/sqlite/board.sql",
+      "crates/ant3-storage/migrations/sqlite/schema.sql",
       "crates/ant3-platform/src/scheduling/routing.rs",
       "crates/ant3-platform/src/scheduling/decision.rs",
       "crates/ant3-platform/src/scheduling/audit.rs"
@@ -321,7 +320,7 @@
       "plugins/orchestrators/ant3-core/src/traces.rs",
       "plugins/orchestrators/ant3-core/src/algorithms/traces.rs",
       "crates/ant3-platform/src/scheduling/traces.rs",
-      "crates/ant3-storage/migrations/sqlite/traces.sql",
+      "crates/ant3-storage/migrations/sqlite/schema.sql",
       "plugins/orchestrators/ant3-core/src/tools/board.rs"
     ],
     "target": [

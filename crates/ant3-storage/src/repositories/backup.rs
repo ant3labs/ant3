@@ -345,7 +345,7 @@ pub fn validate_backup(file: &Path) -> PResult<Value> {
         return Err(fault(422, "backup_integrity_failed"));
     }
     let schema_version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if !(55..=crate::SCHEMA_VERSION).contains(&schema_version) {
+    if schema_version != crate::SCHEMA_VERSION {
         return Err(fault(422, "database_version_unsupported"));
     }
     let tables: i64 = connection.query_row(

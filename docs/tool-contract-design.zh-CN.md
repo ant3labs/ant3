@@ -261,8 +261,7 @@ crates/ant3-server/src/link/transport/ssh/tunnel.rs
 工具名称会落到持久化查询、索引和事件中，以下位置必须纳入迁移清单。
 
 ```text
-crates/ant3-storage/migrations/sqlite/board.sql
-crates/ant3-storage/migrations/sqlite/tool_executions.sql
+crates/ant3-storage/migrations/sqlite/schema.sql
 crates/ant3-storage/src/repositories/board.rs
 crates/ant3-storage/src/repositories/board_transfer.rs
 crates/ant3-storage/src/repositories/board_view.rs
@@ -849,7 +848,7 @@ Prompt 不应列出一套不断增长的关键词规则，也不应把内部表�
 | 3 | 建立 canonical 名称 | `crates/ant3-plugin-api/src/tool.rs`、`plugins/tools/*`、`plugins/orchestrators/ant3-core/src/tools/`、`plugins/orchestrators/ant3-core/src/tools/access.rs` | 每个工具只有一个 canonical 名称，普通目录不暴露废弃或永远禁止的工具 |
 | 4 | 同步目录、权限和 Preset | `crates/ant3-platform/src/scheduling/`、`crates/ant3-platform/src/control/presets/`、`crates/ant3-platform/src/worker_runtime.rs`、`crates/ant3-plugin-api/src/permissions.rs`、`crates/ant3-plugin-api/src/execution.rs` | Preset、Core routing、remote_allowed、Queen/Worker 权限和 `required_tools` 使用同一名称 |
 | 5 | 拆分参数和 Runtime 引用 | `crates/ant3-worker/`、`crates/ant3-plugin-api/`、`plugins/tools/ant3-search/`、`plugins/tools/ant3-browser/`、`plugins/tools/ant3-workspace/`、`plugins/tools/ant3-shell/` | 移除 `track_paths`，拆出 `workspace.artifact.import`，生成 `source_ref` 和操作键 |
-| 6 | 统一回执、事件和持久化 | `crates/ant3-plugin-api/src/tool.rs`、`plugins/harnesses/ant3-harness/`、`crates/ant3-platform/src/collaboration/chat_execution.rs`、`crates/ant3-platform/src/colony_knowledge/`、`crates/ant3-storage/src/repositories/`、`crates/ant3-storage/migrations/sqlite/tool_executions.sql`、`plugins/observers/ant3-telemetry/` | 错误、重试、副作用、工具历史和旧事件查询保持一致 |
+| 6 | 统一回执、事件和持久化 | `crates/ant3-plugin-api/src/tool.rs`、`plugins/harnesses/ant3-harness/`、`crates/ant3-platform/src/collaboration/chat_execution.rs`、`crates/ant3-platform/src/colony_knowledge/`、`crates/ant3-storage/src/repositories/`、`crates/ant3-storage/migrations/sqlite/schema.sql`、`plugins/observers/ant3-telemetry/` | 错误、重试、副作用、工具历史和旧事件查询保持一致 |
 | 7 | 迁移外部协议和入口 | `plugins/integrations/ant3-mcp/`、`plugins/harnesses/ant3-acp/`、`crates/ant3-cli/src/mcp.rs`、`crates/ant3-server/src/api/worker.rs`、`crates/ant3-server/src/api/workshop/` | MCP、ACP、远程 Worker 和 Operator MCP 使用清晰的边界和版本协商 |
 | 8 | 更新 Prompt、Skill、文档和客户端 | `crates/ant3-worker/src/prompts.rs`、`plugins/harnesses/ant3-harness/src/prompts.rs`、`plugins/skills/`、`docs/`、`../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | 模型、macOS App、iOS App 和管理客户端看到的名称与回执一致 |
 | 9 | 模型适配和真实推广 | `plugins/models/ant3-models/src/`、`plugins/harnesses/ant3-harness/`、`crates/ant3-server/src/api/`、`../ant3-app/apps/macos/`、`../ant3-app/apps/ios/` | Arche `gpt-6-luna` 以及其他能力等级模型在真实任务中完成首轮调用和恢复 |
@@ -1098,7 +1097,7 @@ Preset 工具组 ID（read、write、edit、bash、image_create 等）与技能 
 - `crates/ant3-worker/src/workspaces/changes.rs`
 - `crates/ant3-platform/src/collaboration/chat_execution.rs`
 - `crates/ant3-platform/src/colony_knowledge/harvest.rs`
-- `crates/ant3-storage/migrations/sqlite/tool_executions.sql`
+- `crates/ant3-storage/migrations/sqlite/schema.sql`
 - `crates/ant3-storage/src/repositories/events.rs`
 - `crates/ant3-storage/src/repositories/interaction.rs`
 - `crates/ant3-storage/src/repositories/demand.rs`

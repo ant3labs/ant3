@@ -1,5 +1,4 @@
-PRAGMA journal_mode=WAL;
-PRAGMA foreign_keys=ON;
+-- Runtime schema, version 64.
 CREATE TABLE IF NOT EXISTS presets(name TEXT NOT NULL,version TEXT NOT NULL,body TEXT NOT NULL,created_at INTEGER NOT NULL,retired INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(name,version));
 CREATE TABLE IF NOT EXISTS plugins(id TEXT NOT NULL,version TEXT NOT NULL,body TEXT NOT NULL,digest TEXT NOT NULL,created_at INTEGER NOT NULL,kind TEXT NOT NULL DEFAULT 'prompt-bundle' CHECK(kind IN ('prompt-bundle','process')),state TEXT,health_at INTEGER,health_error TEXT,PRIMARY KEY(id,version));
 CREATE TABLE IF NOT EXISTS instances(id TEXT PRIMARY KEY,fleet_id TEXT NOT NULL,preset_name TEXT NOT NULL,preset_version TEXT NOT NULL,state TEXT NOT NULL,snapshot TEXT NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER,slot INTEGER,generation INTEGER,FOREIGN KEY(preset_name,preset_version) REFERENCES presets(name,version));
@@ -304,4 +303,600 @@ CREATE TABLE IF NOT EXISTS run_attachments(
  media_type TEXT NOT NULL,
  content BLOB NOT NULL,
  PRIMARY KEY(run_id,position)
+);
+
+-- Board
+CREATE TABLE IF NOT EXISTS board_tasks(
+ id TEXT PRIMARY KEY,root_id TEXT NOT NULL,parent_id TEXT REFERENCES board_tasks(id),
+ title TEXT NOT NULL,instructions TEXT NOT NULL,acceptance TEXT NOT NULL,
+ state TEXT NOT NULL,depth INTEGER NOT NULL,route_state TEXT NOT NULL DEFAULT 'unassigned',
+ preset_name TEXT,preset_version TEXT,route_reason TEXT,instance_id TEXT REFERENCES instances(id),
+ run_id TEXT REFERENCES runs(id),source_run_id TEXT REFERENCES runs(id),result TEXT,error TEXT,verification TEXT,
+ collaboration INTEGER NOT NULL DEFAULT 1,
+ required_for_parent INTEGER NOT NULL DEFAULT 1 CHECK(required_for_parent IN (0,1)),
+ review_level TEXT NOT NULL DEFAULT 'L3' CHECK(review_level IN ('L1','L2','L3','L4')),
+ created_at INTEGER NOT NULL,finished_at INTEGER,
+ progress_run_id TEXT REFERENCES runs(id),progress_message TEXT,progress_updated_at INTEGER,
+ retry_attempts INTEGER NOT NULL DEFAULT 0,rework_chain INTEGER NOT NULL DEFAULT 0,
+ rework_not_before INTEGER,
+ routing_order INTEGER,routing_attempts INTEGER NOT NULL DEFAULT 0,
+ routing_retry_at INTEGER,routing_state TEXT,routing_error TEXT,routing_model TEXT,
+ energy_budget INTEGER,energy_reserved INTEGER NOT NULL DEFAULT 0,
+ energy_spent INTEGER NOT NULL DEFAULT 0,energy_refunded INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS board_tasks_ready ON board_tasks(state,route_state,created_at);
+CREATE INDEX IF NOT EXISTS board_tasks_root ON board_tasks(root_id,created_at);
+CREATE TABLE IF NOT EXISTS task_approval_context(
+ approval_id TEXT PRIMARY KEY REFERENCES run_approvals(id) ON DELETE CASCADE,
+ root_id TEXT REFERENCES board_tasks(id) ON DELETE SET NULL,
+ mode TEXT NOT NULL,
+ task_scope INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS task_approval_grants ON task_approval_context(root_id) WHERE task_scope=1;
+CREATE TRIGGER IF NOT EXISTS end_task_approval AFTER UPDATE OF state ON board_tasks
+WHEN NEW.id=NEW.root_id AND NEW.state NOT IN ('pending','running','waiting')
+BEGIN
+ UPDATE task_approval_context SET root_id=NULL WHERE root_id=NEW.id AND task_scope=1;
+END;
+CREATE TABLE IF NOT EXISTS board_required_tools(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ tools TEXT NOT NULL CHECK(json_valid(tools) AND json_type(tools)='array')
+);
+CREATE TABLE IF NOT EXISTS board_portable_tasks(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS swarm_incarnations(
+ instance_id TEXT PRIMARY KEY REFERENCES instances(id),
+ agent_id TEXT NOT NULL, epoch INTEGER NOT NULL,
+ UNIQUE(agent_id,epoch)
+);
+CREATE TABLE IF NOT EXISTS workshop_sources(
+ worker_id TEXT PRIMARY KEY,label TEXT NOT NULL,available_until INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS board_evidence_sources(
+ task_id TEXT PRIMARY KEY REFERENCES board_portable_tasks(task_id) ON DELETE CASCADE,
+ worker_id TEXT NOT NULL, label TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS remote_run_dispatches(
+ run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+ generation INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS remote_worker_polls(
+ worker_id TEXT PRIMARY KEY,
+ available_until INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS board_title_jobs(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ initial_title TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS board_schedules(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ due_at INTEGER NOT NULL,
+ interval_ms INTEGER,
+ publication TEXT NOT NULL CHECK(json_valid(publication)),
+ last_task_id TEXT REFERENCES board_tasks(id)
+);
+CREATE TABLE IF NOT EXISTS board_file_watches(
+ task_id TEXT PRIMARY KEY REFERENCES board_schedules(task_id) ON DELETE CASCADE,
+ folder_id TEXT NOT NULL,
+ path TEXT NOT NULL,
+ version TEXT NOT NULL,
+ candidate TEXT,
+ changed_at INTEGER,
+ checked_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS board_schedules_due ON board_schedules(due_at);
+CREATE TABLE IF NOT EXISTS board_conversation_context(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ snapshot TEXT NOT NULL CHECK(json_valid(snapshot))
+);
+CREATE TABLE IF NOT EXISTS board_task_attachments(
+ task_id TEXT NOT NULL REFERENCES board_tasks(id) ON DELETE CASCADE,
+ position INTEGER NOT NULL,
+ name TEXT NOT NULL,
+ media_type TEXT NOT NULL,
+ content BLOB NOT NULL,
+ PRIMARY KEY(task_id,position)
+);
+CREATE TABLE IF NOT EXISTS board_members(
+ instance_id TEXT NOT NULL REFERENCES instances(id),
+ root_id TEXT NOT NULL REFERENCES board_tasks(id),
+ task_id TEXT REFERENCES board_tasks(id),run_id TEXT UNIQUE REFERENCES runs(id),
+ claimed_task_id TEXT REFERENCES board_tasks(id),processed INTEGER NOT NULL DEFAULT 0,
+ created_at INTEGER,invitation_order INTEGER,
+ via_message TEXT REFERENCES messages(id),recruited_at INTEGER,
+ PRIMARY KEY(instance_id,root_id),
+ CHECK((run_id IS NULL AND task_id IS NULL AND created_at IS NULL)
+       OR (run_id IS NOT NULL AND task_id IS NOT NULL AND created_at IS NOT NULL)),
+ CHECK((via_message IS NULL) = (recruited_at IS NULL)),
+ CHECK(run_id IS NOT NULL OR via_message IS NOT NULL)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS board_members_invitation ON board_members(instance_id) WHERE run_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS board_members_root ON board_members(root_id);
+
+CREATE TABLE IF NOT EXISTS board_settlement_followups(
+ run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+ task_id TEXT NOT NULL REFERENCES board_tasks(id) ON DELETE CASCADE,
+ preset_name TEXT NOT NULL,preset_version TEXT NOT NULL,energy INTEGER NOT NULL,
+ worker_reviewer INTEGER NOT NULL,soldier_reviewer INTEGER NOT NULL
+);
+
+-- Live contributions share the root's goal. Ownership and execution state
+-- stay on board_tasks, so the usual leases, retries and cancellation apply.
+CREATE TABLE IF NOT EXISTS board_opportunities(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ root_id TEXT NOT NULL REFERENCES board_tasks(id) ON DELETE CASCADE,
+ cycle INTEGER NOT NULL, gap_key TEXT NOT NULL, opened_by TEXT NOT NULL REFERENCES runs(id),
+ UNIQUE(root_id,cycle,gap_key)
+);
+CREATE INDEX IF NOT EXISTS board_goal_changes ON events(subject,seq) WHERE kind='board.workshop';
+CREATE INDEX IF NOT EXISTS board_goal_cycles ON events(subject,seq) WHERE kind IN ('board.task_reviewed','task.input_received');
+CREATE INDEX IF NOT EXISTS board_goal_waits ON events(subject,seq) WHERE kind='board.swarm_wait';
+CREATE INDEX IF NOT EXISTS board_goal_splits ON events(subject,seq) WHERE kind='board.task_split';
+
+CREATE TABLE IF NOT EXISTS board_coverage(
+ root_id TEXT NOT NULL REFERENCES board_tasks(id) ON DELETE CASCADE,
+ cycle INTEGER NOT NULL, gap_key TEXT NOT NULL, objective TEXT NOT NULL,
+ status TEXT NOT NULL CHECK(status IN ('open','delegate','supported','limited')),
+ evidence TEXT NOT NULL, PRIMARY KEY(root_id,cycle,gap_key)
+);
+
+-- Voluntary, read-only checks within existing runs. No new task or lease.
+CREATE TABLE IF NOT EXISTS board_assists(
+ root_id TEXT NOT NULL REFERENCES board_tasks(id) ON DELETE CASCADE,
+ cycle INTEGER NOT NULL, gap_key TEXT NOT NULL, offered_by TEXT NOT NULL REFERENCES runs(id),
+ taken_by TEXT REFERENCES runs(id), PRIMARY KEY(root_id,cycle,gap_key)
+);
+
+-- A provisional lead is not an acceptance obligation. An explicit plan supersedes it.
+CREATE TABLE IF NOT EXISTS board_probes(
+ root_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ cycle INTEGER NOT NULL, gap_key TEXT NOT NULL, objective TEXT NOT NULL,
+ offered_by TEXT NOT NULL REFERENCES runs(id), receipt INTEGER NOT NULL
+);
+
+-- Optional metadata keeps existing interval, one-shot and file triggers valid.
+CREATE TABLE IF NOT EXISTS board_schedule_options(
+ task_id TEXT PRIMARY KEY REFERENCES board_schedules(task_id) ON DELETE CASCADE,
+ reminder INTEGER NOT NULL DEFAULT 0 CHECK(reminder IN (0,1)),
+ calendar TEXT CHECK(calendar IS NULL OR json_valid(calendar)),
+ paused INTEGER NOT NULL DEFAULT 0 CHECK(paused IN (0,1))
+);
+CREATE TABLE IF NOT EXISTS user_skills(
+ name TEXT PRIMARY KEY,
+ description TEXT NOT NULL,
+ instructions TEXT NOT NULL,
+ revision INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS board_schedule_fires(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ schedule_id TEXT NOT NULL,
+ due_at INTEGER NOT NULL,
+ fired_at INTEGER NOT NULL,
+ reminder INTEGER NOT NULL
+);
+
+-- Traces
+CREATE TABLE IF NOT EXISTS board_traces(
+ root_id TEXT NOT NULL REFERENCES board_tasks(id),
+ key TEXT NOT NULL,
+ kind TEXT NOT NULL,
+ strength REAL NOT NULL,
+ deposits INTEGER NOT NULL DEFAULT 0,
+ created_at INTEGER NOT NULL,
+ updated_at INTEGER NOT NULL,
+ PRIMARY KEY(root_id,key)
+);
+CREATE TABLE IF NOT EXISTS preset_experience(
+ preset_name TEXT NOT NULL,
+ preset_version TEXT NOT NULL,
+ successes INTEGER NOT NULL DEFAULT 0,
+ failures INTEGER NOT NULL DEFAULT 0,
+ energy_spent INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(preset_name,preset_version)
+);
+CREATE TABLE IF NOT EXISTS board_verifications(
+ id TEXT PRIMARY KEY,
+ task_id TEXT NOT NULL REFERENCES board_tasks(id),
+ attempt INTEGER NOT NULL,
+ state TEXT NOT NULL,
+ preset_name TEXT NOT NULL,
+ preset_version TEXT NOT NULL,
+ max_auto_reworks INTEGER NOT NULL,
+ evidence TEXT NOT NULL,
+ evidence_digest TEXT NOT NULL,
+ acceptance TEXT NOT NULL,
+ fleet_id TEXT REFERENCES fleets(id),
+ instance_id TEXT REFERENCES instances(id),
+ run_id TEXT UNIQUE REFERENCES runs(id),
+ verdict TEXT,
+ auto_rework INTEGER NOT NULL DEFAULT 0,
+ error TEXT,
+ created_at INTEGER NOT NULL,
+ finished_at INTEGER,
+ expires_at INTEGER NOT NULL,
+ read_ranges TEXT NOT NULL DEFAULT '[]',
+ UNIQUE(task_id,attempt)
+);
+CREATE INDEX IF NOT EXISTS board_verifications_active ON board_verifications(state,task_id);
+CREATE TABLE IF NOT EXISTS board_notes(
+ root_id TEXT NOT NULL REFERENCES board_tasks(id),
+ key TEXT NOT NULL,
+ revision INTEGER NOT NULL,
+ body TEXT NOT NULL,
+ status TEXT NOT NULL,
+ support TEXT NOT NULL,
+ support_score REAL NOT NULL,
+ source_run_id TEXT NOT NULL REFERENCES runs(id),
+ superseded_by INTEGER,
+ created_at INTEGER NOT NULL,
+ PRIMARY KEY(root_id,key,revision)
+);
+CREATE INDEX IF NOT EXISTS board_notes_root ON board_notes(root_id,key,revision DESC);
+
+-- Sources
+-- A directory of public sites, not a store of search queries or page contents.
+CREATE TABLE IF NOT EXISTS information_source (
+    domain TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK(kind IN ('search','news','community','technical','academic','primary','other')),
+    search_template TEXT,
+    topics TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(topics) AND json_type(topics)='array'),
+    languages TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(languages) AND json_type(languages)='array'),
+    reads INTEGER NOT NULL DEFAULT 0,
+    useful INTEGER NOT NULL DEFAULT 0,
+    failures INTEGER NOT NULL DEFAULT 0,
+    origin TEXT NOT NULL CHECK(origin IN ('builtin','discovered')),
+    last_outcome TEXT NOT NULL DEFAULT 'discovered' CHECK(last_outcome IN ('discovered','readable','useful','empty','login_required','challenge','timeout','network_error')),
+    last_attempt_at INTEGER,
+    last_success_at INTEGER,
+    last_useful_at INTEGER,
+    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
+    updated_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE INDEX IF NOT EXISTS information_source_kind ON information_source(kind, domain);
+CREATE TABLE IF NOT EXISTS information_source_catalog_state (
+    domain TEXT PRIMARY KEY REFERENCES information_source(domain) ON DELETE CASCADE,
+    revision INTEGER NOT NULL CHECK(revision > 0),
+    deleted_at INTEGER
+);
+-- Candidates only: no seed is presented as successfully probed.
+INSERT OR IGNORE INTO information_source(domain,url,name,kind,search_template,topics,languages,origin) VALUES
+('cn.bing.com','https://cn.bing.com/','Bing 中国','search','https://cn.bing.com/search?q={query}','["通用"]','["多语言"]','builtin'),
+('google.com','https://www.google.com/','Google','search','https://www.google.com/search?q={query}','["通用"]','["多语言"]','builtin'),
+('bing.com','https://www.bing.com/','Bing','search','https://www.bing.com/search?q={query}','["通用"]','["多语言"]','builtin'),
+('baidu.com','https://www.baidu.com/','百度','search','https://www.baidu.com/s?wd={query}','["通用"]','["zh"]','builtin'),
+('duckduckgo.com','https://duckduckgo.com/','DuckDuckGo','search','https://html.duckduckgo.com/html/?q={query}','["通用"]','["多语言"]','builtin'),
+('search.brave.com','https://search.brave.com/','Brave Search','search','https://search.brave.com/search?q={query}','["通用"]','["多语言"]','builtin'),
+('sogou.com','https://www.sogou.com/','搜狗','search','https://www.sogou.com/web?query={query}','["通用"]','["zh"]','builtin'),
+('so.com','https://www.so.com/','360 搜索','search','https://www.so.com/s?q={query}','["通用"]','["zh"]','builtin'),
+('search.yahoo.com','https://search.yahoo.com/','Yahoo','search','https://search.yahoo.com/search?p={query}','["通用"]','["多语言"]','builtin'),
+('so.toutiao.com','https://so.toutiao.com/','今日头条','news','https://so.toutiao.com/search?keyword={query}','["新闻"]','["zh"]','builtin'),
+('news.google.com','https://news.google.com/','Google 新闻','news','https://news.google.com/search?q={query}','["新闻"]','["多语言"]','builtin'),
+('zhihu.com','https://www.zhihu.com/','知乎','community','https://www.zhihu.com/search?type=content&q={query}','["经验讨论"]','["zh"]','builtin'),
+('reddit.com','https://www.reddit.com/','Reddit','community','https://www.reddit.com/search/?q={query}','["经验讨论"]','["多语言"]','builtin'),
+('search.bilibili.com','https://search.bilibili.com/','哔哩哔哩','community','https://search.bilibili.com/all?keyword={query}','["视频"]','["zh"]','builtin'),
+('github.com','https://github.com/','GitHub','technical','https://github.com/search?q={query}&type=repositories','["技术", "开源"]','["多语言"]','builtin'),
+('stackoverflow.com','https://stackoverflow.com/','Stack Overflow','technical','https://stackoverflow.com/search?q={query}','["技术"]','["en"]','builtin'),
+('scholar.google.com','https://scholar.google.com/','Google Scholar','academic','https://scholar.google.com/scholar?q={query}','["学术"]','["多语言"]','builtin');
+
+-- Indexed fields contain whitespace-separated tokens prepared by the application.
+CREATE VIRTUAL TABLE IF NOT EXISTS information_source_search
+    USING fts5(source_key UNINDEXED, domain, name, topics, languages, tokenize='unicode61');
+
+-- CLI
+-- Local CLI/server coordination and presentation preferences.
+CREATE TABLE IF NOT EXISTS cli_server(
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    generation TEXT NOT NULL,
+    port INTEGER NOT NULL,
+    request TEXT,
+    version TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cli_preferences(
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+-- Link
+-- Device identity and sharing state. The link crate owns protocol behavior,
+-- while Storage owns these tables and their schema history.
+CREATE TABLE IF NOT EXISTS identity(
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    host_id TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS pairing_links(
+    id TEXT PRIMARY KEY NOT NULL,
+    secret_hash TEXT UNIQUE NOT NULL,
+    expires_at INTEGER NOT NULL,
+    label TEXT,
+    permissions INTEGER NOT NULL,
+    url TEXT
+);
+CREATE TABLE IF NOT EXISTS paired_clients(
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    secret_hash TEXT UNIQUE NOT NULL,
+    expires_at INTEGER NOT NULL,
+    permissions INTEGER NOT NULL,
+    last_seen INTEGER,
+    device_type TEXT
+);
+CREATE TABLE IF NOT EXISTS route_identity(
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    seed BLOB NOT NULL
+);
+
+-- Workshop
+-- Workshop replication state. Runtime code may use TEMP tables for request
+-- scratch space, but persistent workshop tables are initialized by Storage.
+CREATE TABLE IF NOT EXISTS workshop_commands(workshop TEXT,key TEXT,fingerprint TEXT,owner TEXT,body TEXT,created_at INTEGER,status INTEGER,PRIMARY KEY(workshop,key));
+CREATE TABLE IF NOT EXISTS workshop_mirrors(workshop TEXT,peer TEXT,version INTEGER,body TEXT,PRIMARY KEY(workshop,peer));
+CREATE TABLE IF NOT EXISTS workshop_records(workshop TEXT,key TEXT,body TEXT,PRIMARY KEY(workshop,key));
+CREATE TABLE IF NOT EXISTS workshop_successors(workshop TEXT,key TEXT,run TEXT,fingerprint TEXT,target TEXT,expires INTEGER,body TEXT,PRIMARY KEY(workshop,run),UNIQUE(workshop,key));
+CREATE TABLE IF NOT EXISTS workshop_lineage(workshop TEXT,task TEXT UNIQUE,agent TEXT,previous_run TEXT,PRIMARY KEY(workshop,previous_run));
+CREATE TABLE IF NOT EXISTS workshop_replicas(workshop TEXT,source TEXT,artifact TEXT,digest TEXT,bytes INTEGER,verified_at INTEGER,PRIMARY KEY(workshop,artifact,digest));
+CREATE TABLE IF NOT EXISTS workshop_chunks(workshop TEXT,artifact TEXT,digest TEXT,offset INTEGER,body BLOB,PRIMARY KEY(workshop,artifact,digest,offset));
+CREATE TABLE IF NOT EXISTS workshop_chunk_hashes(workshop TEXT,artifact TEXT,digest TEXT,offset INTEGER,checksum TEXT NOT NULL,PRIMARY KEY(workshop,artifact,digest,offset),FOREIGN KEY(workshop,artifact,digest,offset) REFERENCES workshop_chunks(workshop,artifact,digest,offset) ON DELETE CASCADE);
+CREATE TABLE IF NOT EXISTS workshop_participation(workshop TEXT,root TEXT,task TEXT UNIQUE,device TEXT,members TEXT,input TEXT,expires INTEGER,sent INTEGER DEFAULT 0,PRIMARY KEY(workshop,root));
+CREATE TABLE IF NOT EXISTS workshop_activity_cursor(workshop TEXT,peer TEXT,seq INTEGER,PRIMARY KEY(workshop,peer));
+CREATE TABLE IF NOT EXISTS workshop_chat(workshop TEXT,peer TEXT,seq INTEGER,local_seq INTEGER,PRIMARY KEY(workshop,peer,seq));
+CREATE TABLE IF NOT EXISTS workshop_membership(id INTEGER PRIMARY KEY CHECK(id=1),body TEXT NOT NULL);
+
+-- Workshop conversation
+-- A Workshop Agent keeps its Harness checkpoints for the lifetime of its conversation.
+CREATE TABLE IF NOT EXISTS workshop_sessions(
+ id TEXT PRIMARY KEY REFERENCES instances(id),
+ revision INTEGER NOT NULL DEFAULT 0,
+ header TEXT,
+ updated_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS workshop_session_events(
+ session_id TEXT NOT NULL REFERENCES workshop_sessions(id) ON DELETE CASCADE,
+ idx INTEGER NOT NULL,
+ body TEXT NOT NULL,
+ PRIMARY KEY(session_id,idx)
+);
+
+-- Keep the original public timeline cursor, with the conversation payload owned here.
+CREATE TABLE IF NOT EXISTS workshop_turns(
+ seq INTEGER PRIMARY KEY REFERENCES events(seq),
+ run_id TEXT NOT NULL UNIQUE REFERENCES runs(id),
+ body TEXT NOT NULL CHECK(json_valid(body) AND json_type(body)='object')
+);
+CREATE TABLE IF NOT EXISTS workshop_task_origins(
+ task_id TEXT PRIMARY KEY REFERENCES board_tasks(id) ON DELETE CASCADE,
+ turn_seq INTEGER NOT NULL UNIQUE REFERENCES workshop_turns(seq)
+);
+
+-- Preserve the wire format for channel history and paired devices.
+CREATE VIEW IF NOT EXISTS chat_message_events AS
+ SELECT e.seq,e.at,e.subject,coalesce(t.body,e.body) AS body,t.run_id
+ FROM events e LEFT JOIN workshop_turns t ON t.seq=e.seq
+ WHERE e.kind='chat.message';
+
+-- Remote worker
+CREATE TABLE IF NOT EXISTS remote_worker_connection(
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    body TEXT NOT NULL CHECK(json_valid(body))
+);
+
+-- Telemetry
+CREATE TABLE IF NOT EXISTS otel_export(
+    id INTEGER PRIMARY KEY CHECK(id IN (0,1)),
+    enabled INTEGER NOT NULL DEFAULT 0,
+    endpoints TEXT NOT NULL,
+    ca_pem TEXT NOT NULL,
+    ingest_key TEXT NOT NULL,
+    enabled_at INTEGER NOT NULL,
+    last_seq INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS execution_events_by_run ON events(subject,seq);
+CREATE INDEX IF NOT EXISTS otel_settlements ON events(seq) WHERE kind='run.settled';
+
+-- Shared indexes and ledger views
+CREATE INDEX IF NOT EXISTS runs_review_task
+    ON runs(review_task_id,review_created_at,review_order)
+    WHERE review_task_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS runs_review_order
+    ON runs(review_order) WHERE review_order IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS events_ledger_order
+    ON events(kind,ledger_order) WHERE ledger_order IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS events_energy_settle_once
+    ON events(ledger_run_id)
+    WHERE kind='board.energy_posted' AND ledger_root_id IS NOT NULL
+      AND json_extract(body,'$.kind') IN ('settle','settle_unknown');
+CREATE UNIQUE INDEX IF NOT EXISTS events_trace_deposit_once
+    ON events(ledger_root_id,json_extract(body,'$.key'),ledger_run_id,json_extract(body,'$.reason'))
+    WHERE kind='board.trace_deposited' AND ledger_root_id IS NOT NULL
+      AND json_extract(body,'$.reason') IN ('reuse','recruitment');
+CREATE INDEX IF NOT EXISTS events_ledger_root
+    ON events(kind,ledger_root_id,(ledger_order IS NULL),coalesce(ledger_order,seq))
+    WHERE ledger_root_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS events_ledger_run
+    ON events(kind,ledger_run_id) WHERE ledger_root_id IS NOT NULL;
+CREATE VIEW IF NOT EXISTS energy_entries AS
+SELECT ledger_root_id AS root_id,ledger_run_id AS run_id,
+       json_extract(body,'$.kind') AS kind,
+       json_extract(body,'$.amount') AS amount,
+       json_extract(body,'$.available') AS balance,
+       coalesce(ledger_at,at) AS created_at,ledger_order,seq
+FROM events
+WHERE kind='board.energy_posted' AND ledger_root_id IS NOT NULL;
+CREATE VIEW IF NOT EXISTS trace_entries AS
+SELECT ledger_root_id AS root_id,ledger_run_id AS source_run_id,
+       json_extract(body,'$.key') AS key,
+       json_extract(body,'$.reason') AS reason
+FROM events
+WHERE kind='board.trace_deposited' AND ledger_root_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS instances_expiry ON instances(expires_at)
+WHERE state!='terminated' AND expires_at IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS instances_allocation
+    ON instances(fleet_id,slot,generation);
+CREATE UNIQUE INDEX IF NOT EXISTS board_tasks_routing_order
+    ON board_tasks(routing_order) WHERE routing_order IS NOT NULL;
+CREATE INDEX IF NOT EXISTS board_tasks_active_routing
+    ON board_tasks(routing_retry_at) WHERE routing_state='routing';
+CREATE UNIQUE INDEX IF NOT EXISTS messages_inbox_run
+    ON messages(inbox_run_id) WHERE inbox_run_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_pending_delivery
+    ON messages(seq) WHERE delivery_state='pending';
+CREATE INDEX IF NOT EXISTS messages_inbox_recipient
+    ON messages(recipient_id,inbox_state) WHERE inbox_state IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS board_members_invitation_order
+    ON board_members(invitation_order) WHERE invitation_order IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS commands_operation_id
+    ON commands(operation_id) WHERE operation_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS commands_operation_fleet
+    ON commands(operation_fleet_id,operation_created_at,operation_order)
+    WHERE operation_fleet_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS commands_operation_active
+    ON commands(operation_fleet_id)
+    WHERE operation_state IN ('pending','running');
+CREATE UNIQUE INDEX IF NOT EXISTS commands_operation_order
+    ON commands(operation_order) WHERE operation_order IS NOT NULL;
+
+-- Tool executions
+CREATE VIEW IF NOT EXISTS tool_executions AS
+WITH calls AS (
+    SELECT seq, subject AS run_id, kind,
+           json_extract(body,'$.data.call.id') AS call_id
+    FROM events WHERE kind IN ('execution.tool_started','execution.tool_completed')
+), pairs AS (
+    SELECT *, lead(seq) OVER (PARTITION BY run_id,call_id ORDER BY seq) AS next_seq FROM calls
+)
+SELECT s.seq AS start_seq, c.seq AS receipt_seq, p.run_id, p.call_id,
+       b.root_id, coalesce(b.claimed_task_id,b.task_id) AS task_id,
+       json_extract(s.body,'$.data.call.name') AS tool,
+       CASE WHEN json_extract(s.body,'$.data.call.name')='skill_load'
+            THEN json_extract(s.body,'$.data.call.arguments.name') END AS skill,
+       s.at AS started_at, c.at AS finished_at,
+       coalesce(json_extract(c.body,'$.data.metrics.elapsed_ms'),max(0,c.at-s.at)) AS elapsed_ms,
+       json_extract(c.body,'$.data.metrics.elapsed_ms') IS NULL AND c.seq IS NOT NULL AS estimated,
+       CASE WHEN c.seq IS NULL THEN 'incomplete'
+            ELSE coalesce(json_extract(c.body,'$.data.receipt.outcome'),'unknown') END AS outcome,
+       json_extract(c.body,'$.data.receipt.exit_code') AS exit_code,
+       json_extract(c.body,'$.data.receipt.error.code') AS error_code,
+       json_extract(c.body,'$.data.receipt.execution') AS execution,
+       json_extract(c.body,'$.data.receipt.command_started') AS command_started,
+       json_extract(c.body,'$.data.receipt.effect') AS effect,
+       json_extract(c.body,'$.data.receipt.retry') AS retry,
+       json_extract(c.body,'$.data.receipt.references.scope') AS reference_scope,
+       json_extract(c.body,'$.data.receipt.references.source_ref') AS source_ref,
+       json_extract(c.body,'$.data.receipt.references.search_ref') AS search_ref
+FROM pairs p JOIN events s ON s.seq=p.seq
+LEFT JOIN events c ON c.seq=p.next_seq AND c.kind='execution.tool_completed'
+LEFT JOIN board_members b ON b.run_id=p.run_id
+WHERE p.kind='execution.tool_started';
+
+-- The profile is the catalog offered for this phase, not evidence of a load.
+CREATE VIEW IF NOT EXISTS skill_availability AS
+SELECT e.seq AS profile_seq, e.subject AS run_id, e.at AS recorded_at,
+       json_extract(e.body,'$.preset') AS preset, json_extract(e.body,'$.phase') AS phase,
+       json_extract(e.body,'$.skill_version') AS bundle_version, skill.value AS skill
+FROM events e, json_each(e.body,'$.skills') skill
+WHERE e.kind='execution.profile' AND skill.type='text';
+
+-- One row per instruction-bearing receipt in a completed model request.
+-- This can include receipts inherited from an earlier turn of the session.
+CREATE VIEW IF NOT EXISTS skill_contexts AS
+SELECT e.seq AS model_seq, e.subject AS run_id, e.at AS completed_at,
+       json_extract(e.body,'$.data.request_index') AS request_index,
+       json_extract(item.value,'$.name') AS skill, json_extract(item.value,'$.call_id') AS call_id
+FROM events e, json_each(e.body,'$.data.skill_context') item
+WHERE e.kind='execution.model_completed' AND item.type='object';
+
+-- Retain failures and missing receipts. Older runs have no context counters.
+CREATE VIEW IF NOT EXISTS skill_executions AS
+WITH loads AS (
+    SELECT t.*, c.body AS receipt,
+           (SELECT max(seq) FROM events WHERE subject=t.run_id AND kind='execution.profile'
+               AND seq<t.start_seq) AS profile_seq,
+           (SELECT max(seq) FROM events WHERE subject=t.run_id AND kind='execution.skill_loaded'
+               AND seq>t.start_seq AND seq<t.receipt_seq AND json_extract(body,'$.data.name')=t.skill
+               AND coalesce(json_extract(body,'$.data.call_id'),t.call_id)=t.call_id) AS loaded_seq
+    FROM tool_executions t LEFT JOIN events c ON c.seq=t.receipt_seq WHERE t.tool='skill_load'
+)
+SELECT l.start_seq,l.receipt_seq,l.run_id,l.root_id,l.task_id,l.call_id,l.skill,
+       json_extract(p.body,'$.preset') AS preset,json_extract(p.body,'$.phase') AS phase,
+       json_extract(p.body,'$.skill_version') AS bundle_version,
+       json_extract(d.body,'$.data.revision') AS revision,
+       l.started_at,l.finished_at,l.elapsed_ms,l.estimated,
+       CASE WHEN l.outcome!='returned' THEN l.outcome
+            WHEN json_extract(l.receipt,'$.data.output.content.already_loaded')=1 THEN 'reused'
+            WHEN l.loaded_seq IS NOT NULL OR json_type(l.receipt,'$.data.output.content.instructions')='text' THEN 'loaded'
+            ELSE 'unknown' END AS status,
+       l.error_code,
+       CASE WHEN EXISTS (SELECT 1 FROM events m WHERE m.subject=l.run_id AND m.kind='execution.model_completed'
+                 AND m.seq>l.start_seq AND json_type(m.body,'$.data.skill_context')='array')
+            THEN (SELECT count(*) FROM skill_contexts x WHERE x.run_id=l.run_id AND x.call_id=l.call_id
+                  AND x.skill=l.skill AND x.model_seq>l.start_seq)
+       END AS context_rounds
+FROM loads l LEFT JOIN events p ON p.seq=l.profile_seq LEFT JOIN events d ON d.seq=l.loaded_seq;
+
+-- Shared with desktop
+CREATE TABLE IF NOT EXISTS desktop_preferences (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS linked_environments (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,
+    endpoint TEXT UNIQUE NOT NULL,
+    token TEXT NOT NULL,
+    permissions INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    routes TEXT NOT NULL DEFAULT '[]',
+    host_id TEXT,
+    route_catalog TEXT
+);
+
+-- Desktop client
+CREATE TABLE IF NOT EXISTS connection_config (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    mode TEXT NOT NULL CHECK (mode IN ('local', 'external')),
+    data_dir TEXT,
+    port INTEGER,
+    codex_config_dir TEXT,
+    model TEXT
+);
+CREATE TABLE IF NOT EXISTS ant_numbers (
+    workspace BLOB NOT NULL,
+    instance_id TEXT NOT NULL,
+    number INTEGER NOT NULL,
+    PRIMARY KEY (workspace, instance_id)
+);
+CREATE TABLE IF NOT EXISTS thread_reading_positions (
+    root_id TEXT PRIMARY KEY NOT NULL,
+    row_kind TEXT NOT NULL CHECK (row_kind IN ('request', 'activity', 'result')),
+    event_seq INTEGER,
+    offset REAL NOT NULL,
+    CHECK ((row_kind = 'activity') = (event_seq IS NOT NULL))
+);
+CREATE TABLE IF NOT EXISTS workshop_history (
+    source TEXT PRIMARY KEY NOT NULL,
+    snapshot TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS workshop_outbox (
+    id TEXT PRIMARY KEY NOT NULL,
+    source TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    instructions TEXT NOT NULL,
+    error TEXT,
+    execution_device TEXT
+);
+CREATE TABLE IF NOT EXISTS agent_imported_sessions (
+    provider_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    project TEXT NOT NULL,
+    modified_at INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    messages TEXT NOT NULL,
+    PRIMARY KEY (provider_id, source, session_id)
 );
