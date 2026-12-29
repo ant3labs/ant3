@@ -434,6 +434,12 @@ impl Store {
             crate::core_host::board::task_reference(&input.instructions).map(|(id, _)| id);
         let context = if let Some(route) = &reply_route {
             route.context.clone()
+        } else if let Some(run) = workshop_run {
+            self.database().workshop_confirmation_context(
+                run,
+                crate::core_host::limits::CONVERSATION_RECENT_TURNS,
+                crate::core_host::limits::CONVERSATION_OLDER_EXCERPTS,
+            )?
         } else if let Some(reference) = reference {
             self.database().schedule_context(
                 &simple_id,
@@ -579,14 +585,22 @@ impl Store {
         reply_to: Option<&str>,
     ) -> PResult<Value> {
         key_valid(key)?;
+        let previous = self.board_task(id)?;
         let mut request = input.clone();
         if request.uses_automatic_title() {
-            request.title = request.automatic_title(None);
+            if let Some(existing_title) = previous["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|title| !title.is_empty())
+            {
+                request.title = existing_title.to_owned();
+            } else {
+                request.title = request.automatic_title(None);
+            }
         }
         request.validate()?;
         let fingerprint =
             serde_json::to_string(&(id, reply_to, attachments::fingerprint(input, files)?))?;
-        let previous = self.board_task(id)?;
         let mut context = self.database().schedule_context(
             id,
             Some(id),

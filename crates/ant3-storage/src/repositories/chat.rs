@@ -154,6 +154,7 @@ impl crate::Database {
                 ),
                 None => input.to_owned(),
             };
+            super::workshop::conversation::ensure_instance_ready(tx, instance, at)?;
             let request = super::direct::DirectInput { text: &input, files };
             let receipt = super::direct::queue_direct_tx(tx, instance, request, key, run, at, None)?;
             let run = receipt["run_id"].as_str().ok_or_else(|| crate::fault(500, "run_not_found"))?;
@@ -262,6 +263,10 @@ pub fn activity_rows(
             FROM events e JOIN runs r ON r.id=e.ledger_run_id
             WHERE e.kind='task.input_received' AND e.ledger_root_id IS NOT NULL
               AND json_extract(e.body,'$.mode')='direct'
+            UNION
+            SELECT t.run_id,'__workshop__',NULL,r.instance_id
+            FROM workshop_turns t JOIN runs r ON r.id=t.run_id
+            WHERE ?1 IS NULL
         ), run_scope AS (
             SELECT run_id,root_id,max(task_id) AS task_id,instance_id FROM run_links GROUP BY run_id,root_id,instance_id
         ), page AS MATERIALIZED (
@@ -273,8 +278,8 @@ pub fn activity_rows(
                     SELECT e.seq,e.body UNION ALL SELECT p.seq,p.body FROM origin o JOIN events p ON p.seq=o.seq-1
                     WHERE p.kind='board.progress_updated' AND p.subject=json_extract(o.body,'$.child_task_id'))
                 SELECT 1 FROM origin WHERE json_extract(body,'$.generation_seconds') IS NOT NULL OR json_extract(body,'$.tool_calls') IS NOT NULL OR json_extract(body,'$.documents_read') IS NOT NULL))
-              AND e.kind IN ('workshop.activity','board.task_published','board.task_title_updated','board.task_claimed','board.task_split','board.swarm_wait','board.children_activated','board.peer_recruited','board.progress_updated','board.task_settled','board.task_reviewed','board.audit_settled','board.routing_deferred','execution.started','execution.model_started','execution.model_completed','execution.tool_started','execution.tool_progress','execution.tool_completed','execution.finished','execution.model_progress','execution.text_delta','execution.text_snapshot','execution.text_end','execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification','execution.acp_result','execution.acp_error','execution.acp_failed','execution.command_started','execution.command_completed','execution.plan_updated','execution.files_changed','run.waiting','run.paused','run.resumed','run.settled','run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired')
-              AND (NOT ?4 OR e.kind IN ('workshop.activity','board.task_published','board.task_title_updated','board.task_claimed','board.task_split','board.swarm_wait','board.children_activated','board.peer_recruited','board.progress_updated','board.task_settled','board.task_reviewed','board.routing_deferred','execution.tool_started','execution.tool_progress','execution.tool_completed','execution.model_started','execution.model_progress','execution.command_started','execution.command_completed','execution.plan_updated','execution.files_changed','run.waiting','run.paused','run.resumed','run.settled','execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification','execution.acp_result','execution.acp_error','execution.acp_failed','run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired'))
+              AND e.kind IN ('workshop.activity','board.task_published','board.task_title_updated','board.task_claimed','board.task_split','board.swarm_wait','board.children_activated','board.peer_recruited','board.progress_updated','board.task_settled','board.task_reviewed','board.audit_settled','board.routing_deferred','execution.started','execution.model_started','execution.model_completed','execution.tool_started','execution.tool_progress','execution.tool_completed','execution.finished','execution.model_progress','execution.text_delta','execution.text_snapshot','execution.text_end','execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification','execution.acp_result','execution.acp_error','execution.acp_failed','execution.command_started','execution.command_completed','execution.plan_updated','execution.files_changed','run.started','run.waiting','run.paused','run.resumed','run.settled','run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired')
+              AND (NOT ?4 OR e.kind IN ('workshop.activity','board.task_published','board.task_title_updated','board.task_claimed','board.task_split','board.swarm_wait','board.children_activated','board.peer_recruited','board.progress_updated','board.task_settled','board.task_reviewed','board.routing_deferred','execution.tool_started','execution.tool_progress','execution.tool_completed','execution.model_started','execution.model_progress','execution.command_started','execution.command_completed','execution.plan_updated','execution.files_changed','run.started','run.waiting','run.paused','run.resumed','run.settled','execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification','execution.acp_result','execution.acp_error','execution.acp_failed','run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired'))
             ORDER BY e.seq {direction} LIMIT ?5)
         SELECT DISTINCT e.seq,e.kind,e.subject,e.body,e.at,coalesce(t.root_id,s.root_id) AS activity_root_id,coalesce(t.id,s.task_id),coalesce(s.instance_id,json_extract(e.body,'$.instance_id')),r.id,coalesce(a.preset_name,ta.preset_name)
         FROM page JOIN events e ON e.seq=page.seq LEFT JOIN board_tasks t ON t.id=e.subject LEFT JOIN run_scope s ON s.run_id=e.subject LEFT JOIN runs r ON r.id=s.run_id LEFT JOIN instances a ON a.id=s.instance_id LEFT JOIN instances ta ON ta.id=json_extract(e.body,'$.instance_id')

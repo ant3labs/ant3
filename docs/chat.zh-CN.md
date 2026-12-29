@@ -18,6 +18,8 @@
 
 数据库第 64 版在一个事务里迁移旧工作坊轮次、Harness 检查点和已确认任务的来源与回执，保留原消息序号和 Run ID。用旧版本内核回滚时，恢复升级前的数据库备份。
 
+概念边界：`workshop_turns`、`workshop_sessions`、`workshop_task_origins` 与 `/api/v1/chat/workshop*` 属于本机主聊天「工作坊会话」；`/api/v1/workshop*`、`workshop_members`、`workshop_knowledge` 属于多设备共享网络层，两者彼此独立。`/api/chat/stream` 与 `/api/chat/history`（未指定 `root_id` 时）同时投影协作任务与工作坊主会话的实时文本和工具活动，其中工作坊主会话活动的 `root_id` 为 `null`。
+
 ## 活动与回执
 
 同一根任务可有多个 Agent。时间线使用真实的实例和 Run 标识，展示认领、分工、正文、工具动作、阻塞和错误。内置 Harness 的工具调用与 ACP 的工具进展都投影为带标题、状态和详情的动作。属于同一次调用的更新共享分组，客户端可将它们合并展示。执行完成以 Run 与任务状态为准。
@@ -30,15 +32,13 @@
 
 | 接口 | 用途 |
 | --- | --- |
-| `POST /api/v1/chat/workshop` | 发送主会话文字，携带 `Idempotency-Key` |
+| `POST /api/v1/chat/workshop` | 通过 `Idempotency-Key` 发送主会话文字，复用工作坊长驻 Harness 会话 |
 | `POST /api/v1/chat/workshop/with-attachments` | 主会话 multipart 上传，`workshop` 字段为包含 `text` 的 JSON，每个文件使用一个 `attachment` 字段。重试复用相同的幂等键、文字和附件 |
 | `GET /api/v1/chat/workshop/attachments/{seq}?attachment=0` | 按原消息序号和从零开始的位置读取文件 |
-| `POST /api/v1/chat/workshop/confirm` | 用户确认草稿后，以回复的 Run 和确认内容发布协作任务 |
+| `POST /api/v1/chat/workshop/confirm` | 提交工作坊回复的 `run_id` 和用户确认后的 `text`，携带该轮附件与最近工作坊上下文创建协作任务。相同回复和内容重试返回原任务 |
+| `POST /api/v1/chat/workshop/runs/{run}/cancel` | 停止指定工作坊回复。排队或等待的轮次立即取消，执行中的轮次收到停止信号后结算 |
 | `GET /api/v1/chat/messages` | 频道消息，可用 `before` 加载旧消息，`include_tasks=true` 将根任务纳入会话分页 |
 | `POST /api/v1/chat/messages` | 保存普通频道消息，携带 `Idempotency-Key`。正文最多 64 KiB，可选 `reply_to` |
-| `POST /api/v1/chat/workshop` | 通过 `Idempotency-Key` 接纳一轮工作坊对话，复用该工作坊的 Harness 会话 |
-| `POST /api/v1/chat/workshop/confirm` | 提交工作坊回复的 `run_id` 和用户确认后的 `text`。相同回复和内容重试返回原任务 |
-| `POST /api/v1/chat/workshop/runs/{run}/cancel` | 停止指定工作坊回复。排队或等待的轮次立即取消，执行中的轮次收到停止信号后结算 |
 | `GET /api/chat/history` | 活动历史，使用 `root_id` 过滤、`before` 翻页或 `after` 补读 |
 | `GET /api/chat/stream` | SSE 活动流，连接可使用 `after`，重连优先使用 `Last-Event-ID` |
 | `GET /api/v1/board/tasks/{id}/interaction` | 读取当前执行摘要、等待状态和输入记录 |

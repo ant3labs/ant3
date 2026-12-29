@@ -61,16 +61,27 @@ impl Store {
         }, "workshop-conversation-v1")?;
         let instance = fleet["instance_ids"][0].as_str()
             .ok_or_else(|| fault(500, "instance_not_found"))?;
-        let input = format!(
-            r#"你正在工作坊里与用户连续对话。利用此前对话回答问题。
-根据当前消息和此前对话，主动判断用户的目标是否需要蚁群协作，例如多项可独立推进的工作或独立复核。普通问答、讨论或能直接处理的请求直接回复。需要协作时，即使用户没要求草稿，也在原对话中给出可编辑的 OpenUI 草稿。仅在该情况下只输出下面三行 OpenUI Lang 字符串赋值：
+        let collaboration_enabled = self.settings_config()?.collaboration;
+        let input = if collaboration_enabled {
+            format!(
+                r#"你正在工作坊里与用户连续对话。利用此前对话回答问题。
+根据当前消息和此前对话，主动判断用户的目标是否需要蚁群协作，例如多项可独立推进的工作或独立复核。普通问答、讨论或能直接处理的请求直接回复。需要协作时，即使用户没要求草稿，也在原对话中给出可编辑的 OpenUI 提案。提案块只包含下面三行 OpenUI Lang 字符串赋值（如需简短说明，可放在提案块之前，提案块本身用 ```openui 代码块包裹或单独成段）：
+```openui
 $goal = "协作目标"
 $work = "建议分工"
 $deliverable = "交付要求"
-用户会在工作坊的草稿卡片里确认。不要自行发起协作。
+```
+用户会在工作坊的提案卡片里确认。不要自行发起协作。
 
 用户消息：{text}"#
-        );
+            )
+        } else {
+            format!(
+                r#"你正在工作坊里与用户连续对话。利用此前对话直接回答或处理用户的问题。当前未开启多蚂蚁协作，直接回复用户，不要输出 OpenUI 协作提案。
+
+用户消息：{text}"#
+            )
+        };
         let key = format!("workshop-message:{key}");
         channel_message(self.database().queue_workshop_message(
             instance,
@@ -251,7 +262,8 @@ $deliverable = "交付要求"
             if let Some(presentation) = presentation {
                 data["presentation"] = serde_json::to_value(presentation)?;
             }
-            Ok(json!({"seq":seq,"kind":kind,"subject":subject,"at":at,"root_id":root,"task_id":task,"instance_id":instance,"run_id":run,"preset_name":preset,"data":data}))
+            let root_id = (root != "__workshop__").then_some(root);
+            Ok(json!({"seq":seq,"kind":kind,"subject":subject,"at":at,"root_id":root_id,"task_id":task,"instance_id":instance,"run_id":run,"preset_name":preset,"data":data}))
         }).collect::<PResult<Vec<_>>>()?;
         // A run may contribute to several roots. Keep every projection of the
         // boundary event together so a seq-only cursor cannot skip a root.
