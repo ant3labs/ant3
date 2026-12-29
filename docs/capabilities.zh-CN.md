@@ -357,7 +357,9 @@ crates/
 │   │       ├── upgrade-61.sql
 │   │       ├── upgrade-62.sql
 │   │       ├── upgrade-63.sql
-│   │       └── workshop.sql
+│   │       ├── upgrade-64.sql
+│   │       ├── workshop.sql
+│   │       └── workshop_conversation.sql
 │   ├── src/
 │   │   ├── plugin_domains/
 │   │   │   ├── mod.rs
@@ -383,6 +385,7 @@ crates/
 │   │   │   │   ├── activity.rs
 │   │   │   │   ├── artifacts.rs
 │   │   │   │   ├── commands.rs
+│   │   │   │   ├── conversation.rs
 │   │   │   │   ├── coordination.rs
 │   │   │   │   ├── knowledge.rs
 │   │   │   │   ├── memory.rs

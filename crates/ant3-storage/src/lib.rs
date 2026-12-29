@@ -13,7 +13,7 @@ pub mod registry;
 pub mod repositories;
 mod source_terms;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 63;
+pub const SCHEMA_VERSION: i64 = 64;
 
 const MIGRATIONS: &[(i64, &str)] = &[
     (20, include_str!("../migrations/sqlite/upgrade-20.sql")),
@@ -44,6 +44,7 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (61, include_str!("../migrations/sqlite/upgrade-61.sql")),
     (62, include_str!("../migrations/sqlite/upgrade-62.sql")),
     (63, include_str!("../migrations/sqlite/upgrade-63.sql")),
+    (64, include_str!("../migrations/sqlite/upgrade-64.sql")),
 ];
 #[derive(Clone)]
 pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>, i64);
@@ -82,6 +83,7 @@ impl Database {
         connection.execute_batch(include_str!("../migrations/sqlite/cli.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/link.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/workshop.sql"))?;
+        connection.execute_batch(include_str!("../migrations/sqlite/workshop_conversation.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/remote_worker.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/telemetry.sql"))?;
         connection.execute_batch(include_str!("../migrations/sqlite/desktop.sql"))?;
@@ -164,9 +166,10 @@ impl Database {
     }
 
     pub(crate) fn load_session_json_tx(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>> {
+        let (headers, events) = Self::session_tables(tx, id)?;
         let Some((revision, header)) = tx
             .query_row(
-                "SELECT revision,header FROM session_headers WHERE id=?",
+                &format!("SELECT revision,header FROM {headers} WHERE id=? AND header IS NOT NULL"),
                 [id],
                 |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
             )
@@ -175,8 +178,9 @@ impl Database {
             return Ok(None);
         };
         let header: Value = serde_json::from_str(&header)?;
-        let mut statement =
-            tx.prepare("SELECT body FROM session_events WHERE session_id=? ORDER BY idx")?;
+        let mut statement = tx.prepare(&format!(
+            "SELECT body FROM {events} WHERE session_id=? ORDER BY idx"
+        ))?;
         let rows = statement.query_map([id], |row| row.get::<_, String>(0))?;
         let mut events = Vec::new();
         for row in rows {
@@ -187,13 +191,17 @@ impl Database {
         )?))
     }
 
-    fn session_event_count_tx(tx: &Transaction<'_>, id: &str) -> PResult<usize> {
-        let last: Option<i64> = tx.query_row(
-            "SELECT max(idx) FROM session_events WHERE session_id=?",
+    fn session_tables(tx: &Transaction<'_>, id: &str) -> PResult<(&'static str, &'static str)> {
+        let workshop: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM workshop_sessions WHERE id=?)",
             [id],
             |row| row.get(0),
         )?;
-        Ok(last.map_or(0, |value| (value + 1) as usize))
+        Ok(if workshop {
+            ("workshop_sessions", "workshop_session_events")
+        } else {
+            ("session_headers", "session_events")
+        })
     }
 
     fn reconstruct_session_json(
@@ -339,9 +347,10 @@ impl Database {
         }
         let header = serde_json::to_string(header)?;
         let mut bytes = header.len();
+        let (headers, event_table) = Self::session_tables(tx, id)?;
         let existing_revision = tx
             .query_row(
-                "SELECT revision FROM session_headers WHERE id=?",
+                &format!("SELECT revision FROM {headers} WHERE id=?"),
                 [id],
                 |row| row.get::<_, i64>(0),
             )
@@ -350,7 +359,11 @@ impl Database {
             if stored as u64 != expected_revision {
                 return Err(fault(409, "session_conflict"));
             }
-            Self::session_event_count_tx(tx, id)?
+            tx.query_row(
+                &format!("SELECT coalesce(max(idx)+1,0) FROM {event_table} WHERE session_id=?"),
+                [id],
+                |row| row.get::<_, usize>(0),
+            )?
         } else {
             if expected_revision != 0 {
                 return Err(fault(409, "session_conflict"));
@@ -362,8 +375,8 @@ impl Database {
         }
         if existing_revision.is_some() {
             let changed = tx.execute(
-                "UPDATE session_headers SET revision=?,header=?,updated_at=?
-                 WHERE id=? AND revision=?",
+                &format!("UPDATE {headers} SET revision=?,header=?,updated_at=?
+                          WHERE id=? AND revision=?"),
                 params![revision as i64, header, now(), id, expected_revision as i64],
             )?;
             if changed == 0 {
@@ -376,8 +389,9 @@ impl Database {
             )?;
         }
         if !events.is_empty() {
-            let mut statement =
-                tx.prepare("INSERT INTO session_events(session_id,idx,body) VALUES(?,?,?)")?;
+            let mut statement = tx.prepare(&format!(
+                "INSERT INTO {event_table}(session_id,idx,body) VALUES(?,?,?)"
+            ))?;
             for (offset, event) in events.iter().enumerate() {
                 let body = serde_json::to_string(event)?;
                 bytes = bytes.saturating_add(body.len());

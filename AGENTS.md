@@ -4,7 +4,7 @@
 
 - The Workshop is a dedicated, independent conversation. Users can keep talking with the Agent in the same session without a fixed turn limit. The Workshop conversation and each collaboration task have independent lifecycles.
 - The Agent automatically decides from the conversation whether a collaboration task is needed. When it is, the Agent proposes the task in the Workshop, where an interactive OpenUI component lets the user review and confirm it. Create the collaboration task only after the user explicitly confirms the proposal. For ordinary conversation, reply directly and keep the conversation going.
-- For future schema changes, prefer a dedicated table in the existing `ant3.db` for Workshop conversation records, separate from collaboration task conversations. Link a collaboration task to its originating Workshop turn by reference.
+- Persist Workshop turns and Harness checkpoints in the dedicated Workshop tables in `ant3.db`. Link collaboration tasks to their originating turns through `workshop_task_origins` in the same transaction that creates the task. Follow the [Workshop storage contract](docs/chat.zh-CN.md#工作坊存储与任务来源).
 
 ## Runtime engineering
 

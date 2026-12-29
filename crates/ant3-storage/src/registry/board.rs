@@ -43,8 +43,8 @@ impl BoardRegistry {
 
     pub fn workshop_attachment(&self, seq: i64, position: u32) -> PResult<Vec<u8>> {
         self.database.lock()?.query_row(
-            "SELECT a.content FROM events e JOIN run_attachments a ON a.run_id=json_extract(e.body,'$.run_id')
-             WHERE e.kind='chat.message' AND e.seq=? AND a.position=?",
+            "SELECT a.content FROM workshop_turns t JOIN run_attachments a ON a.run_id=t.run_id
+             WHERE t.seq=? AND a.position=?",
             params![seq, position], |row| row.get(0),
         ).optional()?.ok_or_else(|| fault(404, "task_attachment_not_found"))
     }

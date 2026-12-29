@@ -1,4 +1,4 @@
-//! Workspace messages and task conversations backed by the persistent event ledger.
+//! Workshop conversation and task activity projections.
 use crate::store::Store;
 use ant3_storage::error::{PResult, fault};
 use serde_json::{Value, json};
@@ -20,9 +20,6 @@ fn channel_message_values(seq: i64, at: i64, body: &str) -> PResult<Value> {
 
 impl Store {
     pub fn confirm_workshop_collaboration(&self, run: &str, text: &str) -> PResult<Value> {
-        if !self.database().workshop_reply_completed(run)? {
-            return Err(fault(409, "workshop_reply_unavailable"));
-        }
         if !self.settings_config()?.collaboration {
             return Err(fault(409, "verification_requires_collaboration"));
         }
@@ -35,12 +32,7 @@ impl Store {
             .board_attachments_for_run(run)?
             .map(|(_, files)| files)
             .unwrap_or_default();
-        self.publish_board_request(
-            &request.publication(),
-            &format!("workshop-collaboration-{run}"),
-            &attachments,
-            None,
-        )
+        self.publish_workshop_collaboration(&request.publication(), run, &attachments)
     }
 
     pub fn workshop_attachment(&self, seq: i64, position: u32) -> PResult<Vec<u8>> {
@@ -71,7 +63,7 @@ impl Store {
             .ok_or_else(|| fault(500, "instance_not_found"))?;
         let input = format!(
             r#"你正在工作坊里与用户连续对话。利用此前对话回答问题。
-当用户明确希望拟定协作草稿或准备发起蚁群协作时，在原对话中给出一张可编辑的 OpenUI 草稿。仅在该情况下只输出下面三行 OpenUI Lang 字符串赋值：
+根据当前消息和此前对话，主动判断用户的目标是否需要蚁群协作，例如多项可独立推进的工作或独立复核。普通问答、讨论或能直接处理的请求直接回复。需要协作时，即使用户没要求草稿，也在原对话中给出可编辑的 OpenUI 草稿。仅在该情况下只输出下面三行 OpenUI Lang 字符串赋值：
 $goal = "协作目标"
 $work = "建议分工"
 $deliverable = "交付要求"

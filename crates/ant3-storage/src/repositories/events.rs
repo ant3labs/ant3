@@ -77,14 +77,18 @@ impl Database {
 
     pub fn events_after(&self, after: i64) -> PResult<Vec<Value>> {
         self.event_rows(
-            "SELECT seq,kind,subject,body,at FROM events WHERE ledger_internal=0 AND seq>? ORDER BY seq LIMIT 200",
+            "SELECT e.seq,e.kind,e.subject,coalesce(t.body,e.body),e.at FROM events e
+             LEFT JOIN workshop_turns t ON t.seq=e.seq
+             WHERE e.ledger_internal=0 AND e.seq>? ORDER BY e.seq LIMIT 200",
             [after],
         )
     }
 
     pub fn latest_events(&self, limit: i64) -> PResult<Vec<Value>> {
         let mut rows = self.event_rows(
-            "SELECT seq,kind,subject,body,at FROM events WHERE ledger_internal=0 ORDER BY seq DESC LIMIT ?",
+            "SELECT e.seq,e.kind,e.subject,coalesce(t.body,e.body),e.at FROM events e
+             LEFT JOIN workshop_turns t ON t.seq=e.seq
+             WHERE e.ledger_internal=0 ORDER BY e.seq DESC LIMIT ?",
             [limit],
         )?;
         rows.reverse();
@@ -203,12 +207,17 @@ impl Database {
         let count = |table: &str| -> PResult<i64> {
             Ok(connection.query_row(&format!("SELECT count(*) FROM {table}"), [], |row| row.get(0))?)
         };
+        let workshop_sessions = count("workshop_sessions")?;
+        let workshop_session_events = count("workshop_session_events")?;
         Ok(json!({
             "database_bytes": page_count * page_size,
             "free_bytes": freelist_count * page_size,
             "wal_bytes": wal_bytes,
-            "sessions": count("session_headers")?,
-            "session_events": count("session_events")?,
+            "sessions": count("session_headers")? + workshop_sessions,
+            "session_events": count("session_events")? + workshop_session_events,
+            "workshop_sessions": workshop_sessions,
+            "workshop_session_events": workshop_session_events,
+            "workshop_turns": count("workshop_turns")?,
             "events": count("events")?,
         }))
     }

@@ -45,6 +45,11 @@ impl Store {
     }
 }
 
+enum PublicationOrigin<'a> {
+    TaskReply(&'a str),
+    WorkshopReply(&'a str),
+}
+
 pub(crate) fn key_valid(key: &str) -> PResult<()> {
     if key.is_empty() || key.len() > ant3_plugin_api::identity::COMMAND_KEY_BYTES {
         Err(fault(400, "invalid_command_key"))
@@ -274,7 +279,22 @@ impl Store {
             input,
             key,
             PublicationFiles::Inline(attachments),
-            reply_to,
+            reply_to.map(PublicationOrigin::TaskReply),
+            None,
+            None,
+        )
+    }
+    pub(crate) fn publish_workshop_collaboration(
+        &self,
+        input: &PublishInput,
+        run: &str,
+        attachments: &[AttachmentInput],
+    ) -> PResult<Value> {
+        self.publish_with_members(
+            input,
+            &format!("workshop-collaboration-{run}"),
+            PublicationFiles::Inline(attachments),
+            Some(PublicationOrigin::WorkshopReply(run)),
             None,
             None,
         )
@@ -343,10 +363,15 @@ impl Store {
         input: &PublishInput,
         key: &str,
         attachments: PublicationFiles<'_>,
-        reply_to: Option<&str>,
+        origin: Option<PublicationOrigin<'_>>,
         participation: Option<(&str, &str, Option<&str>, &[String])>,
         lineage: Option<(&str, &str)>,
     ) -> PResult<Value> {
+        let (reply_to, workshop_run) = match origin {
+            Some(PublicationOrigin::TaskReply(instance)) => (Some(instance), None),
+            Some(PublicationOrigin::WorkshopReply(run)) => (None, Some(run)),
+            None => (None, None),
+        };
         let (publication, automatic) = crate::core_host::scheduling::board::publication(input)?;
         key_valid(key)?;
         // Keep retries tied to the original input and the original receipt.
@@ -535,6 +560,7 @@ impl Store {
                 }),
                 inline_attachments: &inline_attachments,
                 context: context.as_deref(),
+                workshop_run,
                 route,
                 max_attachments: MAX_ATTACHMENTS,
                 max_attachment_bytes: MAX_ATTACHMENT_BYTES,

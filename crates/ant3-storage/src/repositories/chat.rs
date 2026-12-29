@@ -7,7 +7,7 @@ pub type ChatEventRow = (i64, i64, String);
 pub fn message_by_key(tx: &Transaction<'_>, key: &str) -> PResult<Option<ChatEventRow>> {
     Ok(tx
         .query_row(
-            "SELECT seq,at,body FROM events WHERE kind='chat.message' AND subject=?",
+            "SELECT seq,at,body FROM chat_message_events WHERE subject=?",
             [key],
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
@@ -16,7 +16,7 @@ pub fn message_by_key(tx: &Transaction<'_>, key: &str) -> PResult<Option<ChatEve
 
 pub fn message_quote(tx: &Transaction<'_>, seq: i64) -> PResult<Option<String>> {
     Ok(tx.query_row(
-        "SELECT substr(json_extract(body,'$.text'),1,160) FROM events WHERE kind='chat.message' AND seq=?",
+        "SELECT substr(json_extract(body,'$.text'),1,160) FROM chat_message_events WHERE seq=?",
         [seq], |row| row.get(0),
     ).optional()?)
 }
@@ -27,7 +27,7 @@ pub fn messages_before(
     limit: usize,
 ) -> PResult<Vec<ChatEventRow>> {
     let mut statement = tx.prepare(
-        "SELECT seq,at,body FROM events WHERE kind='chat.message' AND seq<? ORDER BY seq DESC LIMIT ?",
+        "SELECT seq,at,body FROM chat_message_events WHERE seq<? ORDER BY seq DESC LIMIT ?",
     )?;
     statement
         .query_map(params![before, limit], |row| {
@@ -59,17 +59,20 @@ pub fn conversation_rows(
         "SELECT seq,at,body,subject,kind FROM (
            SELECT e.seq,e.at,
                   CASE WHEN r.id IS NULL THEN e.body ELSE json_set(e.body,'$.run_state',r.state) END AS body,
-                  e.subject,e.kind
-           FROM events e LEFT JOIN runs r ON e.kind='chat.message' AND r.id=json_extract(e.body,'$.run_id')
+                  e.subject,'chat.message' AS kind
+           FROM chat_message_events e LEFT JOIN runs r ON r.id=e.run_id
+           UNION ALL
+           SELECT e.seq,e.at,e.body,e.subject,e.kind FROM events e
+           JOIN board_tasks t ON t.id=e.subject AND t.parent_id IS NULL
+           WHERE e.kind='board.task_published'
            UNION ALL
            SELECT e.seq,e.at,json_object(
                 'text',coalesce(nullif(json_extract(r.report,'$.output'),''),''),
                 'instance_id',r.instance_id,'run_state',r.state,'run_id',r.id),e.subject,'chat.message'
            FROM events e JOIN runs r ON r.id=e.subject
-           JOIN events m ON m.kind='chat.message' AND json_extract(m.body,'$.run_id')=r.id
+           JOIN workshop_turns t ON t.run_id=r.id
            WHERE e.kind='run.settled'
-         ) e WHERE e.seq<?1 AND e.seq>?2 AND (e.kind='chat.message' OR
-           (e.kind='board.task_published' AND EXISTS(SELECT 1 FROM board_tasks t WHERE t.id=e.subject AND t.parent_id IS NULL)))
+         ) e WHERE e.seq<?1 AND e.seq>?2
          ORDER BY e.seq {direction} LIMIT ?3"
     );
     let mut statement = tx.prepare(&sql)?;
@@ -129,18 +132,6 @@ impl crate::Database {
         self.transaction(latest_public_seq)
     }
 
-    pub fn workshop_reply_completed(&self, run: &str) -> PResult<bool> {
-        self.transaction(|tx| {
-            Ok(tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM runs r JOIN events e
-                 ON e.kind='chat.message' AND json_extract(e.body,'$.run_id')=r.id
-                 WHERE r.id=? AND r.state='completed')",
-                [run],
-                |row| row.get(0),
-            )?)
-        })
-    }
-
     pub fn queue_workshop_message(
         &self, instance: &str, key: &str, text: &str, input: &str, run: &str,
         files: &super::direct::RunFiles<'_>,
@@ -165,14 +156,13 @@ impl crate::Database {
             };
             let request = super::direct::DirectInput { text: &input, files };
             let receipt = super::direct::queue_direct_tx(tx, instance, request, key, run, at, None)?;
-            let mut message = serde_json::json!({
-                "text":text, "run_id":receipt["run_id"], "run_state":"queued"
-            });
+            let run = receipt["run_id"].as_str().ok_or_else(|| crate::fault(500, "run_not_found"))?;
+            let mut message = serde_json::json!({"text":text, "run_id":run, "run_state":"queued"});
             if !files.records.is_empty() {
                 message["attachments"] = serde_json::json!(files.metadata);
             }
-            super::events::append_tx(tx, "chat.message", key, &message, at)?;
-            message_by_key(tx, key)?.ok_or_else(|| crate::fault(500, "channel_message_missing"))
+            let seq = super::workshop::conversation::record_turn(tx, instance, key, run, &message, at)?;
+            Ok((seq, at, message.to_string()))
         })
     }
 
@@ -211,8 +201,7 @@ impl crate::Database {
 
 fn initial_workshop_context(tx: &Transaction<'_>) -> PResult<Option<String>> {
     let started: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM events WHERE kind='chat.message'
-         AND json_extract(body,'$.run_id') IS NOT NULL)",
+        "SELECT EXISTS(SELECT 1 FROM workshop_turns)",
         [],
         |row| row.get(0),
     )?;
@@ -225,7 +214,7 @@ fn initial_workshop_context(tx: &Transaction<'_>) -> PResult<Option<String>> {
                           'author',CASE WHEN coalesce(json_extract(e.body,'$.instance_id'),
                                                        json_extract(e.body,'$.agent_id')) IS NULL
                                         THEN 'user' ELSE 'assistant' END) AS body
-           FROM events e WHERE e.kind='chat.message'
+           FROM chat_message_events e
            UNION ALL
            SELECT e.seq, json_object('request',substr(t.instructions,1,600),
                                      'reply',substr(json_extract(t.result,'$.output'),1,600))

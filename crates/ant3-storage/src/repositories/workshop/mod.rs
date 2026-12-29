@@ -9,6 +9,8 @@ use crate::{Database, PResult};
 use rusqlite::{OptionalExtension as _, params};
 use sha2::{Digest as _, Sha256};
 
+pub(crate) mod conversation;
+
 pub type WorkshopExperience = (String, String, u32, u32, i64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]

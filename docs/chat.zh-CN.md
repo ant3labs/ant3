@@ -1,6 +1,20 @@
 # 蚁群群聊与任务时间线
 
-工作坊主会话持续保存用户消息和 Agent 回复。文字、图片和文件都随消息进入同一个会话。本轮执行可在工作区读取附件，用户可从历史消息中预览或下载原件。Agent 可在会话内提出协作草稿，用户确认后才发布任务并带入该轮附件。
+工作坊是可以持续多轮的独立会话。Agent 根据当前消息与此前对话判断是否需要协作，需要时在原会话生成可编辑的 OpenUI 提案。用户确认后，内核才创建协作任务。发布后的选型、认领、拆分与验收沿用共享任务板。客户端可以在同一条时间线展示工作坊消息和任务入口。[任务板](task-board.zh-CN.md)
+
+文字、图片和文件都随对话消息发送。Agent 可以在本轮读取附件，用户可从历史消息打开原件。确认创建协作任务时，该轮附件随任务一起提交。
+
+## 工作坊存储与任务来源
+
+| `ant3.db` 中的记录 | 用途 |
+| --- | --- |
+| `workshop_turns` | 一条用户消息对应一个工作坊 Run。保留用户消息的时间线序号，历史读取从 Run 投影状态和回复。 |
+| `workshop_sessions`、`workshop_session_events` | 保存工作坊 Agent 的 Harness 会话头、修订号和续聊事件。工作坊接受首轮消息时登记会话归属，后续读写和恢复沿用 Harness 的修订与租约约束。 |
+| `workshop_task_origins` | 记录已确认的任务与来源轮次。一轮最多发布一个协作任务，任务、来源引用与幂等回执在同一事务提交。任务响应的 `workshop_origin` 提供用户轮次的 `seq` 和回复的 `run_id`。客户端用 `run_id` 关联原回复。 |
+
+任务自己的会话仍用 `session_headers`、`session_events`，任务跟进走任务和实例的时间线。工作坊读取时按原公开事件序号合并消息与任务入口，消息正文从 `workshop_turns` 读取。普通频道消息、对设备同步的消息与任务回执继续通过原频道投影读取。
+
+数据库第 64 版在一个事务里迁移旧工作坊轮次、Harness 检查点和已确认任务的来源与回执，保留原消息序号和 Run ID。用旧版本内核回滚时，恢复升级前的数据库备份。
 
 ## 活动与回执
 
@@ -20,6 +34,8 @@
 | `POST /api/v1/chat/workshop/confirm` | 用户确认草稿后，以回复的 Run 和确认内容发布协作任务 |
 | `GET /api/v1/chat/messages` | 频道消息，可用 `before` 加载旧消息，`include_tasks=true` 将根任务纳入会话分页 |
 | `POST /api/v1/chat/messages` | 保存普通频道消息，携带 `Idempotency-Key`。正文最多 64 KiB，可选 `reply_to` |
+| `POST /api/v1/chat/workshop` | 通过 `Idempotency-Key` 接纳一轮工作坊对话，复用该工作坊的 Harness 会话 |
+| `POST /api/v1/chat/workshop/confirm` | 提交工作坊回复的 `run_id` 和用户确认后的 `text`。相同回复和内容重试返回原任务 |
 | `GET /api/chat/history` | 活动历史，使用 `root_id` 过滤、`before` 翻页或 `after` 补读 |
 | `GET /api/chat/stream` | SSE 活动流，连接可使用 `after`，重连优先使用 `Last-Event-ID` |
 | `GET /api/v1/board/tasks/{id}/interaction` | 读取当前执行摘要、等待状态和输入记录 |

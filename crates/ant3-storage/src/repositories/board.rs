@@ -9,7 +9,11 @@ use serde_json::Value;
 pub fn task_base(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>> {
     let body: Option<String> = tx
         .query_row(
-            "SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,'review_level',(SELECT root.review_level FROM board_tasks root WHERE root.id=board_tasks.root_id),'collaboration',json(CASE WHEN collaboration=1 THEN 'true' ELSE 'false' END),'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",
+            "SELECT json_object('id',id,'root_id',root_id,'parent_id',parent_id,'title',title,'instructions',instructions,'acceptance',acceptance,'state',state,'depth',depth,'route_state',route_state,'preset_name',preset_name,'preset_version',preset_version,'route_reason',route_reason,'instance_id',instance_id,'run_id',run_id,'source_run_id',source_run_id,
+                      'workshop_origin',json((SELECT json_object('seq',o.turn_seq,'run_id',t.run_id)
+                          FROM workshop_task_origins o JOIN workshop_turns t ON t.seq=o.turn_seq
+                          WHERE o.task_id=board_tasks.id)),
+                      'review_level',(SELECT root.review_level FROM board_tasks root WHERE root.id=board_tasks.root_id),'collaboration',json(CASE WHEN collaboration=1 THEN 'true' ELSE 'false' END),'result',json(result),'error',error,'created_at',created_at,'finished_at',finished_at) FROM board_tasks WHERE id=?",
             [id],
             |row| row.get(0),
         )

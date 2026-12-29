@@ -103,8 +103,8 @@ impl Database {
     pub fn workshop_messages_after(&self, after: i64) -> PResult<Vec<WorkshopMessage>> {
         let connection = self.lock()?;
         let mut statement = connection.prepare(
-            "SELECT seq,at,body FROM events e
-             WHERE seq>? AND kind='chat.message'
+            "SELECT seq,at,body FROM chat_message_events e
+             WHERE seq>?
                AND NOT EXISTS(SELECT 1 FROM workshop_chat WHERE local_seq=e.seq)
              ORDER BY seq LIMIT 64",
         )?;
