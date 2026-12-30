@@ -29,7 +29,7 @@ pub fn manifest_rows(tx: &Transaction<'_>, task: &str, limit: usize) -> PResult<
               AND e.at >= (SELECT created_at FROM board_tasks WHERE id=?1)
               AND json_extract(e.body,'$.source_run_id') IS NOT (SELECT run_id FROM board_tasks WHERE id=?1)
             UNION ALL SELECT bm.run_id,2 FROM board_members bm JOIN runs r ON r.id=bm.run_id
-            WHERE bm.root_id=?1 AND r.state='completed'
+            WHERE bm.root_id=?1 AND r.state IN ('completed','cancelled','interrupted','failed')
               AND (SELECT parent_id FROM board_tasks WHERE id=?1) IS NULL
          ), ranked(run_id,priority) AS (
             SELECT run_id,MIN(priority) FROM sources WHERE run_id IS NOT NULL GROUP BY run_id
