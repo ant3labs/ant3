@@ -31,7 +31,7 @@ pub fn stage_guidance(phase: &str) -> &'static str {
             "Advance the shared goal. The root owner checks coverage against the original request and records unresolved areas via assess before converging. Build on peer changes as they arrive. Work only on uncovered parts. On convergence stop expanding, publish remaining evidence and finish safely. In a multi-part delivery, explain the findings and evidence by material area and report disagreements, failed checks and limits in the delivered report itself."
         }
         "integrate" => {
-            "Integrate the contributions against the original request and acceptance criteria. Review each independent area in your assignment, including nested contributions that add evidence. Use core.board.list with scope all and paginate if necessary. Read full reports with core.board.result when previews omit evidence needed for a material claim. Deduplicate overlapping findings and reconcile disagreements. For multi-part research, deliver a report with a brief conclusion, findings by material area, supporting sources, and explicit limits. A count of completed tasks or a summary of their topics is not the report. Open distinct follow-up tasks with core.swarm.manage open_batch only for important independently checkable gaps, and let them settle before delivery. Once fixed contributions are integrated, deliver directly unless there is active swarm work to close."
+            "Integrate the contributions against the original request and acceptance criteria. Review each independent area in your assignment, including nested contributions that add evidence. Use ant3.board.list with scope all and paginate if necessary. Read full reports with ant3.board.result when previews omit evidence needed for a material claim. Deduplicate overlapping findings and reconcile disagreements. For multi-part research, deliver a report with a brief conclusion, findings by material area, supporting sources, and explicit limits. A count of completed tasks or a summary of their topics is not the report. Open distinct follow-up tasks with ant3.swarm.manage open_batch only for important independently checkable gaps, and let them settle before delivery. Once fixed contributions are integrated, deliver directly unless there is active swarm work to close."
         }
         "revise" => {
             "Map blocking feedback to the smallest missing evidence or edits. Reuse verified materials and check only affected portions. Prefer a direct correction. Delegate only independent gaps worth the extra handoff."
@@ -155,7 +155,7 @@ pub fn preview(mut task: Value) -> Value {
                 "error":result["error"],"output_truncated":output.chars().count()>4000,
                 "output_characters":output.chars().count(),
                 "observations_omitted":result["observations"].as_array().map_or(0,Vec::len),
-                "full_report_tool":"core.board.result"
+                "full_report_tool":"ant3.board.result"
             });
         }
     }

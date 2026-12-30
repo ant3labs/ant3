@@ -25,7 +25,7 @@ pub(crate) fn spec(name: &str) -> ToolSpec {
             vec!["path", "patch"],
         ),
         _ => (
-            "Atomically edit one existing file. Read it first with file.read and copy the returned digest into expected_digest for a shared workspace file. Supply edits (each old_text must match the original exactly once; no overlaps) or a single old_text and new_text pair. Re-read on conflict.",
+            "Atomically edit one existing file. Read it first with file.read and copy the returned digest into expected_digest for a shared workspace file. For multiple changes to one file, submit one edits array with a single expected_digest. Each old_text must match the original exactly once, with no overlaps. For one change, a single old_text and new_text pair also works. Re-read on conflict.",
             json!({"path":string,"old_text":string,"new_text":string,"edits":{"type":"array","items":pair,"minItems":1,"maxItems":128}}),
             vec!["path"],
         ),

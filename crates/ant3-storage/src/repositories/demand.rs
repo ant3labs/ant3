@@ -65,7 +65,7 @@ pub fn probe_observations(
          (coalesce(json_extract(body,'$.data.receipt.outcome') IN ('error','cancelled'),0) OR coalesce(json_extract(body,'$.data.output.content.weak_match'),0) OR coalesce(json_extract(body,'$.data.output.content.new_urls')=0,0) OR coalesce(json_array_length(body,'$.data.output.content.results')=0,0) OR coalesce(json_extract(body,'$.data.output.content.needs_render'),0)),
          (SELECT json_group_array(json_extract(value,'$.url')) FROM json_each(body,'$.data.output.content.results') WHERE type='object' AND key<20),
          length(trim(json_extract(body,'$.data.output.content.text')))>0,json_extract(body,'$.data.call.name')
-         FROM events WHERE subject=? AND kind='execution.tool_completed' AND seq>? AND json_extract(body,'$.data.call.name') IN ('web.search','web.read','core.delivery.submit') AND json_type(body,'$.data.receipt')='object' AND json_type(body,'$.data.output.content')='object' ORDER BY seq DESC LIMIT 32",
+         FROM events WHERE subject=? AND kind='execution.tool_completed' AND seq>? AND json_extract(body,'$.data.call.name') IN ('web.search','web.read','ant3.delivery.submit') AND json_type(body,'$.data.receipt')='object' AND json_type(body,'$.data.output.content')='object' ORDER BY seq DESC LIMIT 32",
     )?;
     statement
         .query_map(params![run, cycle], |row| {
@@ -105,6 +105,13 @@ pub fn upsert_probe(
     run: &str,
     receipt: i64,
 ) -> PResult<bool> {
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM board_opportunities WHERE root_id=?1 AND cycle=?2 AND gap_key=?3)",
+        params![root, cycle, key],
+        |row| row.get::<_, bool>(0),
+    )? {
+        return Ok(false);
+    }
     Ok(tx.execute(
         "INSERT INTO board_probes(root_id,cycle,gap_key,objective,offered_by,receipt) VALUES(?,?,?,?,?,?) ON CONFLICT(root_id) DO UPDATE SET cycle=excluded.cycle,gap_key=excluded.gap_key,objective=excluded.objective,offered_by=excluded.offered_by,receipt=excluded.receipt WHERE offered_by!=excluded.offered_by OR cycle!=excluded.cycle OR gap_key!=excluded.gap_key OR receipt<excluded.receipt",
         params![root,cycle,key,objective,run,receipt],

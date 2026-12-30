@@ -131,9 +131,9 @@ pub fn queen_tool(name: &str, workspace_tool: bool) -> bool {
             name,
             "session.plan.update"
                 | "workspace.artifact.publish"
-                | "core.board.list"
-                | "core.board.claim"
-                | "core.delivery.submit"
-                | "core.board.result"
+                | "ant3.board.list"
+                | "ant3.board.claim"
+                | "ant3.delivery.submit"
+                | "ant3.board.result"
         )
 }

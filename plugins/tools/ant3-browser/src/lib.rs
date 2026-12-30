@@ -40,6 +40,7 @@ fn plugin_with_capabilities(
         host,
         frames,
         worker: Default::default(),
+        busy: Arc::new(tokio::sync::Semaphore::new(1)),
         research,
     });
     let spec = browser.spec();
@@ -69,8 +70,10 @@ struct Browser {
     frames: FrameSink,
     research: Option<BrowserResearch>,
     worker: tokio::sync::OnceCell<mpsc::Sender<Job>>,
+    busy: Arc<tokio::sync::Semaphore>,
 }
 struct Job {
+    _permit: tokio::sync::OwnedSemaphorePermit,
     args: Value,
     cancel: CancellationToken,
     reply: oneshot::Sender<Result<(Value, Option<Vec<u8>>)>>,
@@ -149,13 +152,17 @@ impl Browser {
             .get_or_try_init(|| async { start(self.host.clone()) })
             .await?;
         let (reply, rx) = oneshot::channel();
-        let job_cancel = cancel.clone();
+        let permit = self.busy.clone().try_acquire_owned()
+            .map_err(|_| "browser_busy_timeout".to_owned())?;
+        let job_cancel = cancel.child_token();
+        let _cancel_job = job_cancel.clone().drop_guard();
         tokio::select! {
             biased;
             _ = cancel.cancelled() => return Err("cancelled".to_owned()),
             sent = tokio::time::timeout(
                 Duration::from_secs(10),
                 worker.send(Job {
+                    _permit: permit,
                     args,
                     cancel: job_cancel,
                     reply,

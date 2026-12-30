@@ -13,27 +13,27 @@ pub struct RunTools<'a> {
 impl RunTools<'_> {
     pub fn allows(&self, name: &str, permitted: impl Fn(&str) -> bool) -> bool {
         if self.audit {
-            return matches!(name, "core.audit.read" | "core.audit.submit");
+            return matches!(name, "ant3.audit.read" | "ant3.audit.submit");
         }
         match name {
-            "core.audit.read" | "core.audit.submit" => false,
-            "core.note.list" | "core.note.save" => {
+            "ant3.audit.read" | "ant3.audit.submit" => false,
+            "ant3.note.list" | "ant3.note.save" => {
                 self.board && !self.queen && !self.solo && permitted(name)
             }
-            "core.message.send" => !self.solo && !self.queen && permitted(name),
-            "core.board.claim" => false,
-            "core.delivery.submit" => self.board && self.root && permitted(name),
-            "core.board.split" => {
+            "ant3.message.send" => !self.solo && !self.queen && permitted(name),
+            "ant3.board.claim" => false,
+            "ant3.delivery.submit" => self.board && self.root && permitted(name),
+            "ant3.board.split" => {
                 self.board
                     && !self.solo
                     && !matches!(self.phase, "integrate" | "swarm")
                     && permitted(name)
             }
-            "core.swarm.manage" => {
+            "ant3.swarm.manage" => {
                 self.board && !self.solo && !self.queen && self.can_recruit && permitted(name)
             }
-            "core.board.progress" => self.board && permitted(name),
-            "core.board.list" | "core.board.result" | "core.trace.list" | "core.trace.add" => {
+            "ant3.board.progress" => self.board && permitted(name),
+            "ant3.board.list" | "ant3.board.result" | "ant3.trace.list" | "ant3.trace.add" => {
                 self.board && !self.solo && permitted(name)
             }
             _ => false,
@@ -44,12 +44,12 @@ impl RunTools<'_> {
 pub fn remote_allowed(name: &str) -> bool {
     matches!(
         name,
-        "core.note.list"
-            | "core.note.save"
-            | "core.board.list"
-            | "core.board.result"
-            | "core.trace.list"
-            | "core.trace.add"
-            | "core.board.progress"
+        "ant3.note.list"
+            | "ant3.note.save"
+            | "ant3.board.list"
+            | "ant3.board.result"
+            | "ant3.trace.list"
+            | "ant3.trace.add"
+            | "ant3.board.progress"
     )
 }

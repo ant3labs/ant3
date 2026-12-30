@@ -588,7 +588,7 @@ impl Action {
         {
             if page["error"].is_string() {
                 return Err(Error::new("peer_http_failure").explain(
-                    "A peer just received this HTTP failure. Try another source or set refresh for an independent retry.",
+                    "A recent read of this URL failed. Try another source or set refresh for an independent retry.",
                     json!({"error":page["error"],"status":page["details"]["status"],"observed_at":page["reused_at"]}),
                 ));
             }

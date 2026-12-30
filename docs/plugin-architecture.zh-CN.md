@@ -231,11 +231,11 @@ flowchart TB
 
 | 能力 | 工具名 | 语义 |
 | --- | --- | --- |
-| 任务板 | `core.board.list`、`core.board.claim`、`core.board.split`、`core.board.progress` | 认领可由宿主代办，按阶段控制拆分权限 |
-| 协作 | `core.swarm.manage`、`core.message.send` | 招募、报告覆盖、评估缺口、收敛、消息交接 |
-| 证据 | `core.note.save`、`core.note.list`、`core.trace.add`、`core.trace.list` | 版本化黑板、证据引用、痕迹写入与可见范围 |
-| 交付 | `core.delivery.submit`、`core.board.result` | 提交交付引用、读取结算后的完整结果 |
-| 审查 | `core.audit.read`、`core.audit.submit` | 读取冻结证据并提交审查结论，限审查执行使用 |
+| 任务板 | `ant3.board.list`、`ant3.board.claim`、`ant3.board.split`、`ant3.board.progress` | 认领可由宿主代办，按阶段控制拆分权限 |
+| 协作 | `ant3.swarm.manage`、`ant3.message.send` | 招募、报告覆盖、评估缺口、收敛、消息交接 |
+| 证据 | `ant3.note.save`、`ant3.note.list`、`ant3.trace.add`、`ant3.trace.list` | 版本化黑板、证据引用、痕迹写入与可见范围 |
+| 交付 | `ant3.delivery.submit`、`ant3.board.result` | 提交交付引用、读取结算后的完整结果 |
+| 审查 | `ant3.audit.read`、`ant3.audit.submit` | 读取冻结证据并提交审查结论，限审查执行使用 |
 
 **停用语义**　先停止新调度和招募，等待已派发执行收尾，或按用户决定取消。保存未完成工作的检查点，撤销协作工具和专属视图。普通会话、执行历史与已发布文件仍可访问。重新启用时校验数据和协议版本，对账后再恢复。停用不触发删表、数据降级或强制清除历史。
 

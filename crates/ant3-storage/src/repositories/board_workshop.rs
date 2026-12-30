@@ -245,7 +245,7 @@ pub fn workshop_events(
     start: i64,
     run: &str,
 ) -> PResult<Vec<(i64, String)>> {
-    let mut s=tx.prepare("SELECT seq,body FROM events WHERE subject=?1 AND kind='board.workshop' AND seq>?2 AND json_extract(body,'$.source_run_id')!=?3 ORDER BY seq DESC LIMIT 9")?;
+    let mut s=tx.prepare("SELECT seq,body FROM events WHERE subject=?1 AND kind='board.workshop' AND seq>?2 AND json_extract(body,'$.source_run_id')!=?3 ORDER BY seq ASC LIMIT 9")?;
     s.query_map(params![root, start, run], |row| {
         Ok((row.get(0)?, row.get(1)?))
     })?
@@ -1414,6 +1414,7 @@ impl crate::Database {
 }
 
 pub struct WorkshopChangeData {
+    pub cursor: i64,
     pub root: String,
     pub cycle: i64,
     pub changes: Vec<String>,
@@ -1440,8 +1441,12 @@ impl crate::Database {
             let mut remaining = 4096;
             let mut truncated = false;
             for (seq, body) in rows {
-                cursor = cursor.max(seq);
-                if changes.len() == 8 || body.len() > remaining {
+                if changes.len() == 8 || (body.len() > remaining && !changes.is_empty()) {
+                    truncated = true;
+                    break;
+                }
+                cursor = seq;
+                if body.len() > remaining {
                     truncated = true;
                     break;
                 }
@@ -1451,7 +1456,6 @@ impl crate::Database {
             if cursor == after {
                 return Ok(None);
             }
-            changes.reverse();
             let coverage = crate::repositories::coverage::view_rows(tx, &root, cycle)?;
             let gaps = gaps(tx, &root, cycle)?;
             let assists = crate::repositories::coverage::assist_rows(tx, &root, cycle)?;
@@ -1459,6 +1463,7 @@ impl crate::Database {
                 root,
                 cycle,
                 changes,
+                cursor,
                 truncated,
                 coverage,
                 gaps,

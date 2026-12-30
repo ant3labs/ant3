@@ -110,7 +110,7 @@ impl Evidence {
                 }
                 self.readable.insert(url);
             }
-            "core.swarm.manage" if out["coverage"].is_object() => self.assessed = true,
+            "ant3.swarm.manage" if out["coverage"].is_object() => self.assessed = true,
             "file.write" | "file.edit" | "workspace.file.write" if out["error"].is_null() => {
                 self.draft = true
             }
@@ -223,7 +223,7 @@ pub fn checkpoint(history: &[Turn], can_coordinate: bool) -> Option<Value> {
     let mut review = json!({"stage":stage,"check":check,"observed_in_this_run":evidence.summary()});
     if can_coordinate && !evidence.assessed && !evidence.draft {
         review["coordination"] = json!(
-            "For a multi-part goal use core.swarm.manage assess to track objectives and evidence. Delegate independent gaps only when useful within budget. Stay solo for coupled work."
+            "For a multi-part goal use ant3.swarm.manage assess to track objectives and evidence. Delegate independent gaps only when useful within budget. Stay solo for coupled work."
         );
     }
     Some(review)

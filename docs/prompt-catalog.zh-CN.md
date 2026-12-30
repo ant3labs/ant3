@@ -16,10 +16,10 @@
 
 | ID | 阶段 | 用途 | 数据边界 | 实现 |
 | --- | --- | --- | --- | --- |
-| `core.routing.select_preset.v1` | routing | 选择一个已授权的 Preset，覆盖完整交付物 | 拼接任务、附件元数据、Preset 目录和轨迹，均按不可信数据处理 | `plugins/orchestrators/ant3-core/src/prompts.rs` |
-| `core.execution.task_context.v1` | execution | 组合标题、指令、验收条件、历史结果和最新反馈 | 任务字段作为上下文，不授予额外权限 | `plugins/orchestrators/ant3-core/src/prompts.rs` |
-| `core.collaboration.board_protocol.v1` | collaboration | 共享工作坊的分工、证据和收敛协议 | 协议文本固定，任务和伙伴材料仍按不可信数据处理 | `plugins/orchestrators/ant3-core/src/prompts.rs` |
-| `core.collaboration.contribution_check.v1` | collaboration | 生成受限的独立只读核验任务 | 拼接工作区缺口描述，缺口内容按不可信数据处理 | `plugins/orchestrators/ant3-core/src/prompts.rs` |
+| `ant3.routing.select_preset.v1` | routing | 选择一个已授权的 Preset，覆盖完整交付物 | 拼接任务、附件元数据、Preset 目录和轨迹，均按不可信数据处理 | `plugins/orchestrators/ant3-core/src/prompts.rs` |
+| `ant3.execution.task_context.v1` | execution | 组合标题、指令、验收条件、历史结果和最新反馈 | 任务字段作为上下文，不授予额外权限 | `plugins/orchestrators/ant3-core/src/prompts.rs` |
+| `ant3.collaboration.board_protocol.v1` | collaboration | 共享工作坊的分工、证据和收敛协议 | 协议文本固定，任务和伙伴材料仍按不可信数据处理 | `plugins/orchestrators/ant3-core/src/prompts.rs` |
+| `ant3.collaboration.contribution_check.v1` | collaboration | 生成受限的独立只读核验任务 | 拼接工作区缺口描述，缺口内容按不可信数据处理 | `plugins/orchestrators/ant3-core/src/prompts.rs` |
 
 ## Native Worker 提示词
 
@@ -47,7 +47,7 @@
 | `worker.research.milestone.v1` / `worker.research.broad_scope.v1` | research | 约束研究证据交接和覆盖边界 | 不含用户数据 | `crates/ant3-worker/src/prompts.rs` |
 | `worker.collaboration.swarm.v1` / `worker.collaboration.shared_document.v1` | collaboration | 约束同伴协作和共享文档增量编辑 | 不含用户数据 | `crates/ant3-worker/src/prompts.rs` |
 
-`core.board.progress` 的调用语义由 `plugins/orchestrators/ant3-core/src/tools/board.rs` 中的工具说明统一表达。模型在发生实际发现、阶段成果、阻塞或需要协作时自主汇报，Worker 和任务续作提示不再要求开工前发送进度。
+`ant3.board.progress` 的调用语义由 `plugins/orchestrators/ant3-core/src/tools/board.rs` 中的工具说明统一表达。模型在发生实际发现、阶段成果、阻塞或需要协作时自主汇报，Worker 和任务续作提示不再要求开工前发送进度。
 
 ## Harness 提示词
 

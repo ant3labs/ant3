@@ -992,7 +992,7 @@ fn next_run(
                         ]);
                     }
                     let mut receipt = json!({"changed":data["output"]["changed"],"failed":failed});
-                    if span.name == "core.audit.submit" && !failed {
+                    if span.name == "ant3.audit.submit" && !failed {
                         receipt["verdict"] = data["call"]["arguments"]["status"].clone();
                     }
                     for key in [

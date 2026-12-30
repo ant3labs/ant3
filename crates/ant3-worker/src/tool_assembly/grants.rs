@@ -100,7 +100,28 @@ impl Tool for HarnessTool {
         cancel: CancellationToken,
         progress: &ToolProgress,
     ) -> Result<ToolOutput> {
-        let output = self.0.invoke_tool(context, arguments, cancel, progress).await?;
+        let browser = self.0.spec().name == "browser";
+        // Listing tabs only reads the browser state. Page observations can
+        // process pending navigation and must preserve uncertainty.
+        let lists_tabs = browser && arguments["action"] == "tabs";
+        let output = self.0.invoke_tool(context, arguments, cancel, progress).await.map_err(|error| {
+            if browser && matches!(error.code.as_str(), "browser_busy_timeout" | "public_https_url_required") {
+                let retry = if error.code == "browser_busy_timeout" {
+                    ToolRetry::SafeAfterRefresh
+                } else {
+                    ToolRetry::CorrectArguments
+                };
+                return error.before_execution(retry);
+            }
+            if lists_tabs && matches!(error.code.as_str(),
+                "browser_timeout_outcome_unknown" | "browser_stopped_outcome_unknown" | "browser_cancelled_outcome_unknown")
+            {
+                let mut failure = Error::new("browser_observation_interrupted");
+                failure.effect = Some(ant3_plugin_api::tool::ToolEffect::None);
+                return failure;
+            }
+            error
+        })?;
         // These checks run on the browser thread before any tab is changed.
         if self.0.spec().name == "browser"
             && let Some(code @ ("unknown_tab" | "tab_limit")) = output.content["error"].as_str()
@@ -181,6 +202,15 @@ impl Tool for ClaimedTool {
         let name = self.inner.spec().name;
         let mut args = args;
         if name == "web.read" {
+            if args.get("url").is_none() && args.get("link_ref").is_none()
+                && let Some(reference) = args["source_ref"].as_str()
+            {
+                let (url, _) = self.store.web_snapshot_reference(&self.run, reference, false)
+                    .map_err(|e| Error::new(e.1))?
+                    .ok_or_else(|| Error::new("invalid_source_reference")
+                        .before_execution(ToolRetry::CorrectArguments))?;
+                args["url"] = Value::String(url);
+            }
             ant3_search::web::resolve_link(&mut args, |reference| {
                 self.store.search_result_url(&self.run, reference).map_err(|e| Error::new(e.1))
             })?;

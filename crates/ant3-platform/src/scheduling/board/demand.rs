@@ -202,7 +202,7 @@ fn probe(
     for (seq, query, url, blocked, raw_links, has_text, tool) in
         store.database().demand_probe_observations(run, start)?
     {
-        if tool == "core.delivery.submit" {
+        if tool == "ant3.delivery.submit" {
             break;
         }
         if tool == "web.search"

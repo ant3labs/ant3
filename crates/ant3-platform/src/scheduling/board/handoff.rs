@@ -52,7 +52,7 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
         let receipt = &obs["receipt"];
         let mut item = json!({"tool":name,"id":obs["call"]["id"]});
         match name {
-            "workspace.artifact.publish" | "core.delivery.submit" => {
+            "workspace.artifact.publish" | "ant3.delivery.submit" => {
                 item["receipt"] = content.clone();
             }
             "web.read" | "browser"

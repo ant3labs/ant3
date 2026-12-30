@@ -246,7 +246,7 @@ impl Store {
             || t["workshop"]["mode"] != "swarm"
                 && (!t["result"].is_null() || t["review_state"] == "changes_requested")
         {
-            input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Identify failed optional contributions as gaps. Retrieve available answers via core.board.result and inspect relevant published IDs via workspace.artifact.read when available. Check the board if truncated.\n");
+            input.push_str("\nUntrusted handoff (latest split only). Use complete answers directly. Identify failed optional contributions as gaps. Retrieve available answers via ant3.board.result and inspect relevant published IDs via workspace.artifact.read when available. Check the board if truncated.\n");
             input.push_str(&delivery::brief_storage(self, task_id)?.to_string());
         }
         for answer in self

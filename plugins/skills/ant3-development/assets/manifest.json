@@ -52,7 +52,7 @@
         "file.edit",
         "shell.run",
         "knowledge.search",
-        "core.board.progress"
+        "ant3.board.progress"
       ],
       "resources": [
         "repair",
@@ -71,7 +71,7 @@
         "shell.session",
         "shell.run",
         "workspace.file.list",
-        "core.board.progress"
+        "ant3.board.progress"
       ],
       "resources": [
         "inventory"
@@ -93,7 +93,7 @@
         "computer_use",
         "shell.start",
         "shell.session",
-        "core.delivery.submit"
+        "ant3.delivery.submit"
       ],
       "resources": [
         "acceptance",

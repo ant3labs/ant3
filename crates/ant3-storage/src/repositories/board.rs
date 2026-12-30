@@ -763,7 +763,8 @@ pub fn peer_web_receipt(
         .query_row(
             "SELECT e.at,json_extract(e.body,'$.data.output.content')
              FROM board_members m JOIN events e ON e.subject=m.run_id
-             WHERE m.root_id=?1 AND m.run_id<>?2 AND e.kind='execution.tool_completed'
+             WHERE m.root_id=?1 AND e.kind='execution.tool_completed'
+               AND (m.run_id<>?2 OR json_extract(e.body,'$.data.receipt.outcome')='error')
                AND e.at>=?3 AND json_extract(e.body,'$.data.call.name')='web.read'
                AND json_extract(e.body,'$.data.call.arguments.url')=?4
                AND json_extract(e.body,'$.data.output.content.reused_at') IS NULL

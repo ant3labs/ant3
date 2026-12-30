@@ -194,7 +194,7 @@ impl RunToolAssembly<'_> {
                 }
             }
             for tool in core_tools {
-                let tool = if tool.spec().name == "core.message.send" {
+                let tool = if tool.spec().name == "ant3.message.send" {
                     guard(tool, false, false)
                 } else {
                     tool
@@ -259,10 +259,10 @@ impl RunToolAssembly<'_> {
                         && !policy.solo
                         && matches!(
                             name.as_str(),
-                            "core.board.list"
-                                | "core.board.result"
-                                | "core.board.split"
-                                | "core.swarm.manage"
+                            "ant3.board.list"
+                                | "ant3.board.result"
+                                | "ant3.board.split"
+                                | "ant3.swarm.manage"
                         )
             })
             .cloned()

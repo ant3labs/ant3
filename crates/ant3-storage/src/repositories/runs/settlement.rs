@@ -251,9 +251,9 @@ fn legacy_core_rejection(item: &Value) -> bool {
         && output["content"]["error"].as_str() == code
         && matches!(
             (item["call"]["name"].as_str(), code),
-            (Some("core.swarm.manage"), Some("invalid_arguments"))
-                | (Some("core.note.save"), Some("invalid_board_note"))
-                | (Some("core.audit.submit"), Some("audit_run_not_authorized"))
+            (Some("ant3.swarm.manage"), Some("invalid_arguments"))
+                | (Some("ant3.note.save"), Some("invalid_board_note"))
+                | (Some("ant3.audit.submit"), Some("audit_run_not_authorized"))
         )
 }
 

@@ -390,7 +390,7 @@ impl Store {
             .into_iter()
             .map(|body| serde_json::from_str::<Value>(&body))
             .collect::<Result<Vec<_>, _>>()?;
-        let cursor = after.max(data.cycle);
+        let cursor = data.cursor;
         let mut delta = json!({
             "workshop_cursor": cursor,
             "untrusted_peer_changes": changes,
@@ -417,7 +417,7 @@ impl Store {
                     json!(pending.iter().take(6).collect::<Vec<_>>());
                 delta["review_before_publish"] = true.into();
                 delta["next_action"] = json!(
-                    "Review these contributions now. Read missing detail with core.board.result. Reuse supported findings, check only conflicts and gaps, then use core.swarm.manage assess with the exact keys and supporting evidence or limits before delivery."
+                    "Review these contributions now. Read missing detail with ant3.board.result. Reuse supported findings, check only conflicts and gaps, then use ant3.swarm.manage assess with the exact keys and supporting evidence or limits before delivery."
                 );
             }
         }

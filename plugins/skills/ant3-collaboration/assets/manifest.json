@@ -24,16 +24,16 @@
   "workflows": {
     "collaboration": {
       "initial_tools": [
-        "core.board.list",
-        "core.swarm.manage",
-        "core.board.split",
-        "core.note.list",
-        "core.note.save",
-        "core.board.progress"
+        "ant3.board.list",
+        "ant3.swarm.manage",
+        "ant3.board.split",
+        "ant3.note.list",
+        "ant3.note.save",
+        "ant3.board.progress"
       ],
       "related_tools": [
-        "core.board.result",
-        "core.delivery.submit",
+        "ant3.board.result",
+        "ant3.delivery.submit",
         "workspace.artifact.list",
         "workspace.artifact.read"
       ],
@@ -43,8 +43,8 @@
     },
     "review": {
       "initial_tools": [
-        "core.audit.read",
-        "core.audit.submit"
+        "ant3.audit.read",
+        "ant3.audit.submit"
       ],
       "related_tools": [
         "file.read",

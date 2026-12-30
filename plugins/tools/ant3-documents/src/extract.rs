@@ -79,6 +79,12 @@ pub fn extract_entry(
         if entry.is_some() {
             return Err(Error::new("invalid_arguments"));
         }
+        if !data.starts_with(b"%PDF-") {
+            return Err(Error::new("document_format_mismatch").explain(
+                "The file has a PDF extension but its contents do not have a PDF header. Verify the original download.",
+                serde_json::json!({"expected":"pdf"}),
+            ));
+        }
         let text = std::panic::catch_unwind(|| pdf_extract::extract_text_from_mem(data))
             .ok()
             .and_then(|result| result.ok())

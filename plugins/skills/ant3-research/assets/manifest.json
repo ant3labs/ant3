@@ -31,9 +31,9 @@
       ],
       "related_tools": [
         "document.read",
-        "core.note.save",
-        "core.note.list",
-        "core.board.progress"
+        "ant3.note.save",
+        "ant3.note.list",
+        "ant3.board.progress"
       ],
       "resources": [
         "evidence"

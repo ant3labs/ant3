@@ -757,7 +757,7 @@ impl Store {
                 .is_some_and(|v| !crate::colony_knowledge::valid(v))
             || verdict.get("source_review").is_some_and(|v| {
                 v.as_str()
-                    .is_none_or(|s| s.trim().is_empty() || s.len() > 2048)
+                    .is_none_or(|s| s.trim().is_empty() || s.chars().count() > 2048)
             })
             || verdict.get("objectives").is_some_and(|value| {
                 value.as_array().is_none_or(|items| {

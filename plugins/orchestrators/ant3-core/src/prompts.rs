@@ -15,7 +15,7 @@ pub struct Spec {
 }
 
 pub const ROUTING: Spec = Spec {
-    id: "core.routing.select_preset.v1",
+    id: "ant3.routing.select_preset.v1",
     purpose: "Select one authorized preset for the complete task",
     stage: "routing",
     contains_task_data: true,
@@ -23,7 +23,7 @@ pub const ROUTING: Spec = Spec {
 };
 
 pub const TASK_EXECUTION: Spec = Spec {
-    id: "core.execution.task_context.v1",
+    id: "ant3.execution.task_context.v1",
     purpose: "Present a bounded task, acceptance criteria and rework context",
     stage: "execution",
     contains_task_data: true,
@@ -31,7 +31,7 @@ pub const TASK_EXECUTION: Spec = Spec {
 };
 
 pub const BOARD_PROTOCOL: Spec = Spec {
-    id: "core.collaboration.board_protocol.v1",
+    id: "ant3.collaboration.board_protocol.v1",
     purpose: "Coordinate shared-workshop ownership, evidence and convergence",
     stage: "collaboration",
     contains_task_data: false,
@@ -39,7 +39,7 @@ pub const BOARD_PROTOCOL: Spec = Spec {
 };
 
 pub const CONTRIBUTION_CHECK: Spec = Spec {
-    id: "core.collaboration.contribution_check.v1",
+    id: "ant3.collaboration.contribution_check.v1",
     purpose: "Create a bounded independent read-only verification task",
     stage: "collaboration",
     contains_task_data: true,

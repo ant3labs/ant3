@@ -75,6 +75,14 @@ pub(crate) fn tool_feedback(observation: &ant3_plugin_api::tool::Observation, in
 pub(crate) fn wire_tool_name(name: &str) -> String {
     // Dotted canonical names have a readable protocol representation. The
     // ant3- prefix is reserved and hyphens separate the original components.
+    if let Some(suffix) = name.strip_prefix("ant3.")
+        && suffix.len() <= 59
+        && suffix.split('.').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        })
+    {
+        return format!("ant3-{}", suffix.replace('.', "-"));
+    }
     if name.contains('.')
         && name.len() <= 59
         && name.split('.').all(|part| {
