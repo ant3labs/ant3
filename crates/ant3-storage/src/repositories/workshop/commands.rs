@@ -13,7 +13,7 @@ impl Database {
         body: &str,
         created_at: i64,
     ) -> PResult<CommandOwner> {
-        self.transaction(|tx| {
+        self.immediate_transaction(|tx| {
             tx.execute(
                 "INSERT OR IGNORE INTO workshop_commands(workshop,key,fingerprint,owner,body,created_at)
                  VALUES(?,?,?,?,?,?)",

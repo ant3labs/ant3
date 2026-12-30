@@ -30,7 +30,7 @@ pub trait FilesystemHost: WorkspaceAccess {
     fn timestamp(&self, time: std::time::SystemTime) -> Option<i64>;
     fn read_file(&self, path: &Path) -> Result<String>;
     fn read_publication(&self, path: &Path) -> Result<Vec<u8>>;
-    fn commit_guard(&self, path: &Path) -> Box<dyn Send>;
+    fn commit_guard(&self, path: &Path, cancel: &CancellationToken) -> Result<Box<dyn Send>>;
     fn start_change(
         &self,
         run: &str,

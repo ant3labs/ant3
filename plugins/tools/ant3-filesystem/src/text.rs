@@ -537,7 +537,7 @@ pub fn run(
         .map_err(io)?;
     let mut commit = || -> Result<()> {
         file.write_all(text.as_bytes()).map_err(io)?;
-        let _guard = host.commit_guard(&path);
+        let _guard = host.commit_guard(&path, &cancel)?;
         if let Some(original) = &before
             && read().as_ref().ok() != Some(original)
         {

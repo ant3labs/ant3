@@ -35,9 +35,26 @@ impl ant3_filesystem::FilesystemHost for ToolHost {
     fn read_publication(&self, path: &Path) -> Result<Vec<u8>> {
         crate::workspaces::read_publication(path).map_err(error)
     }
-    fn commit_guard(&self, path: &Path) -> Box<dyn Send> {
+    fn commit_guard(&self, path: &Path, cancel: &CancellationToken) -> Result<Box<dyn Send>> {
         use ant3_plugin_host::{WriteGuard, WriteKey};
-        Box::new(WriteGuard::wait(WriteKey::TextCommit(path.to_owned())))
+        let guard = WriteGuard::wait_bounded(
+            WriteKey::TextCommit(path.to_owned()),
+            std::time::Duration::from_secs(15),
+            || cancel.is_cancelled(),
+        )
+        .map_err(|code| {
+            if code == "cancelled" {
+                Error::new("cancelled")
+            } else {
+                Error::new("workspace_busy")
+                    .before_execution(ToolRetry::SafeAfterRefresh)
+                    .explain(
+                        "Another operation is writing this workspace. Wait briefly, then retry.",
+                        json!({"path": path}),
+                    )
+            }
+        })?;
+        Ok(Box::new(guard))
     }
     fn start_change(
         &self,

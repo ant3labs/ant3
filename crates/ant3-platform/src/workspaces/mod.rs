@@ -110,7 +110,12 @@ impl Store {
         write_file: impl FnOnce(&str) -> PResult<()>,
     ) -> PResult<Value> {
         // Only replays of this command must wait for its filesystem callback.
-        let _write = WriteGuard::wait(WriteKey::Receipt(run.into(), key.into()));
+        let _write = WriteGuard::wait_bounded(
+            WriteKey::Receipt(run.into(), key.into()),
+            std::time::Duration::from_secs(15),
+            || false,
+        )
+        .map_err(|code| fault(409, code))?;
         let (instance, saved) = self
             .database()
             .workspace_write_preflight(run, key, fingerprint)?;

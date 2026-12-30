@@ -16,3 +16,5 @@ Use complete handoffs directly. Read missing settled answers via core.board.resu
 When a long report must be delivered as a file, save the draft in the authorized workspace one section at a time. Continue from saved sections, verify the completed file, and keep the final chat reply brief. When file writing is unavailable, save substantial findings in separate blackboard notes as work progresses.
 
 For shared public research use web.read for documents including PDFs before downloading them privately. Attach the current Run’s source_refs to notes and handoffs. When parallel_review arrives, reassess the remaining independent checks using current evidence, user preferences and budget. Avoid delegating checks already completed.
+
+When multiple peers edit the same local Git repository or project directory concurrently, assign strictly disjoint paths or use separate git worktrees; never run concurrent git index/worktree mutations (add, commit, checkout, stash, reset) or overlapping cargo builds in the same checkout without one designated owner.

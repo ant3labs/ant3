@@ -32,7 +32,12 @@ fn desktop_schema() -> &'static str {
 }
 
 #[derive(Clone)]
-pub struct Database(Arc<Mutex<Connection>>, Arc<Mutex<Option<PathBuf>>>);
+pub struct Database {
+    writer: Arc<Mutex<Connection>>,
+    readers: Arc<Vec<Mutex<Connection>>>,
+    reader_cursor: Arc<std::sync::atomic::AtomicUsize>,
+    workspace_root: Arc<Mutex<Option<PathBuf>>>,
+}
 impl Database {
     pub fn queue_direct_run(
         &self,
@@ -64,10 +69,28 @@ impl Database {
         repositories::sources::backfill_index(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
-        Ok(Self(
-            Arc::new(Mutex::new(connection)),
-            Arc::new(Mutex::new(None)),
-        ))
+        // Open a bounded pool of read-only WAL connections so concurrent reads (UI polling,
+        // activity history, scheduler scans) never contend on the single writer mutex.
+        let mut readers = Vec::new();
+        if path != Path::new(":memory:") {
+            for _ in 0..4 {
+                if let Ok(reader) = Connection::open_with_flags(
+                    path,
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
+                        | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                ) {
+                    let _ = reader.busy_timeout(std::time::Duration::from_secs(5));
+                    let _ = reader.pragma_update(None, "query_only", true);
+                    readers.push(Mutex::new(reader));
+                }
+            }
+        }
+        Ok(Self {
+            writer: Arc::new(Mutex::new(connection)),
+            readers: Arc::new(readers),
+            reader_cursor: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+            workspace_root: Arc::new(Mutex::new(None)),
+        })
     }
     pub fn set_workspace_root(&self, root: &Path) -> PResult<()> {
         std::fs::create_dir_all(root).map_err(|_| fault(500, "workspace_root_unavailable"))?;
@@ -75,39 +98,48 @@ impl Database {
             .canonicalize()
             .map_err(|_| fault(500, "workspace_root_unavailable"))?;
         *self
-            .1
+            .workspace_root
             .lock()
             .map_err(|_| fault(500, "storage_lock_poisoned"))? = Some(root);
         Ok(())
     }
     pub fn workspace_root(&self) -> PResult<PathBuf> {
-        self.1
+        self.workspace_root
             .lock()
             .map_err(|_| fault(500, "storage_lock_poisoned"))?
             .clone()
             .ok_or_else(|| fault(409, "workspace_not_configured"))
     }
     pub(crate) fn lock(&self) -> PResult<MutexGuard<'_, Connection>> {
-        self.0
+        self.writer
+            .lock()
+            .map_err(|_| fault(500, "storage_lock_poisoned"))
+    }
+    fn lock_reader(&self) -> PResult<MutexGuard<'_, Connection>> {
+        if self.readers.is_empty() {
+            return self.lock();
+        }
+        let index = self
+            .reader_cursor
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            % self.readers.len();
+        self.readers[index]
             .lock()
             .map_err(|_| fault(500, "storage_lock_poisoned"))
     }
     pub(crate) fn transaction<T>(&self, f: impl FnOnce(&Transaction<'_>) -> PResult<T>) -> PResult<T> {
-        self.transaction_with_behavior(TransactionBehavior::Deferred, f)
+        let mut connection = self.lock_reader()?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let value = f(&tx)?;
+        tx.commit()?;
+        Ok(value)
     }
     pub(crate) fn immediate_transaction<T>(
         &self,
         f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
     ) -> PResult<T> {
-        self.transaction_with_behavior(TransactionBehavior::Immediate, f)
-    }
-    fn transaction_with_behavior<T>(
-        &self,
-        behavior: TransactionBehavior,
-        f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
-    ) -> PResult<T> {
         let mut connection = self.lock()?;
-        let tx = connection.transaction_with_behavior(behavior)?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let value = f(&tx)?;
         tx.commit()?;
         Ok(value)

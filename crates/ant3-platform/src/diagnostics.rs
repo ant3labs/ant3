@@ -64,7 +64,15 @@ impl Store {
         // database snapshot and workspace tree are captured together.
         let _workspace_lock = workspace
             .as_ref()
-            .map(|root| ant3_plugin_host::WriteGuard::wait_workspace(root.clone()));
+            .map(|root| {
+                ant3_plugin_host::WriteGuard::wait_workspace_bounded(
+                    root.clone(),
+                    std::time::Duration::from_secs(30),
+                    || false,
+                )
+                .map_err(|code| fault(409, code))
+            })
+            .transpose()?;
         let mut result = database.backup_to(&destination)?;
         let bundle = match ant3_storage::repositories::backup::write_workspace_snapshot(
             &destination,

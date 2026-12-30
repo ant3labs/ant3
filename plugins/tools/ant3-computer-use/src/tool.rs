@@ -40,10 +40,15 @@ impl Desktop {
         let name = args["action"]
             .as_str()
             .ok_or_else(|| "missing_action".to_owned())?;
-        let mut guard = self.driver.lock().await;
         if cancel.is_cancelled() {
             return Err("cancelled".to_owned());
         }
+        let mut guard = tokio::select! {
+            _ = cancel.cancelled() => return Err("cancelled".to_owned()),
+            locked = tokio::time::timeout(std::time::Duration::from_secs(15), self.driver.lock()) => {
+                locked.map_err(|_| "computer_busy".to_owned())?
+            }
+        };
         let err = |e: crate::Error| e.0.to_owned();
         if name == "permissions" {
             let status = crate::native::current_mac_os_permission_status();
@@ -86,7 +91,12 @@ impl Desktop {
                 changed: false,
             });
         }
-        let observed = driver.execute(request).await.map_err(err)?;
+        let observed = tokio::select! {
+            _ = cancel.cancelled() => return Err("cancelled".to_owned()),
+            result = tokio::time::timeout(std::time::Duration::from_secs(30), driver.execute(request)) => {
+                result.map_err(|_| "computer_action_timeout".to_owned())?.map_err(err)?
+            }
+        };
         let mut content = json!({"text":observed.text,"data":observed.data,"failed":observed.failed,"error_code":observed.error_code});
         if let Some(image) = observed.images.into_iter().next() {
             (self.frames)(&mut content, image.mime_type, image.data_base64)
