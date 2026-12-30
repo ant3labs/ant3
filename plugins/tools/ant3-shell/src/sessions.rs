@@ -349,12 +349,21 @@ impl Tool for SessionTool {
                 }
                 let directory = self.host.workdir(&args)?;
                 let command = string("command")?;
-                let changes = self.host.track_command(&self.run, &self.root).await?;
+                let background = args["background"] == true;
+                // Background sessions stay alive across subsequent tool calls; holding the exclusive
+                // workspace lock inside a parked session deadlocks the same or sibling runs.
+                let changes = if !background && directory.is_none() {
+                    self.host
+                        .track_command(&self.run, &self.root, cancel.clone())
+                        .await?
+                } else {
+                    None
+                };
                 let process = Process::launch(
                     &self.root,
                     directory,
                     command,
-                    args["background"] == true,
+                    background,
                     changes,
                 )?;
                 progress.command_spawned();

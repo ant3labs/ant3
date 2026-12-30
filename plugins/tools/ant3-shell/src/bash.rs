@@ -232,10 +232,13 @@ impl Tool for Bash {
             .as_ref()
             .or(self.shell_cwd.as_ref())
             .unwrap_or(&self.workspace);
-        let changes = self
-            .host
-            .track_command(&context.event_id, &self.workspace)
-            .await?;
+        let changes = if cwd == self.workspace.as_path() {
+            self.host
+                .track_command(&context.event_id, &self.workspace, cancel.clone())
+                .await?
+        } else {
+            None
+        };
         if let Some(change) = &changes {
             change.set_temp(&mut command);
         }

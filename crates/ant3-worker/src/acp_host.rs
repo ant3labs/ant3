@@ -120,6 +120,7 @@ impl AcpWorkspaceProvider for WorkspaceHost {
             &self.store,
             delivery,
             &self.workspace,
+            ant3::CancellationToken::new(),
         )
         .await
         .map(|change| change.map(|change| Box::new(Change(change)) as Box<dyn AcpWorkspaceChange>))

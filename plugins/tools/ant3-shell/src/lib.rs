@@ -30,6 +30,7 @@ pub trait ShellHost: WorkspaceAccess {
         &self,
         delivery: &str,
         root: &Path,
+        cancel: CancellationToken,
     ) -> Result<Option<Box<dyn CommandChange>>>;
 }
 

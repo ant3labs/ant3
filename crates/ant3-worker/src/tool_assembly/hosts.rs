@@ -80,9 +80,10 @@ impl ant3_shell::ShellHost for ToolHost {
         &self,
         delivery: &str,
         root: &Path,
+        cancel: CancellationToken,
     ) -> Result<Option<Box<dyn ant3_shell::CommandChange>>> {
         Ok(
-            crate::workspaces::changes::CommandChange::start(&self.store, delivery, root)
+            crate::workspaces::changes::CommandChange::start(&self.store, delivery, root, cancel)
                 .await?
                 .map(|change| Box::new(change) as Box<dyn ant3_shell::CommandChange>),
         )

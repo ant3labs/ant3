@@ -217,7 +217,12 @@ pub(crate) struct CommandChange {
     before: Option<Snapshot>,
 }
 impl CommandChange {
-    pub async fn start(store: &Host, delivery: &str, root: &Path) -> ant3::Result<Option<Self>> {
+    pub async fn start(
+        store: &Host,
+        delivery: &str,
+        root: &Path,
+        cancel: ant3::CancellationToken,
+    ) -> ant3::Result<Option<Self>> {
         if store.workspace_root().as_deref().ok() != Some(root) {
             return Ok(None);
         }
@@ -227,9 +232,20 @@ impl CommandChange {
             resolved(root, &temporary_path(store, &instance).map_err(error)?).map_err(error)?;
         fs::create_dir_all(&temporary).map_err(io).map_err(error)?;
         let lock_root = root.to_owned();
-        let lock = tokio::task::spawn_blocking(move || WriteGuard::wait_workspace(lock_root))
-            .await
-            .map_err(|_| error(fault(500, "workspace_lock_unavailable")))?;
+        let cancel_for_lock = cancel.clone();
+        let lock = tokio::task::spawn_blocking(move || {
+            WriteGuard::wait_workspace_bounded(
+                lock_root,
+                std::time::Duration::from_secs(15),
+                || cancel_for_lock.is_cancelled(),
+            )
+        })
+        .await
+        .map_err(|_| error(fault(500, "workspace_lock_unavailable")))?
+        .map_err(|code| {
+            let status = if code == "cancelled" { 499 } else { 409 };
+            error(fault(status, code))
+        })?;
         let capture = CaptureGuard::start(root);
         let root = root.to_owned();
         let scan_root = root.clone();

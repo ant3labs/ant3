@@ -55,6 +55,35 @@ impl WriteGuard {
         Self::wait(WriteKey::Workspace(root))
     }
 
+    pub fn wait_workspace_bounded(
+        root: PathBuf,
+        timeout: std::time::Duration,
+        is_cancelled: impl Fn() -> bool,
+    ) -> Result<Self, &'static str> {
+        let key = WriteKey::Workspace(root);
+        let deadline = std::time::Instant::now() + timeout;
+        let mut active = ACTIVE.lock().unwrap_or_else(|error| error.into_inner());
+        while key.blocked_by(&active) {
+            if is_cancelled() {
+                return Err("cancelled");
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return Err("workspace_busy");
+            }
+            let step = (deadline - now).min(std::time::Duration::from_millis(100));
+            let (guard, _) = RELEASED
+                .wait_timeout(active, step)
+                .unwrap_or_else(|error| error.into_inner());
+            active = guard;
+        }
+        if is_cancelled() {
+            return Err("cancelled");
+        }
+        active.insert(key.clone());
+        Ok(Self(key))
+    }
+
     pub fn try_file(path: PathBuf) -> Result<Self, &'static str> {
         let key = WriteKey::File(path);
         let mut active = ACTIVE.lock().unwrap_or_else(|error| error.into_inner());
