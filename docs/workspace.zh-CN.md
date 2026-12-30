@@ -20,7 +20,7 @@
 | `ant3-search` | web.search、搜索供应商、来源与引用；向 Browser 提供 web.read 能力实现 | plugin-api、filesystem、documents、obscura-dom |
 | `ant3-media`、`ant3-image`、`ant3-analysis` | 媒体、图像、分析 | plugin-api、documents |
 | `ant3-workspace` | 工作区和交付工具 | plugin-api |
-| `ant3-session`、`ant3-automation` | 会话交互与自动化工具 | plugin-api |
+| `ant3-automation` | 自动化工具（日程与自定义技能） | plugin-api |
 | `ant3-acp` | 外部 ACP Harness 后端 | plugin-api、mcp |
 | `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、storage、models、plugin-api、plugin-host、mcp、acp、工具和技能插件、knowledge、memory |
 | `ant3-telemetry`（目录 `plugins/observers/ant3-telemetry`） | 遥测事件导出观察器 | storage、plugin-api |

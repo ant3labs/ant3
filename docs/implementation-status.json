@@ -270,7 +270,6 @@
       "plugins/tools/ant3-media/src/lib.rs",
       "plugins/tools/ant3-image/src/lib.rs",
       "plugins/tools/ant3-analysis/src/lib.rs",
-      "plugins/tools/ant3-session/src/lib.rs",
     "plugins/tools/ant3-automation/src/lib.rs",
     "plugins/tools/ant3-automation/src/schedule.rs",
     "plugins/tools/ant3-automation/src/runtime.rs",

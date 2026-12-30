@@ -884,10 +884,13 @@ fn next_run(
                 if let Some(id) = call["id"].as_str() {
                     attributes.push(KeyValue::new("ant3.tool.call_id", id.to_owned()));
                 }
-                if name == "skill_load"
-                    && let Some(skill) = args["name"].as_str()
-                {
-                    attributes.push(KeyValue::new("ant3.skill.name", skill.to_owned()));
+                if name == "skill_load" {
+                    if let Some(skill) = args["name"].as_str() {
+                        attributes.push(KeyValue::new("ant3.skill.name", skill.to_owned()));
+                    }
+                    if let Some(resource) = args["resource"].as_str() {
+                        attributes.push(KeyValue::new("ant3.skill.resource", resource.to_owned()));
+                    }
                 }
                 pending.insert(
                     format!("tool:{}", call["id"]),
@@ -947,6 +950,8 @@ fn next_run(
                             outcome
                         } else if result["already_loaded"] == true {
                             "reused"
+                        } else if result["resource"].is_string() && result["text"].is_string() {
+                            "resource_read"
                         } else if result["instructions"].is_string() {
                             "loaded"
                         } else {

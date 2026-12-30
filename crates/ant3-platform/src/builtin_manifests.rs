@@ -94,10 +94,6 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../../plugins/tools/ant3-search/plugin.json"),
     ),
     (
-        "ant3-session",
-        include_str!("../../../plugins/tools/ant3-session/plugin.json"),
-    ),
-    (
         "ant3-shell",
         include_str!("../../../plugins/tools/ant3-shell/plugin.json"),
     ),

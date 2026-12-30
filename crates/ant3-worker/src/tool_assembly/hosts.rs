@@ -153,8 +153,8 @@ impl ant3_search::WebHost for ToolHost {
     }
 }
 
-impl ant3_session::SessionHost for ToolHost {
-    fn record_plan(&self, steps: &[Value]) -> Result<()> {
+impl ToolHost {
+    pub(super) fn record_plan(&self, steps: &[Value]) -> Result<()> {
         self.store
             .record("execution.plan_updated", &self.run, json!({"steps":steps}))
             .map_err(error)

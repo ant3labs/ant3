@@ -372,7 +372,6 @@ name = "ant3-harness"
 version = "0.2.7"
 dependencies = [
  "ant3-plugin-api",
- "ant3-session",
  "async-trait",
  "serde",
  "serde_json",
@@ -558,17 +557,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ant3-session"
-version = "0.1.0"
-dependencies = [
- "ant3-plugin-api",
- "async-trait",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "ant3-shell"
 version = "0.1.0"
 dependencies = [
@@ -685,7 +673,6 @@ dependencies = [
  "ant3-plugin-api",
  "ant3-plugin-host",
  "ant3-search",
- "ant3-session",
  "ant3-shell",
  "ant3-skill-automation",
  "ant3-skill-collaboration",

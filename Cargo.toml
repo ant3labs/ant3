@@ -13,7 +13,6 @@ members = [
     "plugins/tools/ant3-media",
     "plugins/tools/ant3-image",
     "plugins/tools/ant3-analysis",
-    "plugins/tools/ant3-session",
     "plugins/tools/ant3-automation",
     "plugins/tools/ant3-snippets",
     "plugins/skills/ant3-research",

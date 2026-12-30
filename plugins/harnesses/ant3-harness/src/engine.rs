@@ -11,8 +11,6 @@ use std::{
     time::Instant,
 };
 
-const ASK_TOOL: &str = "session.ask_user";
-const WAIT_TOOL: &str = "session.wait";
 
 fn dispatch_effect_policy(
     registry: &Registry,
@@ -392,18 +390,8 @@ impl Ant {
                 mutates: false,
             });
         }
-        let wait_tool = self
-            .registry
-            .tools
-            .get(WAIT_TOOL)
-            .cloned()
-            .unwrap_or_else(|| ant3_session::control_tool(WAIT_TOOL));
-        let ask_tool = self
-            .registry
-            .tools
-            .get(ASK_TOOL)
-            .cloned()
-            .unwrap_or_else(|| ant3_session::control_tool(ASK_TOOL));
+        let wait_tool = crate::control::control_tool(WAIT_TOOL);
+        let ask_tool = crate::control::control_tool(ASK_TOOL);
         if self.timer_wait {
             if available_tools.iter().any(|tool| tool.name == WAIT_TOOL) {
                 return Err(Error::new("reserved_tool_name"));
@@ -570,7 +558,7 @@ impl Ant {
                 for skill in catalog {
                     instructions.push_str(&format!("\n{}: {}", skill.name, skill.description));
                 }
-                tools.push(ToolSpec { name:"skill_load".into(),description:crate::prompts::SKILL_LOAD_DESCRIPTION.text.into(),parameters:json!({"type":"object","properties":{"name":{"type":"string","enum":task.skills}},"required":["name"],"additionalProperties":false}),mutates:false });
+                tools.push(ToolSpec { name:"skill_load".into(),description:crate::prompts::SKILL_LOAD_DESCRIPTION.text.into(),parameters:json!({"type":"object","properties":{"name":{"type":"string","enum":task.skills},"resource":{"type":"string","minLength":1,"description":"Optional reference resource ID declared by this skill."}},"required":["name"],"additionalProperties":false}),mutates:false });
             }
             if !self.task_context.is_empty() {
                 instructions.push_str("\n\n");
@@ -1194,7 +1182,10 @@ impl Ant {
                             } else { None };
                             let content = match &question {
                                 Some(question) => json!({"state":"waiting_for_user","question":question}),
-                                None => json!({"error":"invalid_arguments","message":"Call session.ask_user alone with a valid question after completing any required tool."}),
+                                None => {
+                                    rejection = Some(ToolRetry::CorrectArguments);
+                                    json!({"error":"invalid_arguments","message":"Call session.ask_user alone with a valid question after completing any required tool."})
+                                }
                             };
                             report.question = question;
                             ToolOutput { content, changed: false }
@@ -1210,16 +1201,54 @@ impl Ant {
                             } else { None };
                             let content = match &wait {
                                 Some(timer) => json!({"state":"waiting","wake_at_ms":timer.wake_at_ms,"reason":timer.reason}),
-                                None => json!({"error":"invalid_arguments","message":"Call session.wait alone with valid arguments after completing any required tool."}),
+                                None => {
+                                    rejection = Some(ToolRetry::CorrectArguments);
+                                    json!({"error":"invalid_arguments","message":"Call session.wait alone with valid arguments after completing any required tool."})
+                                }
                             };
                             report.wait = wait;
                             ToolOutput { content, changed: false }
                         } else if progressive && call.name == "tool_load" {
                             Self::load_tools(&available_tools, &mut tools, &call.arguments)
                         } else if call.name == "skill_load" && !task.skills.is_empty() {
-                            let name=call.arguments.get("name").and_then(Value::as_str).unwrap_or("");
-                            if !call.arguments.as_object().is_some_and(|object| object.len() == 1) || !task.skills.iter().any(|allowed| allowed==name) {
+                            let object = call.arguments.as_object();
+                            let valid_keys = object.is_some_and(|object| {
+                                object.keys().all(|key| matches!(key.as_str(), "name" | "resource"))
+                            });
+                            let name = object.and_then(|object| object.get("name")).and_then(Value::as_str).unwrap_or("");
+                            let resource = match object.and_then(|object| object.get("resource")) {
+                                None => Ok(None),
+                                Some(value) => value
+                                    .as_str()
+                                    .filter(|id| !id.trim().is_empty())
+                                    .map(Some)
+                                    .ok_or(()),
+                            };
+                            if !valid_keys || resource.is_err() {
+                                rejection = Some(ToolRetry::CorrectArguments);
+                                ToolOutput{content:json!({"error":"invalid_arguments","message":"Pass {\"name\":\"exact_skill_name\"} or {\"name\":\"exact_skill_name\",\"resource\":\"resource_id\"}.","available":task.skills}),changed:false}
+                            } else if !task.skills.iter().any(|allowed| allowed == name) {
+                                rejection = Some(ToolRetry::CorrectArguments);
                                 ToolOutput{content:json!({"error":"unknown_skill","message":"Pass {\"name\":\"exact_skill_name\"} using one skill from the name enum.","available":task.skills}),changed:false}
+                            } else if let Ok(Some(resource_id)) = resource {
+                                let provider = self.registry.skills.get(name).ok_or_else(|| Error::new("unknown_skill"))?;
+                                let allowed_resources = provider.resource_ids();
+                                if !allowed_resources.iter().any(|id| id == resource_id) {
+                                    rejection = Some(ToolRetry::CorrectArguments);
+                                    ToolOutput{content:json!({"error":"unknown_capability_resource","message":"Pass a resource ID declared by this skill.","name":name,"resource":resource_id,"available_resources":allowed_resources}),changed:false}
+                                } else {
+                                    let text = tokio::select!{biased;
+                                        _=cancel.cancelled()=>return Err(Error::new("cancelled")),
+                                        r=tokio::time::timeout(self.remaining(start)?, provider.load_resource(resource_id, cancel.clone()))=>r.map_err(|_|Error::new("timeout"))?
+                                    };
+                                    match text {
+                                        Ok(text) => ToolOutput{content:json!({"name":name,"resource":resource_id,"text":text}),changed:false},
+                                        Err(error) => {
+                                            rejection = Some(ToolRetry::DoNotRetry);
+                                            ToolReceipt::error_output(&error, false)
+                                        }
+                                    }
+                                }
                             } else {
                                 let provider=self.registry.skills.get(name).ok_or_else(||Error::new("unknown_skill"))?;
                                 let initial = provider.initial_tools();
@@ -1279,7 +1308,7 @@ impl Ant {
                     }
                     let contract_error = output.content.get("error").and_then(Value::as_str)
                         .is_some_and(|code| matches!(code.split(':').next().unwrap_or(code).trim(),
-                            "invalid_arguments" | "tool_not_allowed" | "unknown_skill"));
+                            "invalid_arguments" | "tool_not_allowed" | "unknown_skill" | "unknown_capability_resource"));
                     let redundant_load = matches!(call.name.as_str(), "skill_load" | "tool_load")
                         && output.content.get("already_loaded").and_then(Value::as_bool) == Some(true);
                     if !output.changed && (contract_error || redundant_load || read_failed) {

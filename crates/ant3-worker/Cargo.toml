@@ -20,7 +20,6 @@ ant3-documents = { path = "../../plugins/tools/ant3-documents" }
 ant3-media = { path = "../../plugins/tools/ant3-media" }
 ant3-image = { path = "../../plugins/tools/ant3-image" }
 ant3-analysis = { path = "../../plugins/tools/ant3-analysis" }
-ant3-session = { path = "../../plugins/tools/ant3-session" }
 ant3-automation = { path = "../../plugins/tools/ant3-automation" }
 ant3-skill-research = { path = "../../plugins/skills/ant3-research" }
 ant3-skill-development = { path = "../../plugins/skills/ant3-development" }

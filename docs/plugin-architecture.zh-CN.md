@@ -191,7 +191,7 @@ flowchart TB
 
 | 包 | 内部划分 | 责任终点 |
 | --- | --- | --- |
-| `ant3-harness` | `driver` 执行入口、`engine` 模型与工具循环、`context` 压缩预算、`session` 历史投影与恢复、`registry` 已授权工具视图、`prompt` 和 `skills` 按需加载、`policy` 执行限制、`trace` 诊断 | 保存后端私有检查点，经宿主提交执行结果。`tool_load`、`skill_load`、`skill.<领域>.read` 只能加载已授权资源 |
+| `ant3-harness` | `driver` 执行入口、`engine` 模型与工具循环、`context` 压缩预算、`session` 历史投影与恢复、`registry` 已授权工具视图、`prompt` 和 `skills` 按需加载、`policy` 执行限制、`trace` 诊断 | 保存后端私有检查点，经宿主提交执行结果。`tool_load`、`skill_load`（正文与参考资料按需读取）只能加载已授权资源，内置 `session.ask_user`、`session.wait` 会话控制工具 |
 | `ant3-acp` | ACP `client` 适配、`transport` stdio、session 句柄映射、capabilities 协商、权限回调和外部命令 | 直接实现 `ant3-plugin-api::harness::HarnessBackend`，协商会话恢复、审批、模型切换、取消和 MCP 支持。它与 `ant3-harness` 并列实现公共契约，外部 Agent 自带工具的访问范围还受进程隔离和自身权限约束 |
 | `ant3-models` | `lib.rs` 仅声明与重导出。`config`、`catalog`、`discovery`、`provider`、`transport`、`errors` 共享。`openai_responses/`、`openai_compatible/`、`anthropic/` 各含 `request`、`response`、`streaming` | 处理推理等级映射、图片、工具别名、续接内容、SSE、用量和脱敏错误。读取 Codex 配置连接 Responses 属于模型调用，启动 Codex 自行执行属于 Harness |
 
@@ -256,7 +256,6 @@ flowchart TB
 | `ant3-media` | `media.inspect`、`media.export` | 媒体检查、转码和导出 |
 | `ant3-image` | `image.inspect`、`image.create` | 图像检查、生成与编辑 |
 | `ant3-analysis` | `data.analyze` | 结构化数据读取、计算与结果文件 |
-| `ant3-session` | `session.plan.update`、`session.ask_user`、`session.wait` | 计划、用户追问、等待和恢复，由宿主管理会话状态 |
 | `ant3-automation` | `schedule.list`、`schedule.change`、`skill.list`、`skill.save` | 日程与技能管理，区分读取和修改权限 |
 
 | 其他预制插件 | 内部模块与边界 |

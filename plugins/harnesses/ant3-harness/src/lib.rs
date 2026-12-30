@@ -4,6 +4,7 @@
 //! The Rust package and import name are `ant3`; the execution API is [`Ant`].
 //! Capabilities are trusted Rust components registered explicitly, not downloaded code.
 pub mod context;
+mod control;
 pub mod driver;
 pub mod policy;
 pub mod prompt;
@@ -88,7 +89,7 @@ impl Default for Limits {
         }
     }
 }
-pub use ant3_session::{TimerWait, UserQuestion};
+pub use control::{ASK_TOOL, TimerWait, UserQuestion, WAIT_TOOL};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Report {

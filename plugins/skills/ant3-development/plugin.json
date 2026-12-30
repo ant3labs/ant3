@@ -8,12 +8,5 @@
   "description": "内置编程开发、文件管理与质量验证技能。",
   "default_enabled": true,
   "locked": false,
-  "contributions": {
-    "tools": [
-      {
-        "name": "skill.dev.read",
-        "description": "Read the development skill bundle references."
-      }
-    ]
-  }
+  "contributions": {}
 }

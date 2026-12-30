@@ -2,7 +2,7 @@ use super::*;
 use ant3::skills::FileBundle;
 use ant3_plugin_api::{execution::Configuration, harness::HarnessSessionStore};
 use async_trait::async_trait;
-use std::{collections::BTreeSet, sync::Arc};
+use std::sync::Arc;
 
 pub(super) const SKILL_VERSION: &str = "1.3.1";
 
@@ -109,10 +109,9 @@ pub(super) fn register(
     collaboration: bool,
     audit: bool,
     plugins: &std::collections::BTreeMap<String, bool>,
-) -> Result<Vec<String>> {
+) -> Result<()> {
     let available_tools = registry.tool_names();
-    let mut resource_tools = Vec::new();
-    for (plugin_id, mut bundle) in skill_bundles()? {
+    for (plugin_id, bundle) in skill_bundles()? {
         if plugins.get(plugin_id).is_some_and(|enabled| !enabled) {
             continue;
         }
@@ -144,25 +143,8 @@ pub(super) fn register(
             }
             registry.skill(skill)?;
         }
-        let enabled = registry.skill_names();
-        let resource_ids: BTreeSet<_> = bundle
-            .manifest
-            .workflows
-            .iter()
-            .filter(|(name, _)| enabled.iter().any(|enabled_name| enabled_name == *name))
-            .flat_map(|(_, workflow)| workflow.resources.iter().cloned())
-            .collect();
-        bundle
-            .manifest
-            .resources
-            .retain(|resource| resource_ids.contains(&resource.id));
-        if let Some(tool) = bundle.resource_tool() {
-            let name = tool.spec().name;
-            registry.tool(tool)?;
-            resource_tools.push(name);
-        }
     }
-    Ok(resource_tools)
+    Ok(())
 }
 
 pub(super) fn guidance(store: &Host, phase: &str, solo: bool, publish: bool) -> String {

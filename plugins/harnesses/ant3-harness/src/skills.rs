@@ -1,9 +1,8 @@
 //! Content bundles for native capabilities. Files are read afresh per run;
 //! scripts may be listed as resources but this module never executes them.
-use crate::{CancellationToken, Context, Error, Result, Tool, ToolOutput, ToolSpec};
+use crate::{CancellationToken, Error, Result};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -39,9 +38,6 @@ pub struct SkillPolicy {
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub id: String,
-    /// Public tool name for the bundle’s reference reader.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub resource_tool: Option<String>,
     pub name: String,
     pub version: String,
     pub description: String,
@@ -81,7 +77,16 @@ pub trait Skill: Send + Sync {
     fn initial_tools(&self) -> Vec<String> {
         vec![]
     }
+    fn resource_ids(&self) -> Vec<String> {
+        vec![]
+    }
     async fn load(&self, cancel: CancellationToken) -> Result<LoadedSkill>;
+    async fn load_resource(&self, _id: &str, cancel: CancellationToken) -> Result<String> {
+        if cancel.is_cancelled() {
+            return Err(Error::new("cancelled"));
+        }
+        Err(Error::new("unknown_capability_resource"))
+    }
 }
 #[derive(Clone)]
 pub struct FileBundle {
@@ -128,13 +133,6 @@ fn parse_skill(text: &str) -> Result<(SkillInfo, String)> {
     }
     Ok((info, body.trim().into()))
 }
-fn validate_resource_tool(manifest: &Manifest) -> Result<()> {
-    match (&manifest.resource_tool, manifest.resources.is_empty()) {
-        (Some(name), false) => crate::name(name),
-        (None, true) => Ok(()),
-        _ => Err(Error::new("capability_manifest_invalid")),
-    }
-}
 
 impl FileBundle {
     pub fn embedded(files: &'static [(&'static str, &'static str)]) -> Result<Self> {
@@ -146,7 +144,6 @@ impl FileBundle {
         let manifest: Manifest =
             serde_json::from_str(text).map_err(|_| Error::new("capability_manifest_invalid"))?;
         crate::name(&manifest.id)?;
-        validate_resource_tool(&manifest)?;
         Ok(Self {
             root: PathBuf::new(),
             embedded: Some(files),
@@ -167,7 +164,6 @@ impl FileBundle {
         let manifest: Manifest = serde_json::from_str(&bounded_text(&manifest_path)?)
             .map_err(|_| Error::new("capability_manifest_invalid"))?;
         crate::name(&manifest.id)?;
-        validate_resource_tool(&manifest)?;
         if manifest.name.trim().is_empty()
             || manifest.name.len() > 256
             || manifest.version.is_empty()
@@ -291,19 +287,6 @@ impl FileBundle {
             .ok_or_else(|| Error::new("unknown_capability_resource"))?;
         self.text(&item.path)
     }
-    pub fn resource_tool_name(&self) -> Option<&str> {
-        self.manifest
-            .resource_tool
-            .as_deref()
-            .filter(|_| !self.manifest.resources.is_empty())
-    }
-    pub fn resource_tool(&self) -> Option<Arc<dyn Tool>> {
-        let name = self.resource_tool_name()?;
-        Some(Arc::new(ResourceReader {
-            name: name.to_owned(),
-            bundle: self.clone(),
-        }))
-    }
 }
 struct FileSkill {
     bundle: FileBundle,
@@ -316,18 +299,18 @@ impl Skill for FileSkill {
         self.info.clone()
     }
     fn tools(&self) -> Vec<String> {
-        let mut tools = self.bundle.manifest.tools.clone();
-        if let Some(name) = self.bundle.resource_tool_name() {
-            tools.push(name.to_owned());
-        }
-        tools
+        self.bundle.manifest.tools.clone()
     }
     fn initial_tools(&self) -> Vec<String> {
-        let mut tools = self.bundle.manifest.initial_tools.clone();
-        if let Some(name) = self.bundle.resource_tool_name() {
-            tools.push(name.to_owned());
-        }
-        tools
+        self.bundle.manifest.initial_tools.clone()
+    }
+    fn resource_ids(&self) -> Vec<String> {
+        self.bundle
+            .manifest
+            .resources
+            .iter()
+            .map(|r| r.id.clone())
+            .collect()
     }
     async fn load(&self, cancel: CancellationToken) -> Result<LoadedSkill> {
         if cancel.is_cancelled() {
@@ -343,9 +326,10 @@ impl Skill for FileSkill {
                 return Err(Error::new("skill_changed_during_run"));
             }
             let mut instructions = body;
-            if let Some(name) = bundle.resource_tool_name() {
+            if !bundle.manifest.resources.is_empty() {
                 instructions.push_str(&format!(
-                    "\n\nReference resources (read by ID through {name} and never execute scripts):"
+                    "\n\nReference resources (read on demand with skill_load({{\"name\":\"{}\",\"resource\":\"<id>\"}}) and never execute scripts):",
+                    info.name
                 ));
                 for resource in &bundle.manifest.resources {
                     instructions.push_str(&format!("\n{}: {}", resource.id, resource.description));
@@ -364,50 +348,14 @@ impl Skill for FileSkill {
         .await
         .map_err(|_| Error::new("skill_load_failed"))?
     }
-}
-struct ResourceReader {
-    name: String,
-    bundle: FileBundle,
-}
-#[async_trait]
-impl Tool for ResourceReader {
-    fn parallel_safe(&self) -> bool {
-        true
-    }
-    fn spec(&self) -> ToolSpec {
-        ToolSpec {
-            name: self.name.clone(),
-            description: format!(
-                "Read a reference resource declared by the {} plugin by ID",
-                self.bundle.manifest.name
-            ),
-            parameters: json!({"type":"object","properties":{"id":{"type":"string","enum":self.bundle.manifest.resources.iter().map(|r|&r.id).collect::<Vec<_>>()}},"required":["id"],"additionalProperties":false}),
-            mutates: false,
-        }
-    }
-    async fn execute(
-        &self,
-        _: &Context,
-        arguments: Value,
-        cancel: CancellationToken,
-    ) -> Result<ToolOutput> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Args {
-            id: String,
-        }
-        let args: Args =
-            serde_json::from_value(arguments).map_err(|_| Error::new("invalid_arguments"))?;
+    async fn load_resource(&self, id: &str, cancel: CancellationToken) -> Result<String> {
         if cancel.is_cancelled() {
             return Err(Error::new("cancelled"));
         }
         let bundle = self.bundle.clone();
-        let text = tokio::task::spawn_blocking(move || bundle.resource(&args.id))
+        let id = id.to_owned();
+        tokio::task::spawn_blocking(move || bundle.resource(&id))
             .await
-            .map_err(|_| Error::new("resource_read_failed"))??;
-        Ok(ToolOutput {
-            content: json!({"text":text}),
-            changed: false,
-        })
+            .map_err(|_| Error::new("resource_read_failed"))?
     }
 }

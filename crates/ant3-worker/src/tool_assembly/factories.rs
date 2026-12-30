@@ -26,14 +26,6 @@ fn run_plugin_directory() -> &'static PluginDirectory<RunPluginContext, Arc<dyn 
     DIRECTORY.get_or_init(|| {
         let mut directory: PluginDirectory<RunPluginContext, Arc<dyn Plugin>> = Default::default();
         directory
-            .register("ant3-session", |context| {
-                Ok(Arc::new(ant3_session::plugin(Arc::new(ToolHost {
-                    store: context.store.clone(),
-                    run: context.run.clone(),
-                }))))
-            })
-            .expect("valid session plugin factory");
-        directory
             .register("ant3-automation", |context| {
                 Ok(Arc::new(ant3_automation::plugin(Arc::new(ToolHost {
                     store: context.store.clone(),

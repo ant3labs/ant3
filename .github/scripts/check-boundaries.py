@@ -38,7 +38,6 @@ EXPECTED_PATHS = {
     'ant3-plugin-host': 'crates/ant3-plugin-host',
     'ant3-search': 'plugins/tools/ant3-search',
     'ant3-server': 'crates/ant3-server',
-    'ant3-session': 'plugins/tools/ant3-session',
     'ant3-shell': 'plugins/tools/ant3-shell',
     'ant3-snippets': 'plugins/tools/ant3-snippets',
     'ant3-skill-automation': 'plugins/skills/ant3-automation',
@@ -67,7 +66,7 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-distributed': set(),
     'ant3-documents': {'ant3-plugin-api', 'ant3-shell'},
     'ant3-filesystem': {'ant3-documents', 'ant3-plugin-api'},
-    'ant3-harness': {'ant3-plugin-api', 'ant3-session'},
+    'ant3-harness': {'ant3-plugin-api'},
     'ant3-image': {'ant3-documents', 'ant3-plugin-api'},
     'ant3-knowledge': {'ant3-plugin-api'},
     'ant3-memory': {'ant3-plugin-api'},
@@ -79,7 +78,6 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-plugin-host': {'ant3-plugin-api'},
     'ant3-search': {'ant3-documents', 'ant3-filesystem', 'ant3-plugin-api'},
     'ant3-server': {'ant3-models', 'ant3-platform', 'ant3-plugin-api', 'ant3-plugin-host', 'ant3-storage', 'ant3-telemetry'},
-    'ant3-session': {'ant3-plugin-api'},
     'ant3-shell': {'ant3-plugin-api'},
     'ant3-snippets': {'ant3-plugin-api'},
     'ant3-skill-automation': {'ant3-harness'},
@@ -95,7 +93,7 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
         'ant3-computer-use', 'ant3-documents', 'ant3-filesystem',
         'ant3-harness', 'ant3-image', 'ant3-knowledge', 'ant3-memory', 'ant3-mcp', 'ant3-media', 'ant3-models',
         'ant3-plugin-api', 'ant3-plugin-host', 'ant3-search',
-        'ant3-session', 'ant3-shell', 'ant3-skill-automation',
+        'ant3-shell', 'ant3-skill-automation',
         'ant3-skill-collaboration', 'ant3-skill-development',
         'ant3-skill-documents', 'ant3-skill-research', 'ant3-skill-visual',
         'ant3-storage', 'ant3-workspace',
@@ -245,7 +243,7 @@ assert not closure('ant3-storage') & {'ant3-platform', 'ant3-server', 'ant3-work
 # Storage owns JSON session persistence. Typed Harness session adaptation belongs
 # to the Platform boundary and must not reintroduce a Storage -> Harness edge.
 assert not graph['ant3-storage'] & tool_packages
-assert not closure('ant3-storage') & (tool_packages - {'ant3-session'})
+assert not closure('ant3-storage') & tool_packages
 assert any(t['name'] == 'ant3' and 'bin' in t['kind']
            for t in packages['ant3-cli']['targets'])
 print('Workspace dependency boundaries PASS')

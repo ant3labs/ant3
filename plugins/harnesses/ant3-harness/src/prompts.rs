@@ -40,7 +40,7 @@ pub(crate) const SKILL_LOAD_DESCRIPTION: Spec = Spec {
     purpose: "Describe skill loading and tool reuse",
     stage: "tool_catalog",
     contains_user_data: false,
-    text: "Select a skill by its exact listed name. Read its workflow and make its common tools and reference reader callable on the next model turn. The result lists additional related tools that can be loaded individually. Reuse instructions and tools already visible.",
+    text: "Select a skill by its exact listed name. Omit resource to read its workflow, reference catalog, and make its common tools callable on the next model turn. Pass resource with one listed resource ID to read that skill's reference guide on demand. Reuse instructions and tools already visible.",
 };
 pub(crate) const TOOL_RECEIPT_GUIDANCE: Spec = Spec {
     id: "harness.tools.receipt_guidance.v1",

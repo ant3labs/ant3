@@ -837,6 +837,7 @@ SELECT l.start_seq,l.receipt_seq,l.run_id,l.root_id,l.task_id,l.call_id,l.skill,
        l.started_at,l.finished_at,l.elapsed_ms,l.estimated,
        CASE WHEN l.outcome!='returned' THEN l.outcome
             WHEN json_extract(l.receipt,'$.data.output.content.already_loaded')=1 THEN 'reused'
+            WHEN json_type(l.receipt,'$.data.output.content.resource')='text' AND json_type(l.receipt,'$.data.output.content.text')='text' THEN 'resource_read'
             WHEN l.loaded_seq IS NOT NULL OR json_type(l.receipt,'$.data.output.content.instructions')='text' THEN 'loaded'
             ELSE 'unknown' END AS status,
        l.error_code,

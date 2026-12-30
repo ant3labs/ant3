@@ -8,12 +8,5 @@
   "description": "内置深度研究与浏览器操作技能。",
   "default_enabled": true,
   "locked": false,
-  "contributions": {
-    "tools": [
-      {
-        "name": "skill.research.read",
-        "description": "Read the research skill bundle references."
-      }
-    ]
-  }
+  "contributions": {}
 }

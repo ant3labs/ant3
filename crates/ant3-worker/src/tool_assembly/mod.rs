@@ -27,6 +27,7 @@ use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 const WORKSHOP_BACKGROUND_TASK_TOOL: &str = "workshop.background_task";
+const PLAN_UPDATE_TOOL: &str = "session.plan.update";
 
 const INITIAL_WORK_TOOLS: &[&str] = &[
     "file.read",
@@ -48,9 +49,6 @@ pub fn native_work_tool_specs(store: &Host) -> PResult<Vec<ant3::ToolSpec>> {
         plugins.push(factories::run_plugin("ant3-workspace", store, run)?);
     }
     if let Ok(root) = store.workspace_root() {
-        if states.get("ant3-session").copied().unwrap_or(true) {
-            plugins.push(factories::run_plugin("ant3-session", store, run)?);
-        }
         let research = ant3_search::RunResearch::default();
         if states.get("ant3-search").copied().unwrap_or(true) {
             plugins.push(Arc::new(factories::search_plugin(store, run, &research)));
@@ -80,13 +78,18 @@ pub fn native_work_tool_specs(store: &Host) -> PResult<Vec<ant3::ToolSpec>> {
         .flat_map(|plugin| plugin.capabilities())
         .map(grants::tool)
         .map(|tool| tool.spec())
-        .filter(|spec| {
-            !matches!(
-                spec.name.as_str(),
-                ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL
-            )
-        })
         .collect::<Vec<_>>();
+    if store.workspace_root().is_ok() {
+        specs.push(
+            SessionPlanUpdateTool {
+                host: ToolHost {
+                    store: store.clone(),
+                    run: run.into(),
+                },
+            }
+            .spec(),
+        );
+    }
     specs.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(specs)
 }
@@ -137,7 +140,7 @@ impl RunToolAssembly<'_> {
                 policy.core_allows(store, name)
             })?
         };
-        let interactive = policy.interactive() && enabled("ant3-session");
+        let interactive = policy.interactive();
         let mut names = Vec::new();
         if policy.audit {
             for tool in core_tools {
@@ -152,30 +155,14 @@ impl RunToolAssembly<'_> {
             for tool in context.native_tools(host, store, run)? {
                 register_tool(registry, &mut names, store, work(tool))?;
             }
-            // Keep runtime transitions in the Registry, outside the ordinary catalog.
-            if enabled("ant3-session") {
-                for tool in
-                    grants::register_run_tools(
-                        host,
-                        run,
-                        store,
-                        "ant3-session",
-                        |name| match name {
-                            ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL => interactive,
-                            _ => workspace.is_some() && allows(name),
-                        },
-                    )?
-                {
-                    let name = tool.spec().name;
-                    if matches!(
-                        name.as_str(),
-                        ant3_session::ASK_TOOL | ant3_session::WAIT_TOOL
-                    ) {
-                        registry.tool(tool).map_err(core_error)?;
-                    } else {
-                        register_tool(registry, &mut names, store, work(tool))?;
-                    }
-                }
+            if workspace.is_some() && allows(PLAN_UPDATE_TOOL) {
+                let tool: Arc<dyn Tool> = Arc::new(SessionPlanUpdateTool {
+                    host: ToolHost {
+                        store: store.clone(),
+                        run: run.to_owned(),
+                    },
+                });
+                register_tool(registry, &mut names, store, work(tool))?;
             }
             if let Some(root) = workspace {
                 for tool in interaction::tools(host, store, run, root.clone(), frames, allows)? {
@@ -247,17 +234,15 @@ impl RunToolAssembly<'_> {
                     .unwrap_or(INITIAL_WORK_TOOLS.len())
             });
         }
-        names.extend(
-            crate::harness::register(
-                registry,
-                policy.configuration,
-                policy.kind,
-                policy.board && !policy.solo && !policy.queen(),
-                policy.audit,
-                &states,
-            )
-            .map_err(core_error)?,
-        );
+        crate::harness::register(
+            registry,
+            policy.configuration,
+            policy.kind,
+            policy.board && !policy.solo && !policy.queen(),
+            policy.audit,
+            &states,
+        )
+        .map_err(core_error)?;
         let skills = registry.skill_names();
         // Start ordinary work with authorized general-purpose tools.
         // Specialized capabilities remain available through gradual loading.
@@ -287,8 +272,8 @@ impl RunToolAssembly<'_> {
         }
         if interactive {
             available.extend([
-                ant3_session::ASK_TOOL.into(),
-                ant3_session::WAIT_TOOL.into(),
+                ant3::ASK_TOOL.into(),
+                ant3::WAIT_TOOL.into(),
             ]);
         }
         let effective = grants::effective_permissions(&names, policy.permissions.approval_mode());
@@ -495,6 +480,79 @@ impl Tool for WorkshopBackgroundTaskTool {
                 "state": task["state"],
                 "next_action": "Reply briefly confirming the task is running in the background and end this Workshop turn now. Do not execute the dispatched work in this turn.",
             }),
+            changed: true,
+        })
+    }
+}
+
+struct SessionPlanUpdateTool {
+    host: ToolHost,
+}
+
+#[async_trait::async_trait]
+impl Tool for SessionPlanUpdateTool {
+    fn spec(&self) -> ToolSpec {
+        let string = serde_json::json!({"type":"string","minLength":1});
+        ToolSpec {
+            name: PLAN_UPDATE_TOOL.into(),
+            description: "Replace the visible task plan at meaningful milestones. At most one step in progress.".into(),
+            mutates: true,
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "steps": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 12,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "content": string,
+                                "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}
+                            },
+                            "required": ["content", "status"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "required": ["steps"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    async fn execute(
+        &self,
+        _: &Context,
+        args: Value,
+        cancel: CancellationToken,
+    ) -> Result<ToolOutput> {
+        let invalid = || Error::new("invalid_arguments").before_execution(ToolRetry::CorrectArguments);
+        if cancel.is_cancelled() {
+            return Err(Error::new("cancelled"));
+        }
+        let steps = args["steps"].as_array().ok_or_else(invalid)?;
+        if !(1..=12).contains(&steps.len())
+            || steps
+                .iter()
+                .filter(|step| step["status"] == "in_progress")
+                .count()
+                > 1
+            || steps.iter().any(|step| {
+                step["content"]
+                    .as_str()
+                    .is_none_or(|text| text.trim().is_empty() || text.len() > 512)
+                    || !matches!(
+                        step["status"].as_str(),
+                        Some("pending" | "in_progress" | "completed")
+                    )
+            })
+        {
+            return Err(invalid());
+        }
+        self.host.record_plan(steps)?;
+        Ok(ToolOutput {
+            content: serde_json::json!({"updated": true}),
             changed: true,
         })
     }

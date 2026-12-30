@@ -8,12 +8,5 @@
   "description": "内置电脑操作、视觉设计与动画制作技能。",
   "default_enabled": true,
   "locked": false,
-  "contributions": {
-    "tools": [
-      {
-        "name": "skill.visual.read",
-        "description": "Read the visual skill bundle references."
-      }
-    ]
-  }
+  "contributions": {}
 }

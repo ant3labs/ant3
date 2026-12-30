@@ -8,12 +8,5 @@
   "description": "内置任务协作与独立审查技能。",
   "default_enabled": true,
   "locked": false,
-  "contributions": {
-    "tools": [
-      {
-        "name": "skill.collab.read",
-        "description": "Read the collaboration skill bundle references."
-      }
-    ]
-  }
+  "contributions": {}
 }

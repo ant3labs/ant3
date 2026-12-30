@@ -14,7 +14,6 @@
 | [ant3-media](ant3-media/) | 媒体检查和转码 |
 | [ant3-image](ant3-image/) | 图像检查、OCR、生成和编辑 |
 | [ant3-analysis](ant3-analysis/) | 数据分析和图表，SQLite 快照经 Storage |
-| [ant3-session](ant3-session/) | 执行计划、用户询问与等待 |
 | [ant3-automation](ant3-automation/) | 日程及技能管理 |
 
 工具注册、调用及回执见[工具调用契约](../../docs/tool-contract-design.zh-CN.md)。

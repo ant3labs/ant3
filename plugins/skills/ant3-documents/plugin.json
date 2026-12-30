@@ -8,12 +8,5 @@
   "description": "内置文档制作与数据分析技能。",
   "default_enabled": true,
   "locked": false,
-  "contributions": {
-    "tools": [
-      {
-        "name": "skill.docs.read",
-        "description": "Read the documents skill bundle references."
-      }
-    ]
-  }
+  "contributions": {}
 }

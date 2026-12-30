@@ -1,5 +1,9 @@
-use super::*;
+//! Native harness session control tools (`session.ask_user` and `session.wait`).
+
+use crate::{CancellationToken, Context, Error, Result, Tool, ToolOutput, ToolSpec};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::sync::Arc;
 
 pub const ASK_TOOL: &str = "session.ask_user";
 pub const WAIT_TOOL: &str = "session.wait";
@@ -7,6 +11,7 @@ pub const WAIT_TOOL: &str = "session.wait";
 pub const RUN_WAIT_MIN_SECONDS: i64 = 5;
 pub const RUN_WAIT_REASON_CHARS: usize = 240;
 pub const RUN_WAIT_MAX_SECONDS: i64 = 7 * 24 * 60 * 60;
+
 /// A host may park this execution until the UTC epoch deadline and resume
 /// with the same conversation and a fresh delivery ID.
 #[derive(Clone, Serialize, Deserialize)]
@@ -83,6 +88,7 @@ impl Tool for Control {
             }
         }
     }
+
     async fn execute(
         &self,
         _: &Context,
