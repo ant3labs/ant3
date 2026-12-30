@@ -146,7 +146,9 @@ crates/
 │   │   │   ├── messaging/
 │   │   │   │   └── mod.rs
 │   │   │   ├── workshop/
-│   │   │   │   └── records.rs
+│   │   │   │   ├── dispatch_orchestrator.rs
+│   │   │   │   ├── records.rs
+│   │   │   │   └── remote_scheduler.rs
 │   │   │   ├── chat.rs
 │   │   │   ├── chat_execution.rs
 │   │   │   ├── mod.rs

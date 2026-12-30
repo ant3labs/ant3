@@ -2,17 +2,16 @@
 
 仓库根清单定义 workspace 成员。包名 `ant3-harness` 对应原生执行内核；同名命令行二进制由 `ant3-cli` 提供。
 
-| Crate | 职责 | 项目内直接依赖 |
+| Crate | 职责 | 主要项目内直接依赖 |
 | --- | --- | --- |
 | `ant3-harness`（目录 `plugins/harnesses/ant3-harness`） | 原生单 Agent Harness 执行内核 | plugin-api、session |
-| 已删除的 ant3-domain | 共享请求、策略、领域类型、纯校验与容量常量 | 无 |
 | `ant3-models`（目录 `plugins/models/ant3-models`） | 三类模型协议、配置加载与 ModelBackend，Bailian Decision 传输 | plugin-api |
 | `ant3-core`（目录 `plugins/orchestrators/ant3-core`） | 蚁群规则、协作工具、Workshop 编排策略 | plugin-api |
 | `ant3-plugin-api` | 插件清单、类型化后端、能力契约和调用输出 | 无 |
 | `ant3-plugin-host` | 插件注册、授权、生命周期和调用 | `ant3-plugin-api` |
 | `ant3-mcp` | MCP 协议入口适配 | plugin-api、plugin-host |
 | `ant3-storage` | 数据库文件、SQLite schema 与结构升级、事务、JSON session 持久化 | plugin-api |
-| `ant3-platform` | 控制面、协作、任务调度、业务事务与 Preset | worker、harness、storage、models、core、plugin-api、plugin-host、workspace |
+| `ant3-platform` | 控制面、协作、任务调度政策、业务操作与 Preset | worker、harness、storage、models、core、plugin-api、plugin-host、workspace、knowledge、memory、automation、snippets |
 | `ant3-browser` | Obscura 浏览器运行时、browser 和 web.read 工具 | plugin-api、ant3-search |
 | `ant3-computer-use` | CUA 驱动与桌面交互工具插件 | `ant3-plugin-api` |
 | `ant3-shell` | Shell 命令与进程会话 | plugin-api |
@@ -23,16 +22,24 @@
 | `ant3-workspace` | 工作区和交付工具 | plugin-api |
 | `ant3-session`、`ant3-automation` | 会话交互与自动化工具 | plugin-api |
 | `ant3-acp` | 外部 ACP Harness 后端 | plugin-api、mcp |
-| `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、storage、models、core、plugin-api、plugin-host、mcp、acp、上述 12 个工具插件 |
-| `ant3-telemetry`（目录 `plugins/observers/ant3-telemetry`） | 遥测事件导出观察器 | storage |
-| `ant3-server` | HTTP、认证、Gateway、Link、设备传输、工作坊活动流与 daemon 装配 | platform、models、storage、telemetry、plugin-api、plugin-host（ssh feature） |
-| `ant3-cli` | 命令解析、本机 HTTP 客户端、对外 MCP 与服务启动 | server、storage、plugin-api |
+| `ant3-worker` | Run 执行、恢复、队列消费、设备工作区和目录索引 | harness、storage、models、plugin-api、plugin-host、mcp、acp、工具和技能插件、knowledge、memory |
+| `ant3-telemetry`（目录 `plugins/observers/ant3-telemetry`） | 遥测事件导出观察器 | storage、plugin-api |
+| `ant3-server` | HTTP、认证、Gateway、Link、设备传输、工作坊活动流与 daemon 装配 | platform、models、storage、telemetry、plugin-api、plugin-host |
+| `ant3-cli` | 命令解析、本机 HTTP 客户端、对外 MCP 与服务启动 | server、storage、plugin-api、mcp |
 
 跨边界错误由 Plugin API 定义，Storage 将 SQLite 错误适配为宿主错误，HTTP 状态响应由 Server 适配。需要读取已发布 Preset 的策略校验仍在 Platform 内执行。
 
-Core 的设备选择、Preset 选型、执行申请与 Run 回执决策通过 Orchestrator 由 Plugin Host 激活；协作工具由同一 Core 插件注册并按 Run 授权，Platform 注入业务操作，Server 注入远程租约。Core 仅依赖 Plugin API。Core 提供 Workshop 镜像、分块、交接和同步策略；Platform 执行事务，Server 适配网络。迁移进度见[阶段报告](architecture-migration/08-core-orchestrator.zh-CN.md)。
+## Server、Platform 与 Worker 的现行分工
 
-Core 由 daemon 的共享 Plugin Host 注册，设备本地 core_enabled 开关存于 Storage。停用时暂停新蚁群工作，在途 Run 完成后停止插件，重启后保留该设置。Native / ACP 的 direct Run 独立于 Core，详见[阶段 9](architecture-migration/09-core-activation.zh-CN.md)。
+| 归属 | 当前实现 |
+| --- | --- |
+| Server | [daemon 装配](../crates/ant3-server/src/bootstrap.rs)负责监听、认证、Gateway、设备传输、启动恢复、启动 Platform 控制面 tick 和 Worker。Workshop 的网络适配仍与参与投影、同步、产物传输协调同处 [Server Workshop API](../crates/ant3-server/src/api/workshop/)；远程 Worker 也通过 [Server 入口](../crates/ant3-server/src/api/worker.rs)接入。 |
+| Platform | [控制面 tick](../crates/ant3-platform/src/control_tick.rs)执行控制面协调；Workshop 自动提案、投递和恢复由 [分派编排器](../crates/ant3-platform/src/collaboration/workshop/dispatch_orchestrator.rs)经 Server 适配器调用。Platform 实现 [WorkerHost](../crates/ant3-platform/src/worker_host.rs) 的业务端口，向 Worker 提供已授权的操作及配置。当前仍直接依赖 Core、Harness、Models 和 Plugin Host。 |
+| Worker | [调度器](../crates/ant3-worker/src/scheduler.rs)消费已批准的 Run，管理认领、续租、执行、取消和排空；[Runner](../crates/ant3-worker/src/runner.rs)装配授权、选择 Harness 并提交执行回执。持久状态与租约核验由 Storage 完成。Worker 不依赖 Platform 或 Core。 |
+
+Core 仅依赖 Plugin API。Plugin Host 激活类型化 Orchestrator，提供设备选择、Preset 选型、执行申请和 Run 回执决策；同一插件注册按 Run 授权的协作工具。Core 提供 Workshop 镜像、分块、交接和同步策略，Platform 实现业务操作，Storage 完成原子写入。待收窄的边界见[路线图](roadmap.zh-CN.md)。
+
+Core 由 daemon 的共享 Plugin Host 注册，设备本地 core_enabled 开关存于 Storage。停用时暂停新蚁群工作，在途 Run 完成后停止插件，重启后保留该设置。Native / ACP 的 direct Run 独立于 Core。
 
 Worker 使用 Plugin API 和 Plugin Host 装配能力。Worker 装配 Run 权限及资源，Harness 与 ACP 会话通过各自适配层调用。MCP 只作为入口适配器暴露已经授权的只读能力。[内部工具扩展](plugins.zh-CN.md)
 
@@ -40,7 +47,7 @@ CLI 的本机 HTTP 客户端供命令与对外 MCP 共用。CLI 通过 `ant3-ser
 
 `python3 .github/scripts/check-boundaries.py` 检查常规依赖图、上述底层包的传递依赖约束和二进制归属，CI 同步执行。工作区不含任何测试代码，运行时行为由本机 daemon 的真实请求验收。
 
-## 命令与导入迁移
+## 开发入口
 
 ```sh
 cargo run --locked -p ant3-cli -- up
@@ -49,18 +56,7 @@ cargo run --locked --example quickstart
 
 CLI 构建产物为 `target/debug/ant3`。当前 HTTP 路由和 MCP 工具以入口实现为准。[HTTP 路由](../crates/ant3-server/src/api/routes.rs) · [MCP stdio](../crates/ant3-cli/src/mcp.rs)
 
-| 原 Rust 导入 | 当前导入 |
-| --- | --- |
-| `ant3_platform::api` | `ant3_server::api` |
-| `ant3_platform::runtime` | `ant3_platform::worker_runtime` |
-| `ant3_platform::client` | `ant3_cli::client` |
-| `ant3_platform::mcp` | `ant3_cli::mcp` |
-| `ant3_platform::models` | `ant3_models`；平台保留重导出 |
-| `ant3_link` | `ant3_server::link` |
-| `ant3_server::sharing` | `ant3_server::gateway` |
-| Board、Message 与 Fleet 请求 | server::contracts，由 Core 和 Platform 提供实际类型 |
-
-`ant3-storage` 负责 `ant3.db` 的路径、旧文件归并、SQLite 连接、schema 升级和会话持久化。平台数据修复在同一个升级事务内执行。设备身份、配对授权、路由目录缓存和远程 Worker 连接数据由 Storage 的 Link Repository 管理；Server 持有配对授权服务。Worker 通过 `Store` 使用 Run、模型服务等业务操作。
+`ant3-storage` 负责数据库路径、适用的旧桌面数据归并、SQLite 连接、当前运行时 schema 初始化和会话持久化。旧运行时 schema 不自动升级，详见 [Storage 数据库边界](storage-boundary.zh-CN.md)。设备身份、配对授权、路由目录缓存和远程 Worker 连接数据由 Storage 的 Link Repository 管理；Server 持有配对授权服务。
 
 任务板与协作类型由 Core 提供，Preset 与 Fleet 配置由 Platform 提供，执行权限由 Plugin API 提供，模型协议由 Models 提供。HTTP 限制由 Server、CLI 等适配器各自持有。
 

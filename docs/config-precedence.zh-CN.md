@@ -1,4 +1,4 @@
-# 阶段 14 · 配置来源与 precedence
+# 配置来源与优先级
 
 本文把当前源码实际采用的配置来源固定下来。`env > DB settings > file` 适用于明确列出的配置族。其余配置族保留逐项 precedence，避免把启动参数、环境变量、`ant3.db` 和外部配置文件混写成一条不存在的全局规则。
 
@@ -33,8 +33,8 @@
 - `run_configs` 快照不包含模型 API key；`plugin.settings_changed`、`model_service.changed` 与 `settings.changed` 事件只记录字段/动作和摘要，不记录密钥值。
 - `ant3 backup create` 生成的完整备份包含数据库中的凭据配置、数据库 `0700` 目录和项目工作区文件（权限 0600/0700），恢复和分享备份按敏感数据管理。`retention.backup_keep` 清理 `Backups/ant3-*.db` 及其 `-files` 工作区快照，不删除 `pre-restore-*` 回滚现场。
 
-## 阶段 15 接口约束
+## 客户端接口约束
 
-App 接入时按上表调用配置接口。App 不读取 `ant3.db`、Codex `auth.json` 或 ACP executor 文件，也不自行合并环境变量。需要改变配置时调用 Server 的 settings、model-services、preset configuration 或 ACP provider 接口，由 daemon 按对应 precedence 解析。
+客户端通过服务接口读取和修改运行配置。App 不读取 `ant3.db`、Codex `auth.json` 或 ACP executor 文件，也不自行合并环境变量。需要改变配置时调用 Server 的 settings、model-services、preset configuration 或 ACP provider 接口，由 daemon 按对应 precedence 解析。
 
-当前仍有两项可以继续收口。Board 的两个 legacy 环境开关只在首次保存前影响默认值，Search 和 managed model service 保留各自的凭证优先级。这些例外已固定在本表，后续变更必须同时修改本文件和源码入口。
+Board 的两个 legacy 环境开关只在首次保存前影响默认值，Search 和 managed model service 保留各自的凭证优先级。这些例外已固定在本表，后续变更必须同时修改本文件和源码入口。

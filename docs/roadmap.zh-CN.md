@@ -1,44 +1,30 @@
-# Ant³ 路线图
+# Ant³ 内核路线图
 
-本文只保留当前仍然开放的工作。已完成的迁移、运行证据和模块归属以[架构串行迁移](architecture-migration/README.zh-CN.md)、[当前平台状态](status.zh-CN.md)、[能力与源码索引](capabilities.zh-CN.md)和[FR/DP 公理设计审查](axiomatic-design.zh-CN.md)为准。
+本页只记未完成的工作与暂缓方向。现有能力和已知验证范围见[平台状态](status.zh-CN.md)及[能力与源码索引](capabilities.zh-CN.md)，验收方法见[运行时验收清单](runtime-acceptance.zh-CN.md)。
 
-## 发布前阻塞项
+## 发布前
 
-- [ ] **审查 FR/DP 设计矩阵**。当前实现按实际职责排序后存在 6 个上三角非零项，不能称为严格下三角解耦设计。发布前需要决定接受当前耦合并以预览版发布，或先缩窄 Platform、Storage、Entry Host 和 Plugin Host 的边界。
-- [ ] **补齐发布级运行数据**。现有矩阵有场景级验收证据，缺少同条件的 Direct Run、Core Run、ACP Run、取消、恢复、SSH 和迁移成功率统计。信息公理暂时无法给出数值判断。
-- [ ] **固定配置例外**。统一规则和逐项例外记录在[配置来源与 precedence](architecture-migration/14-config-precedence.zh-CN.md)。后续新增配置必须同步更新该表和服务入口。
+- [ ] **决策 FR/DP 耦合边界**。按[设计审查](axiomatic-design.zh-CN.md)决定以现有耦合发布预览版，还是先缩窄 Platform、Storage、Entry Host 和 Plugin Host 的边界。
+- [ ] **补齐发布级数据**。用可复验的同条件数据报告 Direct Run、Core Run、ACP Run、取消、恢复、SSH 和数据兼容的成功率、时延和失败分类；按执行器补齐远程 Worker 和 ACP 的取消、恢复、用量及凭据轮换矩阵。工具契约同时比较合法调用率、自主修正和未知副作用。
+- [ ] **模型容量与恢复实测**。按真实供应商复验容量组限流和恢复、其他容量组的进展、原生 Run 释放并重新获得执行名额、失败分类与有界续跑、可选分工的部分交付，以及取消和未知副作用的处置。记录不同并发下的完成率、P50/P90、用量与缺项，再决定推荐并发；不能用默认槽位代替实测吞吐。场景见[运行时验收清单](runtime-acceptance.zh-CN.md)。
+- [ ] **稳定客户端服务契约**。固定 HTTP、CLI、MCP、Link 和配置服务的公开入口及回执；维护[配置来源与优先级](config-precedence.zh-CN.md)的例外，避免客户端自行解析服务数据库及外部配置文件。
 
-## 内核收口
+## 内核与设备
 
-- [ ] **Plugin Host 宿主级生命周期**。Worker 仍负责大部分官方插件目录装配；目前已按 Run 捕获插件/权限快照并在工具调用前复核停用与撤销。需要继续把 daemon 级注册、启停和状态共享收进 Host。
-- [x] **Storage 与 Harness 解耦**。Storage 现在只保存和恢复 JSON session，Platform 在边界处适配内置 Harness 的 typed Session，Storage 不再直接依赖 `ant3-harness`。
-- [ ] **Platform 控制面收窄**。路由工具目录、catalog 过滤和默认路由判断已通过可选的 `ant3-plugin-api::orchestrator::PresetRouter` 收口。基础 `Orchestrator` 不包含 Board 或 Workshop 概念。Platform 的 Core 引用集中在 `core_host.rs`，Worker 的 Core 引用集中在 `worker/src/orchestration.rs`，Core 专属策略继续保留在可选扩展中。
-- [ ] **Entry Host 收口**。Server 和 CLI 仍直接接触多个底层实现。App 接入前固定 HTTP、CLI、MCP、Link 和配置服务的稳定入口，避免客户端读取数据库或插件文件。
+- [ ] **Plugin Host 生命周期**。继续将 daemon 级注册、启停、状态共享、授权撤销和装配移到 Host；保留按 Run 捕获快照与调用前的权限复核。
+- [ ] **Server 业务边界**。Platform 已拥有 Workshop 分派编排与控制面 tick；继续收窄 Server 中参与、同步、产物传输和远程 Worker 路径的宿主协调，保留网络、认证与协议适配。以[当前 Workspace 边界](workspace.zh-CN.md)为基线，不按目标状态验收现有代码。
+- [ ] **设备网络切换验收**。建连时的候选路由切换已有覆盖；在实际连接中断与网络切换时复验任务续跑、路由恢复和客户端状态。
+- [ ] **分布式 Workshop**。`crates/ant3-distributed` 保持默认依赖隔离。真实设备验证认领、租约接手、镜像、分块、交付与交接闭环后，再考虑接入主链路。
 
-## 设备与分布式能力
+## 已认可、暂未排期的架构重构
 
-- [ ] **设备网络切换验收**。HTTP、配对、撤销、Worker Connector、SSH 正反向隧道和候选路由 failover 已有证据，活动连接中的网络切换仍待真实设备验收。
-- [ ] **分布式 Workshop**。`crates/ant3-distributed` 保持开发中和默认依赖隔离。多设备认领、租约接手、镜像、分块、交付和交接完成真实运行闭环前，不接入 Core、Platform、Worker、Server 或 Link 主链路。
-- [ ] **App 接入**。内核契约和发布边界确定后，在独立 App 仓库接入 macOS、iOS 的 HTTP、配置、Harness、MCP、Link 和设备连接接口。
+- [ ] **可替换编排**：保持 Core 可选，继续缩窄 Platform 对具体 Core 的绑定，为其他协作模式保留独立状态模型。
+- [ ] **Harness 执行域**：执行循环、会话恢复、流式输出和执行实现归 Worker/Harness。
+- [ ] **模型 Provider**：Platform 保留模型选择和配置决策，Provider、流式协议和请求实现由 Worker/Harness 管理。
+- [ ] **工作区运行时**：Platform 保留工作区策略与授权；文件执行、锁、摘要和运行时实例归 Worker 或工具插件。
 
-## 已明确暂缓
+## 暂缓与非目标
 
-- [ ] **隔离工作区方案 B（本轮明确排除）**：单个 daemon 下的工作区按设计共享，协作依赖同一份文件视图、版本历史、产物发布和 `workspaces` API；当前通过工作区写屏障、文件锁与冲突错误防止静默覆盖。按任务树物理隔离会改变成员文件可见性、发布路径和客户端接口，需要独立设计和迁移，不纳入本轮长跑稳定性硬化。
-- [ ] 远程动态插件下载、插件进程池、分阶段发布和远程 MCP/HTTP 工具加载。
-- [ ] 多控制面高可用、Raft 选主和跨主机数据库一致性。
-- [ ] 用固定角色流水线替代 Agent 自主判断。该方向不符合当前 Agent 设计约束。
-
-## 已审批但暂不执行的架构重构
-
-以下项目保留用户审批意见，当前只作为迁移待办登记。阶段 14 不继续推进这些重构。
-
-- [ ] **Core 可替换编排边界**。用户审批意见为“core 只做了通用的提取，未来可能新增其他的协作模式。”后续继续收窄 Platform 对具体 Core 的绑定，并保留其他协作模式的独立状态模型。
-- [ ] **Harness 执行域收窄**。用户审批意见为“是的，优化。”后续把执行循环、会话恢复、流式输出和执行实现继续收拢到 Worker/Harness。
-- [ ] **Models Provider 下沉**。用户审批意见为“改”。Platform 保留模型选择和配置决策，Provider、流式协议和请求实现由 Worker/Harness 管理。
-- [ ] **Plugin Host 装配收口**。用户审批意见为“改”。daemon 级插件注册、启停、状态共享、授权撤销和运行时组合继续归入 Host。
-- [ ] **SSH 传输实现收窄**。用户审批意见为“改”。Link 保留设备连接协议和路由状态，SSH 隧道、中继和 provider 由 Server/transport 装配。
-- [ ] **Workspace 运行时收窄**。用户审批意见为“改”。Platform 保留工作区策略和授权，文件执行、锁、摘要和运行时实例由 Worker 或工具插件负责。
-
-## 已完成并从路线图移除的工作
-
-运行诊断总览（`ant3 debug overview` / `/api/v1/diagnostics/overview`）、在线一致备份与停机恢复（`ant3 backup`，含工作区快照、保留数量与回滚现场）、每小时 WAL/统计维护、按 Run 配置快照与漂移记录、设备级全局模型 Token/请求预算、预算软暂停、根任务停滞收敛、压缩估算安全系数和凭据拒绝审计已完成并验证。Plugin API/Host、Storage SQL 边界、HarnessBackend、ACP 统一入口、工具插件目录、ModelBackend、Core 编排插件、Core 可停用、Link 收窄、移除 `ant3-domain`、预制插件目录整理和服务端/Platform/Worker 第一轮边界迁移均保留在阶段报告中，不再重复列为待办。
+- 任务树物理工作区隔离需要单独设计及迁移；当前同一 daemon 共享文件视图，使用工作区写屏障、文件锁和显式冲突避免静默覆盖。
+- 暂缓远程动态插件下载、插件进程池、分阶段发布、通用远程 HTTP 工具或动态安装；已配置的外部 MCP Server 连接不在此限制内，以及多控制面高可用与跨主机数据库一致性。
+- 不以固定角色流水线替代 Agent 自主判断。

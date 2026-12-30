@@ -25,11 +25,10 @@ macOS 和 iOS App 正在开发中。Linux 可运行独立 daemon，并通过 CLI
 | --- | --- |
 | [平台状态](status.zh-CN.md) | 当前行为、默认容量和已验证范围 |
 | [插件化目标架构](plugin-architecture.zh-CN.md) · [全景图 SVG](images/plugin-architecture.zh-CN.svg) | 宿主与插件边界、直接执行与蚁群协作、ACP 双向接入、工具清单和存储归属 |
-| [工具调用契约与低门槛 Agent 设计](tool-contract-design.zh-CN.md) | Runtime 注入、结构化对象引用、可恢复错误、工具契约和分阶段执行计划 |
-| [蚁群执行稳定性整改方案](colony-execution-remediation.zh-CN.md) | Qwen 与 Luna 事故基线、任务恢复、模型容量、用量和双端验收 |
-| [工具名称基线](tool-inventory-baseline.zh-CN.md) | 阶段 0 的全量当前名称、目标名称、Owner、文件来源和改名影响面 |
+| [工具调用契约](tool-contract-design.zh-CN.md) | 按权加载、结构化对象引用和回执 |
 | [FR/DP 公理设计审查](axiomatic-design.zh-CN.md) | 当前实现的功能需求、设计参数、依赖矩阵和下三角判定 |
-| [架构串行迁移](architecture-migration/README.zh-CN.md) | 从基线、直接执行、Plugin Host 到最终 macOS / iOS App 接入的单线迁移计划 |
+| [Storage 数据库边界](storage-boundary.zh-CN.md) · [配置来源与优先级](config-precedence.zh-CN.md) | 持久化归属、配置合并与客户端边界 |
+| [运行时验收清单](runtime-acceptance.zh-CN.md) | 验收场景与放行依据 |
 | [能力与源码索引](capabilities.zh-CN.md) | 逐项能力、验证状态与源码落点 |
 | [路线图](roadmap.zh-CN.md) | 尚待实现或验收的方向 |
 | [Managed Agents 架构](managed-agents.zh-CN.md) | 协作机制、领域边界及目标设计 |

@@ -2,8 +2,8 @@
 
 本文保留 2026-12-23 收拢前的设计矩阵。此后 Link 与 SSH 已迁入 `ant3-server/src/link/`，Server Gateway 与传输装配归入同一 crate，Platform 已移除 SSH 依赖。当前目录和依赖以[工作区边界](workspace.zh-CN.md)为准。
 
-状态：**发布前审查，尚未批准 CLI 发布**  
-审查基线：`main`，`e93a14e8` 及其工作区状态。  
+状态：**发布前审查，尚未批准 CLI 发布**
+审查基线：`main`，`e93a14e8` 及其工作区状态。
 审查方法：从当前 Server、Platform、Worker、Storage、Plugin API、Harness、工具插件、Link、Core、Telemetry 和 Distributed 的源码与 Cargo 直接依赖提取功能需求（FR）与设计参数（DP），再构造设计矩阵。
 
 本文使用 MIT 公理设计的两个基本判断。
@@ -20,9 +20,7 @@
 - workspace `Cargo.toml`、`Cargo.lock` 和 `cargo metadata --locked --no-deps`
 - `.github/scripts/check-boundaries.py` 的正常 workspace 依赖登记
 - 各宿主和插件的公开模块、Host trait、Repository 和运行入口
-- `docs/architecture-migration/` 中保留的迁移验收记录
-
-当前 Git 状态已确认 `main` 与 `origin/main` 指向同一提交。现有 `architecture/serial-migration` 分支的提交已包含在 `main` 历史中，没有发现尚未合入 `main` 的普通开发分支提交。T3 checkpoint refs 不属于待合并产品分支，不纳入代码合并清单。
+- [平台状态](status.zh-CN.md)及[运行时验收口径](runtime-acceptance.zh-CN.md)
 
 ## 2. 功能需求 FR
 
