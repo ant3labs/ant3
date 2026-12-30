@@ -285,6 +285,7 @@ crates/
 │   │   │   ├── plugin_domains.rs
 │   │   │   ├── plugins.rs
 │   │   │   ├── routes.rs
+│   │   │   ├── sharing.rs
 │   │   │   ├── status.rs
 │   │   │   ├── worker.rs
 │   │   │   └── workshop.rs

@@ -28,6 +28,7 @@ pub struct App {
     pub cancellations: Cancellations,
     pub models: Models,
     pub contributions: ant3_plugin_host::ContributionRuntime,
+    pub sharing: sharing::SharingController,
 }
 type PResult<T> = Result<T, ApiError>;
 #[derive(Clone, Debug)]
@@ -117,6 +118,9 @@ async fn localize(mut request: Request, next: Next) -> Response {
             "colony_folder_timeout" => "读取文件夹超时，请检查目标设备及文件访问授权。",
             "colony_folder_permission_denied" => "当前设备没有读取该文件夹的权限。",
             "colony_folder_interrupted" => "文件夹操作已取消。",
+            "sharing_addresses_required" => "至少需要一个共享监听地址。",
+            "invalid_sharing_address" => "共享监听地址格式无效。",
+            "sharing_access_not_found" => "未找到要撤销的授权。",
             _ => match status {
                 401 => "请先验证身份。",
                 403 => "这台设备没有执行该操作的权限。",
@@ -153,6 +157,7 @@ mod handlers;
 mod plugins;
 mod plugin_domains;
 mod routes;
+pub(crate) mod sharing;
 mod status;
 pub(crate) mod worker;
 pub use routes::router;

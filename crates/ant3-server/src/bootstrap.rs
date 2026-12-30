@@ -397,6 +397,12 @@ pub async fn start_with_desktop_preferences(
         acp.clone(),
         work_gate.clone(),
     );
+    let sharing = crate::api::sharing::SharingController::new(
+        data_dir.clone(),
+        port,
+        token.clone(),
+    );
+    let shutdown_sharing = sharing.clone();
     let state = App {
         store: store.clone(),
         worker_host,
@@ -404,6 +410,7 @@ pub async fn start_with_desktop_preferences(
         cancellations,
         models,
         contributions,
+        sharing,
     };
     let mut app = router(state.clone());
     if let Some(group) = crate::api::workshop::start(state, shutdown.clone(), work_gate.clone())? {
@@ -440,6 +447,7 @@ pub async fn start_with_desktop_preferences(
             })?;
         eprintln!("Daemon shutdown: waiting for contribution runtime");
         let _ = contributions_task.await;
+        shutdown_sharing.stop();
         eprintln!("Daemon shutdown: waiting for title jobs");
         server_result?;
         titles.await?;

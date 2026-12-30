@@ -200,6 +200,22 @@ pub fn router(app: App) -> Router {
             get(information_sources).post(change_information_source),
         )
         .route("/api/v1/settings", get(settings).post(update_settings))
+        .route("/api/v1/sharing/status", get(super::sharing::status))
+        .route("/api/v1/sharing/start", post(super::sharing::start))
+        .route("/api/v1/sharing/stop", post(super::sharing::stop))
+        .route("/api/v1/sharing/access", get(super::sharing::list_access))
+        .route(
+            "/api/v1/sharing/invitations",
+            post(super::sharing::create_invitation),
+        )
+        .route(
+            "/api/v1/sharing/access/{id}",
+            delete(super::sharing::revoke_access),
+        )
+        .route(
+            "/api/v1/sharing/access/revoke-all",
+            post(super::sharing::revoke_all),
+        )
         .route(
             "/api/v1/plugins/ant3-core",
             get(core_plugin).put(set_core_plugin),
