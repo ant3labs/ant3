@@ -15,21 +15,7 @@ mod source_terms;
 pub use error::{Fault, PResult};
 pub const SCHEMA_VERSION: i64 = 64;
 
-// The desktop bridge can open the file before the runtime owns it.
 const SCHEMA: &str = include_str!("../migrations/sqlite/schema.sql");
-fn runtime_schema() -> &'static str {
-    SCHEMA
-        .split_once("-- Desktop client")
-        .expect("desktop section")
-        .0
-}
-
-fn desktop_schema() -> &'static str {
-    SCHEMA
-        .split_once("-- Shared with desktop")
-        .expect("shared section")
-        .1
-}
 
 #[derive(Clone)]
 pub struct Database {
@@ -65,7 +51,7 @@ impl Database {
         if version != SCHEMA_VERSION && (version != 0 || tx.table_exists(Some("main"), "runs")?) {
             return Err(fault(500, "database_version_unsupported"));
         }
-        tx.execute_batch(runtime_schema())?;
+        tx.execute_batch(SCHEMA)?;
         repositories::sources::backfill_index(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;

@@ -294,7 +294,6 @@ crates/
 │   │   │   ├── listener/
 │   │   │   │   └── forward.rs
 │   │   │   ├── access.rs
-│   │   │   ├── catalog.rs
 │   │   │   ├── listener.rs
 │   │   │   └── mod.rs
 │   │   ├── link/
@@ -335,8 +334,6 @@ crates/
 │   │   │   ├── plugins.rs
 │   │   │   └── resources.rs
 │   │   ├── repositories/
-│   │   │   ├── desktop/
-│   │   │   │   └── migration.rs
 │   │   │   ├── runs/
 │   │   │   │   ├── claims.rs
 │   │   │   │   ├── mod.rs
@@ -378,7 +375,6 @@ crates/
 │   │   │   ├── coverage.rs
 │   │   │   ├── delivery.rs
 │   │   │   ├── demand.rs
-│   │   │   ├── desktop.rs
 │   │   │   ├── diagnostics.rs
 │   │   │   ├── direct.rs
 │   │   │   ├── effects.rs

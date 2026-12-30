@@ -1,13 +1,11 @@
 //! Listener, advertised path and relay lifecycle shared by desktop and CLI hosts.
 mod access;
-mod catalog;
 mod listener;
 
 use crate::link::transport::{providers, start_relay};
 pub use access::{AccessEntry, AccessStore, PairingLink};
 use ant3_plugin_api::transport::{TransportProvider, TransportRelay};
 use anyhow::{Result, ensure};
-pub use catalog::StoredRouteCatalog;
 pub use listener::Gateway;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::Arc;

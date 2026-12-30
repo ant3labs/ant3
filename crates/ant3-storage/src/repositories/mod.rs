@@ -24,7 +24,6 @@ pub mod conversation;
 pub mod coverage;
 pub mod delivery;
 pub mod demand;
-pub mod desktop;
 pub mod diagnostics;
 pub mod direct;
 pub mod effects;

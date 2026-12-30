@@ -3,28 +3,6 @@ use crate::{Database, PResult};
 use rusqlite::{OptionalExtension as _, params};
 
 impl Database {
-    pub fn linked_route_catalog(&self, environment_id: &str) -> PResult<Option<String>> {
-        let connection = self.lock()?;
-        Ok(connection
-            .query_row(
-                "SELECT route_catalog FROM linked_environments WHERE id=?",
-                [environment_id],
-                |row| row.get::<_, Option<String>>(0),
-            )
-            .optional()?
-            .flatten())
-    }
-
-    pub fn save_linked_route_catalog(&self, environment_id: &str, catalog: &str) -> PResult<()> {
-        self.immediate_transaction(|tx| {
-            tx.execute(
-                "UPDATE linked_environments SET route_catalog=?2 WHERE id=?1",
-                rusqlite::params![environment_id, catalog],
-            )?;
-            Ok(())
-        })
-    }
-
     pub fn host_identity(&self) -> PResult<String> {
         self.immediate_transaction(|tx| {
             tx.execute(
