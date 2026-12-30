@@ -295,6 +295,7 @@ dependencies = [
  "tokio",
  "unicode-width",
  "zip",
+ "zstd 0.13.4",
 ]
 
 [[package]]
@@ -545,6 +546,7 @@ dependencies = [
  "fs2",
  "futures-util",
  "libc",
+ "objc2-foundation 0.3.2",
  "reqwest 0.13.5",
  "ring",
  "serde",

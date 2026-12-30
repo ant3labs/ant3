@@ -323,10 +323,10 @@
 <g>
 <rect x="619" y="2110" width="534" height="99" rx="12" fill="white" stroke="#CDD3D0" stroke-width="1.6"/>
 <rect x="620" y="2127" width="5" height="25" rx="2" fill="#684B86" stroke="#684B86" stroke-width="1.6"/>
-<text x="639" y="2140" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-session</text>
-<text x="1135" y="2139" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">会话交互</text>
+<text x="639" y="2140" font-size="23" font-weight="700" fill="#684B86" text-anchor="start" class="mono">ant3-harness / worker</text>
+<text x="1135" y="2139" font-size="17" font-weight="600" fill="#684B86" text-anchor="end">会话控制</text>
 <text x="639" y="2168" font-size="17" font-weight="450" fill="#1F2A2C" text-anchor="start" class="mono">session.plan.update · session.ask_user</text>
-<text x="639" y="2192" font-size="19" font-weight="450" fill="#506064" text-anchor="start">session.wait · 计划 / 追问 / 等待</text>
+<text x="639" y="2192" font-size="19" font-weight="450" fill="#506064" text-anchor="start">session.wait · 内建于 Harness 与 Worker</text>
 </g>
 <g>
 <rect x="1172" y="2110" width="534" height="99" rx="12" fill="white" stroke="#CDD3D0" stroke-width="1.6"/>

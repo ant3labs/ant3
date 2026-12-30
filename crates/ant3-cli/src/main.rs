@@ -252,25 +252,37 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
         if !cfg!(feature = "desktop") {
             return Err("Build ant3-cli with --features desktop".into());
         }
-        let spec = args.next().and_then(|arg| arg.into_string().ok()).ok_or("missing desktop launch specification")?;
+        let spec = args
+            .next()
+            .and_then(|arg| arg.into_string().ok())
+            .ok_or("missing desktop launch specification")?;
         let spec: ant3_server::desktop_runtime::LaunchSpec = serde_json::from_str(&spec)?;
-        let watcher = PathBuf::from(args.next().ok_or("missing desktop background watcher")?);
-        let data_dir = spec.data_dir.clone();
-        let desktop_dir = spec.desktop_dir.clone();
-        return ant3_server::desktop_runtime::run(spec, async move {
-            let mut child = match tokio::process::Command::new(watcher)
-                .arg("--watch-managed-runs").arg(data_dir).arg(desktop_dir)
-                .stdin(std::process::Stdio::piped())
-                .stdout(std::process::Stdio::null())
-                .kill_on_drop(true).spawn() {
-                    Ok(child) => child,
-                    Err(error) => { eprintln!("Desktop background watcher: {error}"); return; }
-                };
-            // Keep the pipe open while this daemon is alive. The watcher exits
-            // on EOF even if the daemon is terminated before normal cleanup.
-            let _lifetime = child.stdin.take();
-            let _ = child.wait().await;
-        }).await.map_err(Into::into);
+        return ant3_server::desktop_runtime::run_managed(spec)
+            .await
+            .map_err(Into::into);
+    }
+    if command.as_deref()
+        == Some(std::ffi::OsStr::new(
+            ant3_server::desktop_runtime::EXPORT_LEGACY_DESKTOP_STORE_FLAG,
+        ))
+    {
+        let dir = PathBuf::from(args.next().ok_or("missing desktop data directory")?);
+        return ant3_server::desktop_runtime::export_legacy_desktop_store(&dir)
+            .map_err(Into::into);
+    }
+    if command.as_deref() == Some(std::ffi::OsStr::new("--zstd-stdout")) {
+        use std::io::Write as _;
+        let path = args
+            .next()
+            .and_then(|value| value.into_string().ok())
+            .ok_or("missing compressed transcript path")?;
+        let file = std::fs::File::open(&path)?;
+        let mut decoder = zstd::stream::read::Decoder::new(std::io::BufReader::new(file))?;
+        let stdout = std::io::stdout();
+        let mut output = stdout.lock();
+        std::io::copy(&mut decoder, &mut output)?;
+        output.flush()?;
+        return Ok(());
     }
     if command.as_deref()
         == Some(std::ffi::OsStr::new(

@@ -2,6 +2,8 @@ pub mod api;
 mod bootstrap;
 pub mod desktop_acp;
 #[cfg(target_os = "macos")]
+#[cfg(target_os = "macos")]
+mod desktop_power;
 pub mod desktop_runtime;
 pub mod gateway;
 pub mod link;

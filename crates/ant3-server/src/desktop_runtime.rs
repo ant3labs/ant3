@@ -20,6 +20,7 @@ use tokio::{
 
 pub const FLAG: &str = "--app-daemon";
 pub const PROTOCOL_FLAG: &str = "--desktop-runtime-protocol";
+pub const EXPORT_LEGACY_DESKTOP_STORE_FLAG: &str = "--export-legacy-desktop-store";
 pub const PROTOCOL_VERSION: &str = "1";
 pub const CONTROL_SOCKET: &str = "daemon-control.sock";
 const RPC: Duration = Duration::from_secs(3);
@@ -36,6 +37,37 @@ pub struct LaunchSpec {
 }
 
 type IdleReservation = OwnedRwLockWriteGuard<()>;
+
+#[cfg(target_os = "macos")]
+pub async fn run_managed(spec: LaunchSpec) -> Result<()> {
+    let wake = crate::desktop_power::watch_managed_runs(
+        spec.data_dir.clone(),
+        spec.desktop_dir.clone(),
+    );
+    run(spec, wake).await
+}
+
+pub fn export_legacy_desktop_store(dir: &Path) -> Result<()> {
+    use ant3_storage::repositories::desktop::{DesktopReader, LegacyDesktopExport};
+    use std::io::Write as _;
+
+    let database = ant3_storage::database::path(dir);
+    let payload = if database.is_file() {
+        let reader = DesktopReader::open(&database, Duration::from_secs(5))?;
+        reader.export_legacy_store()?
+    } else {
+        LegacyDesktopExport {
+            preferences: Default::default(),
+            environments: Vec::new(),
+            imported_sessions: Vec::new(),
+        }
+    };
+    let mut stdout = std::io::stdout().lock();
+    serde_json::to_writer(&mut stdout, &payload)?;
+    stdout.write_all(b"\n")?;
+    stdout.flush()?;
+    Ok(())
+}
 
 pub async fn run(
     spec: LaunchSpec,

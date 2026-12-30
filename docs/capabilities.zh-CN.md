@@ -311,6 +311,7 @@ crates/
 │   │   ├── bootstrap.rs
 │   │   ├── contracts.rs
 │   │   ├── desktop_acp.rs
+│   │   ├── desktop_power.rs
 │   │   ├── desktop_runtime.rs
 │   │   ├── lib.rs
 │   │   ├── limits.rs
