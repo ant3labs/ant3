@@ -345,7 +345,8 @@ impl Ant {
             .models
             .get(model)
             .ok_or_else(|| Error::new("unknown_model"))?;
-        let budget = context::ContextBudget::resolve(&self.context_settings, &model.context_limits())?;
+        let mut limits = model.context_limits();
+        let mut budget = context::ContextBudget::resolve(&self.context_settings, &limits)?;
         let model_metadata = model.metadata();
         let mut tools = task
             .tools
@@ -527,7 +528,7 @@ impl Ant {
         let mut input_limit_repair_attempted = false;
         // Deltas of the model call in flight, kept so an interrupted call still
         // contributes the text the user already saw.
-        let live = LiveOutput::default();
+        let mut live = LiveOutput::default();
         let mut live_unreported = false;
         let result = async {
             self.emit(&ctx, &sequence, "started", json!({"task":task.name,"session_id":session_id,"input":ctx.original_text})).await?;
@@ -607,15 +608,18 @@ impl Ant {
                         &instructions, &tools, portable_history_before.unwrap_or(0))?;
                     crate::context::project(&mut projected)?;
                     let mut used = budget.used_tokens(&session, &projected, &model_id, &model_metadata)?;
-                    self.trace(&ctx,"context_usage",json!({"used_tokens":used,"window_tokens":budget.window_tokens,"used_percent":used as f64 * 100.0 / budget.window_tokens as f64,"budget":budget})).await;
                     let forced = input_limit_error.take();
+                    if forced.is_some() {
+                        // The service rejected this size. Keep the smaller budget
+                        // for subsequent rounds even if its catalog was stale.
+                        limits.window_tokens = Some(budget.window_tokens.min(used));
+                        budget = context::ContextBudget::resolve(&self.context_settings, &limits)?;
+                    }
+                    self.trace(&ctx,"context_usage",json!({"used_tokens":used,"window_tokens":budget.window_tokens,"used_percent":used as f64 * 100.0 / budget.window_tokens as f64,"budget":budget})).await;
                     let trigger = if forced.is_some() { "input_limit" } else { "threshold" };
                     if used >= budget.trigger_tokens() || forced.is_some() {
-                        let target = if forced.is_some() {
-                            budget.target_tokens().min(used.saturating_sub(1))
-                        } else {
-                            budget.target_tokens()
-                        };
+                        let target = budget.target_tokens();
+                        let summary_deadline = Instant::now() + Duration::from_secs(60);
                         let fallback_target = target.min(budget.input_limit().saturating_sub(1));
                         let generations = session
                             .compaction
@@ -624,7 +628,9 @@ impl Ant {
                         while used > target {
                             let before = used;
                             let summary_chain = session.compaction.as_ref().map_or(0, |c| c.generations);
-                            let Some((through, mut input)) = budget.plan(&session)? else {
+                            let expired = Instant::now() >= summary_deadline;
+                            let plan = if expired { None } else { budget.plan(&session)? };
+                            let Some((through, mut input)) = plan else {
                                 let Some(comp) = budget.fallback(
                                     &session,
                                     &instructions,
@@ -651,7 +657,7 @@ impl Ant {
                                     return Err(error);
                                 }
                                 self.trace(&ctx,"compaction_fallback",json!({
-                                    "trigger":trigger,"reason":"no_plan","through":through_fallback,
+                                    "trigger":trigger,"reason":if expired { "compaction_timeout" } else { "no_plan" },"through":through_fallback,
                                     "before_tokens":before,"after_tokens_estimate":after,
                                     "target_tokens":target,"generations":generations,
                                 })).await;
@@ -686,9 +692,14 @@ impl Ant {
                                 "compaction",
                             )?);
                             let began = Instant::now();
+                            let summary_cancel = cancel.child_token();
+                            let wait = self.remaining(start)?.min(summary_deadline.saturating_duration_since(began));
                             let outcome = tokio::select! { biased;
                                 _=cancel.cancelled()=>Err(Error::new("cancelled")),
-                                r=tokio::time::timeout(self.remaining(start)?, model.complete(input,&internal,cancel.clone()))=>r.map_err(|_|Error::new("timeout")).and_then(|r|r)
+                                r=tokio::time::timeout(wait, model.complete(input,&internal,summary_cancel.clone()))=>r.unwrap_or_else(|_| {
+                                    summary_cancel.cancel();
+                                    Err(Error::new("compaction_timeout"))
+                                })
                             };
                             if outcome.as_ref().err().is_some_and(|error| error.code == CapacityWait::ERROR_CODE) {
                                 undispatched_request = session.requests.len().checked_sub(1);
@@ -824,7 +835,8 @@ impl Ant {
                     session.requests.pop();
                     return Err(Error::new("policy_tool_not_allowed"));
                 }
-                if budget.used_tokens(&session, &input, &model_id, &model_metadata)? > budget.input_limit() {
+                let input_tokens = budget.used_tokens(&session, &input, &model_id, &model_metadata)?;
+                if input_tokens > budget.input_limit() {
                     session.requests.pop();
                     return Err(Error::new("context_limit"));
                 }
@@ -841,6 +853,10 @@ impl Ant {
                     "previous_turns":prior_prefix.len().saturating_sub(1),"shared_turns":shared.saturating_sub(1),
                     "header_changed":!prior_prefix.is_empty() && shared==0});
                 prior_prefix=prefix;
+                if let Some(max_output) = limits.max_output_tokens {
+                    let available = budget.window_tokens.saturating_sub(input_tokens);
+                    live = LiveOutput::default().with_max_output_tokens(max_output.min(available) as u64);
+                }
                 live.set_metadata(metadata);
                 self.trace(&ctx,"model_request",json!({"model":model.metadata(),"input":input})).await;
                 let remaining = self.remaining(start)?;
@@ -945,6 +961,8 @@ impl Ant {
                             .is_some_and(FailureKind::can_resume);
                     })?,
                 };
+                // Only consecutive rejections share the one-repair limit.
+                input_limit_repair_attempted = false;
                 if let Some(tokens) = &reply.usage {
                     saw_usage = true;
                     total_input = total_input.saturating_add(tokens.input);

@@ -1,7 +1,7 @@
 use crate::Protocol;
 use crate::Provider;
 use ant3_plugin_api::error::{PResult, fault};
-use ant3_plugin_api::model::ModelInput;
+use ant3_plugin_api::model::{ModelBackend, ModelContextLimits, ModelInput};
 use serde_json::Value;
 
 /// A model returned by a service's model list endpoint, including optional
@@ -114,14 +114,55 @@ impl Provider {
                     .map(str::to_owned),
                 free,
                 opencode_free: false,
-                context_window_tokens: positive(&model["limit"]["context"], MAX_CONTEXT_TOKENS)
-                    .or_else(|| positive(&model["context_length"], MAX_CONTEXT_TOKENS)),
+                context_window_tokens: [
+                    &model["max_model_len"],
+                    &model["limit"]["context"],
+                    &model["context_length"],
+                ]
+                .into_iter()
+                .filter_map(|value| positive(value, MAX_CONTEXT_TOKENS))
+                .min(),
                 max_output_tokens: positive(&model["limit"]["output"], MAX_CONTEXT_TOKENS)
                     .or_else(|| positive(&model["max_output_tokens"], MAX_CONTEXT_TOKENS))
                     .or_else(|| positive(&model["top_provider"]["max_completion_tokens"], MAX_CONTEXT_TOKENS)),
             });
         }
         result
+    }
+
+    /// A saved model may predate a change to the serving engine's window.
+    /// Probe once per run, never per generation. Listing is optional.
+    pub async fn execution_limits(&self) -> ModelContextLimits {
+        let mut limits = self.context_limits();
+        if self.protocol != Protocol::OpenaiCompatible || self.opencode_root.is_some() {
+            return limits;
+        }
+        let url = self.models_url();
+        let Ok(Ok(models)) = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            self.fetch_model_list(&url),
+        )
+        .await
+        else {
+            return limits;
+        };
+        if let Some(entry) = self
+            .catalog_entries(models)
+            .into_iter()
+            .find(|m| m.id == self.model)
+        {
+            limits.window_tokens = limits
+                .window_tokens
+                .into_iter()
+                .chain(entry.context_window_tokens)
+                .min();
+            limits.max_output_tokens = limits
+                .max_output_tokens
+                .into_iter()
+                .chain(entry.max_output_tokens)
+                .min();
+        }
+        limits
     }
 
     pub async fn discover_model_catalog(&self) -> PResult<Vec<DiscoveredModel>> {

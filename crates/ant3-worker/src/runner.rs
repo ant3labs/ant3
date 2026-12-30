@@ -145,6 +145,7 @@ struct RunObserver {
 }
 struct StreamingModel {
     frames: Frames,
+    limits: ant3::ModelContextLimits,
     provider: Arc<dyn ant3_plugin_api::model::ModelBackend>,
     workspace: Option<std::path::PathBuf>,
     store: Host,
@@ -186,7 +187,7 @@ impl Model for StreamingModel {
         metadata
     }
     fn context_limits(&self) -> ant3::ModelContextLimits {
-        self.provider.context_limits()
+        self.limits.clone()
     }
     async fn complete(
         &self,
@@ -954,6 +955,7 @@ pub(super) async fn execute(
     let provider = provider?;
     let model: Arc<dyn Model> = Arc::new(StreamingModel {
         frames: frames.clone(),
+        limits: provider.execution_limits().await,
         provider: plugin_host
             .activate_model_for(
                 ant3_models::plugin(provider.clone()),
