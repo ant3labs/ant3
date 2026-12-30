@@ -494,6 +494,10 @@ impl LiveOutput {
         }
     }
 
+    pub fn waiting_for_first_output(&self) -> bool {
+        self.observing_first_output.load(Ordering::Relaxed)
+    }
+
     pub fn take_transport_attempts(&self) -> Vec<TransportAttempt> {
         self.observing_first_output.store(false, Ordering::Relaxed);
         std::mem::take(&mut *self.attempts.lock().unwrap())

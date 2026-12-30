@@ -40,7 +40,6 @@ fn plugin_with_capabilities(
         host,
         frames,
         worker: Default::default(),
-        busy: Arc::new(tokio::sync::Semaphore::new(1)),
         research,
     });
     let spec = browser.spec();
@@ -69,11 +68,9 @@ struct Browser {
     host: Arc<dyn BrowserHost>,
     frames: FrameSink,
     research: Option<BrowserResearch>,
-    worker: tokio::sync::OnceCell<mpsc::Sender<Job>>,
-    busy: Arc<tokio::sync::Semaphore>,
+    worker: tokio::sync::Mutex<Option<mpsc::Sender<Job>>>,
 }
 struct Job {
-    _permit: tokio::sync::OwnedSemaphorePermit,
     args: Value,
     cancel: CancellationToken,
     reply: oneshot::Sender<Result<(Value, Option<Vec<u8>>)>>,
@@ -81,6 +78,8 @@ struct Job {
 // V8 isolates must stay on their owning thread. Dropping this run's sender
 // tears down the page, cookies and JS runtime on that same thread.
 fn start(host: Arc<dyn BrowserHost>) -> Result<mpsc::Sender<Job>> {
+    static WORKERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32);
+    let worker_slot = WORKERS.try_acquire().map_err(|_| "browser_busy_timeout".to_owned())?;
     let (tx, mut rx) = mpsc::channel::<Job>(1);
     let fail = |_| "browser_unavailable".to_owned();
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -88,6 +87,7 @@ fn start(host: Arc<dyn BrowserHost>) -> Result<mpsc::Sender<Job>> {
         .build()
         .map_err(fail)?;
     std::thread::Builder::new().name("ant3-browser".into()).stack_size(8*1024*1024).spawn(move||{
+        let _worker_slot = worker_slot;
         rt.block_on(async move{
             let mut state=State::default();
             while let Some(job)=rx.recv().await{
@@ -147,45 +147,34 @@ impl Browser {
             );
         let visit =
             matches!(args["action"].as_str(), Some("open" | "new_tab")) && args["url"].is_string();
-        let worker = self
-            .worker
-            .get_or_try_init(|| async { start(self.host.clone()) })
-            .await?;
+        let mut worker = self.worker.try_lock().map_err(|_| "browser_busy_timeout".to_owned())?;
+        if worker.as_ref().is_none_or(mpsc::Sender::is_closed) {
+            *worker = Some(start(self.host.clone())?);
+        }
         let (reply, rx) = oneshot::channel();
-        let permit = self.busy.clone().try_acquire_owned()
-            .map_err(|_| "browser_busy_timeout".to_owned())?;
         let job_cancel = cancel.child_token();
         let _cancel_job = job_cancel.clone().drop_guard();
-        tokio::select! {
-            biased;
-            _ = cancel.cancelled() => return Err("cancelled".to_owned()),
-            sent = tokio::time::timeout(
-                Duration::from_secs(10),
-                worker.send(Job {
-                    _permit: permit,
-                    args,
-                    cancel: job_cancel,
-                    reply,
-                }),
-            ) => {
-                match sent {
-                    Ok(Ok(())) => {}
-                    Ok(Err(_)) => return Err("browser_closed".to_owned()),
-                    Err(_) => return Err("browser_busy_timeout".to_owned()),
-                }
-            }
+        if worker.as_ref().unwrap().try_send(Job { args, cancel: job_cancel, reply }).is_err() {
+            *worker = None;
+            return Err("browser_closed".to_owned());
         }
-        let (mut content, image) = tokio::select! {
+        let result = tokio::select! {
             biased;
-            _ = cancel.cancelled() => return Err("browser_cancelled_outcome_unknown".to_owned()),
-            res = tokio::time::timeout(Duration::from_secs(45), rx) => {
-                match res {
-                    Ok(Ok(inner)) => inner?,
-                    Ok(Err(_)) => return Err("browser_stopped_outcome_unknown".to_owned()),
-                    Err(_) => return Err("browser_timeout_outcome_unknown".to_owned()),
-                }
-            }
+            _ = cancel.cancelled() => Err("browser_cancelled_outcome_unknown".to_owned()),
+            res = tokio::time::timeout(Duration::from_secs(45), rx) => match res {
+                Ok(Ok(inner)) => inner,
+                Ok(Err(_)) => Err("browser_stopped_outcome_unknown".to_owned()),
+                Err(_) => Err("browser_timeout_outcome_unknown".to_owned()),
+            },
         };
+        if result.as_ref().is_err_and(|error| matches!(error.as_str(),
+            "browser_cancelled_outcome_unknown" | "browser_stopped_outcome_unknown" | "browser_timeout_outcome_unknown"))
+        {
+            // Never replay the abandoned action. The next explicit call gets a fresh session.
+            *worker = None;
+        }
+        drop(worker);
+        let (mut content, image) = result?;
         if matches!(content["error"].as_str(), Some("unknown_tab" | "tab_limit")) {
             return Ok(Output { content, changed: false });
         }

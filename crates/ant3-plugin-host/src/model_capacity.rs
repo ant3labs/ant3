@@ -40,7 +40,8 @@ struct Queue {
     in_flight: usize,
     cooldown_until_ms: i64,
     successes: usize,
-    waiting: BTreeMap<u64, i64>,
+    waiting: BTreeMap<u64, (i64, usize)>,
+    occupied: usize,
 }
 
 impl Queue {
@@ -52,6 +53,7 @@ impl Queue {
             cooldown_until_ms: 0,
             successes: 0,
             waiting: BTreeMap::new(),
+            occupied: 0,
         }
     }
 
@@ -104,13 +106,14 @@ pub fn admission_status() -> Value {
         .groups
         .iter()
         .map(|(group, queue)| {
-            let oldest_order = queue.waiting.values().min().copied();
+            let oldest_order = queue.waiting.values().map(|&(order, _)| order).min();
             serde_json::json!({
                 "group": group,
                 "limit": queue.limit,
                 "ceiling": queue.ceiling(state.slots),
                 "in_flight": queue.in_flight,
                 "waiting": queue.waiting.len(),
+                "occupied_slots": queue.occupied,
                 "oldest_wait_ms": oldest_order
                     .map(|order| now.saturating_sub(order).max(0))
                     .unwrap_or(0),
@@ -171,7 +174,7 @@ impl Drop for Waiter<'_> {
     }
 }
 
-struct Permit<'a>(&'a str);
+struct Permit<'a>(&'a str, usize);
 
 impl Permit<'_> {
     fn observe(&self, result: &mut Result<ModelReply>, group: &str) {
@@ -215,7 +218,9 @@ impl Drop for Permit<'_> {
     fn drop(&mut self) {
         let mut state = ADMISSION.lock().unwrap();
         state.in_flight -= 1;
-        state.groups.get_mut(self.0).unwrap().in_flight -= 1;
+        let queue = state.groups.get_mut(self.0).unwrap();
+        queue.in_flight -= 1;
+        queue.occupied -= self.1;
         CHANGED.notify_waiters();
     }
 }
@@ -242,6 +247,7 @@ async fn acquire<'a>(
     live: &LiveOutput,
     call: ModelCall,
     cancel: &CancellationToken,
+    weight: usize,
 ) -> Result<Permit<'a>> {
     let start = Instant::now();
     let queued_at = call.queued_at_ms.unwrap_or_else(now_ms).min(now_ms());
@@ -257,7 +263,7 @@ async fn acquire<'a>(
             .waiting
             .insert(
                 ticket,
-                queued_at.saturating_add(priority_offset(call.purpose)),
+                (queued_at.saturating_add(priority_offset(call.purpose)), weight),
             );
         ticket
     };
@@ -276,10 +282,15 @@ async fn acquire<'a>(
                 state
                     .groups
                     .values()
-                    .filter(|queue| now >= queue.cooldown_until_ms && queue.in_flight < queue.limit)
-                    .flat_map(|queue| queue.waiting.iter())
-                    .min_by_key(|(id, order)| (**order, **id))
-                    .map(|(&id, _)| id)
+                    .filter(|queue| now >= queue.cooldown_until_ms && queue.limit > 0)
+                    .filter_map(|queue| {
+                        let (&id, &(order, weight)) = queue.waiting.iter()
+                            .min_by_key(|(id, (order, _))| (*order, **id))?;
+                        let weight = weight.min(queue.limit);
+                        (queue.occupied + weight <= queue.limit).then_some((order, id))
+                    })
+                    .min()
+                    .map(|(_, id)| id)
             } else {
                 None
             };
@@ -289,6 +300,8 @@ async fn acquire<'a>(
                 let queue = state.groups.get_mut(group).unwrap();
                 queue.waiting.remove(&ticket);
                 queue.in_flight += 1;
+                let weight = weight.min(queue.limit);
+                queue.occupied += weight;
                 live.record_admission(CapacityAdmission {
                     group: group.to_owned(),
                     scope: scope.to_owned(),
@@ -300,7 +313,7 @@ async fn acquire<'a>(
                     total_limit,
                 });
                 CHANGED.notify_waiters();
-                return Ok(Permit(group));
+                return Ok(Permit(group, weight));
             }
             let until = state.groups.get(group).unwrap().cooldown_until_ms;
             (until > now).then_some(until)
@@ -429,6 +442,7 @@ impl ScheduledModel {
                         queued_at_ms: (queued_at > 0).then_some(queued_at),
                     },
                     &cancel,
+                    estimated_input.div_ceil(65_536).clamp(1, 64) as usize,
                 )
                 .await?,
             ),
@@ -459,10 +473,27 @@ impl ScheduledModel {
                 self.inner.complete(input, live, cancel.clone()).await
             }
         };
+        let first_output_limit = Duration::from_secs(
+            (90 + 45 * estimated_input.div_ceil(65_536)).min(300),
+        );
+        let first_output_timeout = async {
+            if !streamed || self.group.is_none() {
+                std::future::pending::<()>().await;
+            }
+            tokio::time::sleep(first_output_limit).await;
+            if !live.waiting_for_first_output() {
+                std::future::pending::<()>().await;
+            }
+        };
         let mut result = tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(Error::new("cancelled")),
             result = request => result,
+            _ = first_output_timeout => Err(Error::new("provider_timeout").explain(
+                "Model service did not produce output before the first-output deadline.",
+                serde_json::json!({"model_failure": FailureKind::Transport,
+                    "phase": "first_output", "timeout_seconds": first_output_limit.as_secs()}),
+            )),
         };
         if let (Some(group), Some(permit)) = (self.group.as_deref(), permit) {
             permit.observe(&mut result, group);
@@ -525,7 +556,7 @@ impl ModelBackend for ScheduledModel {
             Some(group) => Some(
                 tokio::time::timeout(
                     INLINE_RUN_WAIT,
-                    acquire(group, &self.scope, &live, call, &cancel),
+                    acquire(group, &self.scope, &live, call, &cancel, 1),
                 )
                 .await
                 .map_err(|_| ModelServiceError {

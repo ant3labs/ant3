@@ -133,12 +133,34 @@ const MAX_SNAPSHOT_ENTRIES: usize = 4096;
 const MAX_SNAPSHOT_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Default)]
 struct Snapshot {
-    files: BTreeMap<String, Option<Vec<u8>>>,
+    files: BTreeMap<String, Option<Arc<Vec<u8>>>>,
+    stamps: BTreeMap<String, FileStamp>,
     complete: bool,
     limited: bool,
 }
+#[derive(PartialEq, Eq)]
+struct FileStamp {
+    len: u64,
+    modified: std::time::SystemTime,
+    #[cfg(unix)]
+    identity: (u64, u64, i64, i64),
+}
+
+impl FileStamp {
+    fn read(meta: &fs::Metadata) -> Option<Self> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Some(Self {
+            len: meta.len(),
+            modified: meta.modified().ok()?,
+            #[cfg(unix)]
+            identity: (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec()),
+        })
+    }
+}
+
 impl Snapshot {
-    fn read(root: &Path) -> PResult<Self> {
+    fn read(root: &Path, before: Option<&Self>) -> PResult<Self> {
         let mut snapshot = Self {
             complete: true,
             ..Default::default()
@@ -179,7 +201,17 @@ impl Snapshot {
                         .insert(name.replace(std::path::MAIN_SEPARATOR, "/"), None);
                     continue;
                 }
-                let size = entry.metadata().map_err(io)?.len();
+                let name = name.replace(std::path::MAIN_SEPARATOR, "/");
+                let metadata = entry.metadata().map_err(io)?;
+                let size = metadata.len();
+                let stamp = FileStamp::read(&metadata);
+                if let Some(before) = before
+                    && stamp.as_ref().is_some_and(|stamp| before.stamps.get(&name) == Some(stamp))
+                    && let Some(contents) = before.files.get(&name)
+                {
+                    snapshot.files.insert(name, contents.clone());
+                    continue;
+                }
                 let contents = if size <= MAX_BYTES as u64 && size <= remaining as u64 {
                     let mut bytes = Vec::new();
                     fs::File::open(&path)
@@ -189,7 +221,7 @@ impl Snapshot {
                         .map_err(io)?;
                     if bytes.len() as u64 == size {
                         remaining -= bytes.len();
-                        Some(bytes)
+                        Some(Arc::new(bytes))
                     } else {
                         snapshot.limited = true;
                         None
@@ -198,9 +230,10 @@ impl Snapshot {
                     snapshot.limited = true;
                     None
                 };
-                snapshot
-                    .files
-                    .insert(name.replace(std::path::MAIN_SEPARATOR, "/"), contents);
+                if let Some(stamp) = stamp {
+                    snapshot.stamps.insert(name.clone(), stamp);
+                }
+                snapshot.files.insert(name, contents);
             }
         }
         Ok(snapshot)
@@ -252,7 +285,7 @@ impl CommandChange {
         let before = if capture.overlapped() {
             None
         } else {
-            tokio::task::spawn_blocking(move || Snapshot::read(&scan_root))
+            tokio::task::spawn_blocking(move || Snapshot::read(&scan_root, None))
                 .await
                 .ok()
                 .and_then(|r| r.ok())
@@ -296,7 +329,7 @@ impl CommandChange {
                 self.tracking_failure("workspace_snapshot_unavailable");
                 return observed;
             };
-            let Ok(after) = Snapshot::read(&self.root) else {
+            let Ok(after) = Snapshot::read(&self.root, Some(before)) else {
                 self.tracking_failure("workspace_snapshot_unavailable");
                 return observed;
             };
@@ -312,7 +345,7 @@ impl CommandChange {
                     continue;
                 };
                 let old = match before.files.get(path) {
-                    Some(Some(old)) if old == bytes => continue,
+                    Some(Some(old)) if Arc::ptr_eq(old, bytes) || old == bytes => continue,
                     Some(Some(old)) => Some(old.as_slice()),
                     Some(None) => continue,
                     None if before.complete => None,
@@ -325,7 +358,7 @@ impl CommandChange {
                 observed = true;
                 if self
                     .store
-                    .record_workspace_change(&self.run, path, old, Some(&digest(bytes)))
+                    .record_workspace_change(&self.run, path, old, Some(&digest(bytes.as_slice())))
                     .is_err()
                 {
                     self.tracking_failure("workspace_history_write_failed");
@@ -343,7 +376,7 @@ impl CommandChange {
                     observed = true;
                     if self
                         .store
-                        .record_workspace_change(&self.run, path, Some(old), None)
+                        .record_workspace_change(&self.run, path, Some(old.as_slice()), None)
                         .is_err()
                     {
                         self.tracking_failure("workspace_history_write_failed");
