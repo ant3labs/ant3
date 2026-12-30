@@ -204,93 +204,42 @@ pub(crate) fn start(
             tokio::select! {_=shutdown.cancelled()=>{},_=run=>{}}
         });
     }
-    tokio::spawn(dispatch::recover(app.clone(), group.clone(), stop.clone()));
+    dispatch::spawn_recovery(app.clone(), group.clone(), stop.clone());
     tokio::spawn(transfers::maintain(
         app.store.clone(),
         group.clone(),
         stop.clone(),
     ));
-    let workers = group.peers.clone();
+    let peers = group
+        .peers
+        .iter()
+        .cloned()
+        .map(|peer| Arc::new(WorkshopPeerAdapter { peer: Arc::new(peer) }))
+        .collect::<Vec<_>>();
+    let store_for_free = app.store.clone();
+    let host_for_free = app.worker_host.clone();
+    let store_for_settle = app.store.clone();
     let group_for_settlement = group.clone();
-    tokio::spawn(async move {
-        let poll = async {
-            let mut running = tokio::task::JoinSet::new();
-            loop {
-                while running.try_join_next().is_some() {}
-                if !app.store.core_enabled().unwrap_or(false) {
-                    tokio::time::sleep(Duration::from_millis(1500)).await;
-                    continue;
-                }
-                let free = local_capabilities(&app.store, &app.worker_host, true)
+    ant3_platform::collaboration::workshop::remote_scheduler::spawn_remote_worker_scheduler(
+        ant3_platform::collaboration::workshop::remote_scheduler::RemoteWorkerSchedulerConfig {
+            store: app.store.clone(),
+            worker_host: app.worker_host.clone(),
+            models: app.models.clone(),
+            gate,
+            peers,
+            stop,
+            free_capacity: move || {
+                local_capabilities(&store_for_free, &host_for_free, true)
                     .ok()
                     .and_then(|c| c["free"].as_u64())
-                    .unwrap_or(0) as usize;
-                if let Ok(Some(_core)) = app.store.begin_core_operation()
-                    && let Err(e) = participation::settle(&app.store, &group_for_settlement)
-                {
-                    eprintln!("Workshop settlement: {e}");
-                }
-                for peer in &workers {
-                    if !peer.online() || running.len() >= free {
-                        continue;
-                    }
-                    let Ok(Some(core)) = app.store.begin_core_operation() else {
-                        continue;
-                    };
-                    let Some(model) = app
-                        .store
-                        .configured_models(&app.models)
-                        .1
-                        .default_provider()
-                    else {
-                        continue;
-                    };
-                    let Ok(permit) = gate.clone().try_read_owned() else {
-                        continue;
-                    };
-                    let protocol_version = worker::WORKER_PROTOCOL_VERSION;
-                    let remote_workspace = {
-                        let mirror = peer.mirror.read().unwrap();
-                        if mirror.capabilities["worker_protocol_version"] != protocol_version { continue; }
-                        let tools = serde_json::from_value::<Vec<String>>(mirror.capabilities["temporary_workspace_tools"].clone()).unwrap_or_default();
-                        ant3_platform::worker_runtime::supports_temporary_workspace(&tools)
-                    };
-                    let tools: Vec<String> = ant3_platform::worker_runtime::temporary_workspace_tools(&app.worker_host)
-                        .into_iter().map(str::to_owned).collect();
-                    let temporary_workspace = remote_workspace && ant3_platform::worker_runtime::supports_temporary_workspace(&tools);
-                    let offer = if temporary_workspace {
-                        worker::Operation::OfferTemporaryWorkspace { protocol_version, tools }
-                    } else {
-                        worker::Operation::Offer { protocol_version }
-                    };
-                    if let Ok(value) = peer.worker(&offer).await
-                        && !value.is_null()
-                        && let Ok(assignment) = serde_json::from_value(value)
-                    {
-                        let peer = peer.clone();
-                        let store = temporary_workspace.then(|| app.worker_host.clone());
-                        running.spawn(async move {
-                            let _permit = permit;
-                            let _core = core;
-                            let transport =
-                                remote_worker::Transport::workshop(&peer, store.as_ref());
-                            if let Err(err) = ant3_platform::worker_runtime::execute_remote(
-                                &transport,
-                                model.clone(),
-                                assignment,
-                            )
-                            .await
-                            {
-                                eprintln!("Workshop execution: {err}");
-                            }
-                        });
-                    }
-                }
-                tokio::time::sleep(Duration::from_millis(1500)).await;
-            }
-        };
-        tokio::select! {_=stop.cancelled()=>{},_=poll=>{}}
-    });
+                    .unwrap_or(0) as usize
+            },
+            settle_participation: move || {
+                participation::settle(&store_for_settle, &group_for_settlement)
+                    .map_err(|err| err.to_string())
+            },
+        },
+    );
     Ok(Some(group))
 }
 
@@ -703,5 +652,36 @@ pub fn configure_workshop(dir: &std::path::Path, raw: Option<&str>) -> ServerRes
     } else {
         db.clear_workshop_membership()?;
         Ok(json!({"joined":false}))
+    }
+}
+
+struct WorkshopPeerAdapter {
+    peer: Arc<Peer>,
+}
+
+#[async_trait::async_trait]
+impl ant3_platform::collaboration::workshop::remote_scheduler::WorkshopRemotePeer
+    for WorkshopPeerAdapter
+{
+    fn online(&self) -> bool {
+        self.peer.online()
+    }
+
+    fn capabilities_snapshot(&self) -> Value {
+        self.peer.mirror.read().unwrap().capabilities.clone()
+    }
+
+    async fn offer_worker(&self, operation: &worker::Operation) -> Result<Value, String> {
+        self.peer.worker(operation).await.map_err(|err| err.to_string())
+    }
+
+    fn remote_transport(
+        &self,
+        temporary_workspace_host: Option<&ant3_platform::worker_runtime::Host>,
+    ) -> Box<dyn ant3_platform::worker_runtime::RemoteTransport> {
+        Box::new(remote_worker::OwnedWorkshopTransport::new(
+            self.peer.clone(),
+            temporary_workspace_host.cloned(),
+        ))
     }
 }

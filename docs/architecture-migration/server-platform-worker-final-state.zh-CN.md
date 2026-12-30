@@ -239,7 +239,7 @@ crates/ant3-server/src/api/workshop/sync.rs
     增量同步响应
 ```
 
-`api/workshop.rs` 从 918 行缩减到约 636 行，路由、认证、Peer transport、Workshop dispatch 和 relay 仍保留在 Server 适配域。dispatch 和 relay 已经通过无 HTTP 的 `handlers::publish_board` 调用发布业务。它们内部的设备选择、投票和交付决策属于阶段 6 的 Core / distributed 收口，Server 对 Platform facade 的进一步收口属于阶段 4。
+`api/workshop.rs` 的跨设备 Worker 轮询与容量调度已迁至 `crates/ant3-platform/src/collaboration/workshop/remote_scheduler.rs`，`api/workshop/dispatch.rs` 的设备选择、多数派投票、交付结算与恢复编排已迁至 `crates/ant3-platform/src/collaboration/workshop/dispatch_orchestrator.rs`，Fleet reconciliation 的补位与状态流转判定已迁至 `crates/ant3-platform/src/control/fleets.rs` 并由 Storage 事务回调保证原子提交；Server 仅保留路由、认证、Peer HTTP/Relay transport 与能力适配器。
 
 阶段 2 已完成。Server 的 Workshop 业务规则仍有部分位于 `dispatch.rs`、`participation.rs` 和 `transfers.rs`，它们的 Core / distributed 所有权迁移属于阶段 6。阶段 3、4、5 不在本阶段创建前置代码。
 

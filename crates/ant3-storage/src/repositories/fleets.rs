@@ -674,8 +674,36 @@ pub fn insert_fulfilled_slot(
     Ok(())
 }
 
+/// Snapshot of fleet slot/instance counts handed to Platform's state-machine rule.
+pub struct FleetReconcileSnapshot<'a> {
+    pub mode: &'a str,
+    pub state: &'a str,
+    pub desired: i64,
+    pub live: i64,
+    pub retiring: i64,
+    pub unmet: i64,
+}
+
+/// Pure transition outcome returned by Platform's fleet state-machine rule.
+pub struct FleetReconcileDecision {
+    pub next_state: &'static str,
+    pub complete_operations: bool,
+}
+
 impl crate::Database {
-    pub fn reconcile_fleets(&self, max_new: usize, at: i64) -> PResult<()> {
+    /// Atomically reconcile fleets inside one SQLite write transaction while delegating
+    /// slot replenishment eligibility and state transition decisions to Platform.
+    pub fn reconcile_fleets_with<FReplenish, FDecide>(
+        &self,
+        max_new: usize,
+        at: i64,
+        should_replenish: FReplenish,
+        decide: FDecide,
+    ) -> PResult<()>
+    where
+        FReplenish: Fn(&str) -> bool,
+        FDecide: Fn(FleetReconcileSnapshot<'_>) -> FleetReconcileDecision,
+    {
         self.immediate_transaction(|tx| {
             crate::repositories::lifecycle::reconcile_tx(tx, at)?;
             let rows = reconcile_fleets(tx)?;
@@ -685,7 +713,7 @@ impl crate::Database {
                 for agent in retiree_ids(tx, &fleet)? {
                     crate::repositories::lifecycle::drain_tx(tx, &agent, false, at)?;
                 }
-                if state != "draining" {
+                if should_replenish(&state) {
                     let missing = missing_slots(tx, &fleet, &mode, remaining)?;
                     for (slot, generation) in missing {
                         let agent = uuid::Uuid::new_v4().simple().to_string();
@@ -716,32 +744,32 @@ impl crate::Database {
                     }
                 }
                 let (live, retiring, unmet) = reconcile_counts(tx, &fleet, &mode)?;
-                let settled = retiring == 0 && unmet == 0 && (mode != "maintain" || live == desired);
-                let next = if state == "draining" {
-                    if live == 0 { "terminated" } else { "draining" }
-                } else if settled {
-                    if mode == "finite" && live == 0 { "completed" } else { "active" }
-                } else {
-                    "provisioning"
-                };
-                if state != next {
-                    set_fleet_state(tx, &fleet, next)?;
+                let decision = decide(FleetReconcileSnapshot {
+                    mode: &mode,
+                    state: &state,
+                    desired,
+                    live,
+                    retiring,
+                    unmet,
+                });
+                if state != decision.next_state {
+                    set_fleet_state(tx, &fleet, decision.next_state)?;
                     crate::repositories::events::append_tx(
                         tx,
                         "fleet.reconciled",
                         &fleet,
-                        &serde_json::json!({"from":state,"to":next,"current_count":live,"desired_count":desired}),
+                        &serde_json::json!({"from":state,"to":decision.next_state,"current_count":live,"desired_count":desired}),
                         at,
                     )?;
                 }
-                if (state == "draining" && live == 0) || (state != "draining" && settled) {
+                if decision.complete_operations {
                     let changed = crate::repositories::commands::complete_fleet_operations(tx, &fleet, at)?;
                     if changed > 0 {
                         crate::repositories::events::append_tx(
                             tx,
                             "fleet.operation_completed",
                             &fleet,
-                            &serde_json::json!({"state":next}),
+                            &serde_json::json!({"state":decision.next_state}),
                             at,
                         )?;
                     }

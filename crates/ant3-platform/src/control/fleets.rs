@@ -130,7 +130,12 @@ impl Store {
         self.database().operation(id)
     }
     pub fn reconcile_fleets(&self) -> PResult<()> {
-        self.database().reconcile_fleets(8, now())
+        self.database().reconcile_fleets_with(
+            8,
+            now(),
+            should_replenish_fleet,
+            decide_fleet_reconcile,
+        )
     }
 }
 
@@ -194,5 +199,38 @@ impl Store {
                 max_instances: crate::limits::INSTANCES,
                 at: now(),
             })
+    }
+}
+
+pub(crate) fn should_replenish_fleet(state: &str) -> bool {
+    state != "draining"
+}
+
+pub(crate) fn decide_fleet_reconcile(
+    snapshot: fleet_storage::FleetReconcileSnapshot<'_>,
+) -> fleet_storage::FleetReconcileDecision {
+    let settled = snapshot.retiring == 0
+        && snapshot.unmet == 0
+        && (snapshot.mode != "maintain" || snapshot.live == snapshot.desired);
+    let next_state = if snapshot.state == "draining" {
+        if snapshot.live == 0 {
+            "terminated"
+        } else {
+            "draining"
+        }
+    } else if settled {
+        if snapshot.mode == "finite" && snapshot.live == 0 {
+            "completed"
+        } else {
+            "active"
+        }
+    } else {
+        "provisioning"
+    };
+    let complete_operations = (snapshot.state == "draining" && snapshot.live == 0)
+        || (snapshot.state != "draining" && settled);
+    fleet_storage::FleetReconcileDecision {
+        next_state,
+        complete_operations,
     }
 }
