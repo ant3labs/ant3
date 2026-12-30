@@ -353,16 +353,24 @@ pub(crate) fn reconcile_verdict_storage(store: &Store) -> PResult<()> {
                 store.harvest_knowledge(&job)?;
             }
             "failed" => {
-                let used = store.database().audit_turn_count(task_id)?.1;
-                let chain_exhausted = store.database().board_rework_round(
-                    task_id,
-                    crate::core_host::algorithms::division::rework_cooldown_ms(
-                        store.database().task_rework_state(task_id)? + 1,
-                    ),
-                    crate::core_host::algorithms::division::REWORK_CHAIN_LIMIT,
-                )?;
-                let auto_rework =
-                    used < job["max_auto_reworks"].as_i64().unwrap_or_default() && !chain_exhausted;
+                let max_reworks = job["max_auto_reworks"].as_i64().unwrap_or_default();
+                let auto_rework = if max_reworks > 0 {
+                    let used = store.database().audit_turn_count(task_id)?.1;
+                    if used < max_reworks {
+                        let chain_exhausted = store.database().board_rework_round(
+                            task_id,
+                            crate::core_host::algorithms::division::rework_cooldown_ms(
+                                store.database().task_rework_state(task_id)? + 1,
+                            ),
+                            crate::core_host::algorithms::division::REWORK_CHAIN_LIMIT,
+                        )?;
+                        !chain_exhausted
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
                 let feedback = format!(
                     "Independent audit {} requested changes: {}",
                     job["id"].as_str().unwrap_or_default(),

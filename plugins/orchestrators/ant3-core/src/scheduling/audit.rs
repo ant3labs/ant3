@@ -45,7 +45,7 @@ pub fn plan(task: &Value, reviewers: Option<Reviewers>) -> PResult<Option<AuditP
         policy: BoardVerification {
             preset_name: name.into(),
             preset_version: version.into(),
-            max_auto_reworks: 1,
+            max_auto_reworks: 0,
         },
         unavailable,
     }))
