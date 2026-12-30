@@ -287,7 +287,7 @@ impl crate::Database {
                     .map(|body| serde_json::from_str(&body))
                     .transpose()?
                     .unwrap_or(Value::Null);
-                let unknown = state == "interrupted" || outcome_unknown(&report);
+                let unknown = state == "interrupted" || super::runs::outcome_unknown(&report);
                 let next = if unknown {
                     "unknown"
                 } else {
@@ -362,21 +362,6 @@ impl crate::Database {
             }
             Ok(())
         })
-    }
-}
-
-fn outcome_unknown(value: &Value) -> bool {
-    match value {
-        Value::Object(map) => map.iter().any(|(key, value)| {
-            (((key == "code" || key == "error")
-                && value
-                    .as_str()
-                    .is_some_and(|code| code.contains("outcome_unknown")))
-                || (key == "outcome_unknown" && value == &Value::Bool(true)))
-                || (key != "arguments" && key != "call" && outcome_unknown(value))
-        }),
-        Value::Array(items) => items.iter().any(outcome_unknown),
-        _ => false,
     }
 }
 

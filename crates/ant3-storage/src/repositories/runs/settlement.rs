@@ -302,17 +302,49 @@ fn merge_resumed_report(previous: Option<&str>, mut current: Value) -> PResult<V
     Ok(current)
 }
 
-pub(crate) fn outcome_unknown(value: &Value) -> bool {
-    match value {
-        Value::Object(map) => map.iter().any(|(key, value)| {
-            (((key == "code" || key == "error")
-                && value
-                    .as_str()
-                    .is_some_and(|s| s.contains("outcome_unknown")))
-                || (key == "outcome_unknown" && value == &Value::Bool(true)))
-                || (key != "arguments" && key != "call" && outcome_unknown(value))
-        }),
-        Value::Array(items) => items.iter().any(outcome_unknown),
-        _ => false,
+pub(crate) fn outcome_unknown(report: &Value) -> bool {
+    fn marker(key: &str, value: &Value) -> bool {
+        match key {
+            "code" | "error" => value.as_str().is_some_and(|s| s.contains("outcome_unknown")),
+            "outcome_unknown" => value == &Value::Bool(true),
+            _ => false,
+        }
     }
+
+    fn scan(value: &Value) -> bool {
+        match value {
+            Value::Object(map) => map.iter().any(|(key, child)| {
+                marker(key, child) || (!matches!(key.as_str(), "arguments" | "call") && scan(child))
+            }),
+            Value::Array(items) => items.iter().any(scan),
+            _ => false,
+        }
+    }
+
+    fn uncertain_observation(item: &Value) -> bool {
+        // A successful read may describe failures of *other* tasks. Only
+        // trust the host receipt at the report boundary, never nested data.
+        let receipt = &item["receipt"];
+        if receipt["outcome"] == "returned"
+            && matches!(receipt["execution"].as_str(), Some("dispatched" | "reused"))
+            && receipt["effect"] == "none"
+            && item["output"]["changed"] == false
+        {
+            let content = &item["output"]["content"];
+            return scan(receipt)
+                || marker("outcome_unknown", &content["outcome_unknown"])
+                || marker("code", &content["code"])
+                || marker("error", &content["error"])
+                || scan(&content["error"]);
+        }
+        scan(item)
+    }
+
+    let Some(fields) = report.as_object() else { return scan(report) };
+    fields.iter().any(|(key, value)| {
+        if key == "observations" && let Some(items) = value.as_array() {
+            return items.iter().any(uncertain_observation);
+        }
+        marker(key, value) || (!matches!(key.as_str(), "arguments" | "call") && scan(value))
+    })
 }
