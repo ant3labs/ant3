@@ -100,9 +100,16 @@ impl Tool for HarnessTool {
         cancel: CancellationToken,
         progress: &ToolProgress,
     ) -> Result<ToolOutput> {
-        self.0
-            .invoke_tool(context, arguments, cancel, progress)
-            .await
+        let output = self.0.invoke_tool(context, arguments, cancel, progress).await?;
+        // These checks run on the browser thread before any tab is changed.
+        if self.0.spec().name == "browser"
+            && let Some(code @ ("unknown_tab" | "tab_limit")) = output.content["error"].as_str()
+        {
+            return Err(Error::new(code)
+                .explain(output.content["message"].as_str().unwrap_or_default(), output.content["details"].clone())
+                .before_execution(ToolRetry::CorrectArguments));
+        }
+        Ok(output)
     }
 }
 
@@ -173,6 +180,11 @@ impl Tool for ClaimedTool {
         }
         let name = self.inner.spec().name;
         let mut args = args;
+        if name == "web.read" {
+            ant3_search::web::resolve_link(&mut args, |reference| {
+                self.store.search_result_url(&self.run, reference).map_err(|e| Error::new(e.1))
+            })?;
+        }
         if self
             .mode
             .is_some_and(|mode| mode.asks_for_action(&name, args["action"].as_str()))
@@ -399,7 +411,7 @@ impl RunToolPolicy<'_> {
                     | "workspace.file.write"
                     | "workspace.artifact.publish"
             );
-        if supports_workdir || require_claim || mode.is_some_and(|mode| mode.asks_for(&name)) {
+        if name == "web.read" || supports_workdir || require_claim || mode.is_some_and(|mode| mode.asks_for(&name)) {
             Arc::new(ClaimedTool {
                 inner,
                 supports_workdir,

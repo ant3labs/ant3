@@ -35,7 +35,7 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
                         blocks.push(json!({"type":"text","text":reply.text}));
                     }
                     for call in &reply.calls {
-                        blocks.push(json!({"type":"tool_use","id":call.id,"name":wire_tool_name(&call.name),"input":call.arguments}));
+                        blocks.push(json!({"type":"tool_use","id":call.id,"name":crate::wire::history_tool_name(&call.name, input),"input":call.arguments}));
                     }
                     blocks
                 };
@@ -55,7 +55,7 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
                             },
                         );
                         json!({"type":"tool_result","tool_use_id":observation.call.id,
-                        "content":observation.model_content().to_string(),"is_error":is_error})
+                        "content":crate::wire::tool_feedback(observation, input).to_string(),"is_error":is_error})
                     })
                     .collect::<Vec<_>>();
                 json!({"role":"user","content":results})

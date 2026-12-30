@@ -67,12 +67,7 @@ async fn extract(
         .with_max_output_tokens(640)
         .with_purpose(ant3_plugin_api::model::ModelPurpose::Learning);
     let attempt = uuid::Uuid::new_v4().to_string();
-    let result = tokio::select! {
-        biased;
-        _=cancel.cancelled()=>Err(Error::new("cancelled")),
-        result=tokio::time::timeout(Duration::from_secs(8),model.complete(input,&live,cancel.clone()))=>result
-            .unwrap_or_else(|_| Err(Error::new("memory_timeout"))),
-    };
+    let result = super::runner::background_completion(model, input, &live, &cancel).await;
     let admission = live.take_admission();
     super::runner::record_model_attempt(
         store,

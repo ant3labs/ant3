@@ -365,6 +365,49 @@ impl Model for StreamingModel {
     }
 }
 
+/// Keep queueing, time to first output and stream stalls independent while
+/// bounding total occupancy of a low-priority background slot.
+pub(super) async fn background_completion(
+    model: &dyn Model,
+    input: ModelInput,
+    live: &LiveOutput,
+    cancel: &CancellationToken,
+) -> Result<ModelReply> {
+    let (code, total) = match live.purpose() {
+        Some(ModelPurpose::Title) => ("title_model_timeout", 60),
+        Some(ModelPurpose::Learning) => ("memory_timeout", 90),
+        _ => return Err(Error::new("invalid_background_purpose")),
+    };
+    let child = cancel.child_token();
+    let _guard = child.clone().drop_guard();
+    let request = model.complete_streamed(input, live, child);
+    tokio::pin!(request);
+    let start = tokio::time::Instant::now();
+    let mut since = start;
+    let mut state = (0, 0);
+    loop {
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(Error::new("cancelled")),
+            result = &mut request => return result,
+            _ = tokio::time::sleep(Duration::from_millis(250)) => {}
+        }
+        let now = (live.sent_request_count(), live.activity());
+        if now != state {
+            since = tokio::time::Instant::now();
+            state = now;
+        }
+        let phase = match state {
+            _ if start.elapsed().as_secs() >= total => "total",
+            (0, 0) if since.elapsed().as_secs() >= 15 => "queue",
+            (_, 0) if since.elapsed().as_secs() >= 30 => "first_output",
+            (_, bytes) if bytes > 0 && since.elapsed().as_secs() >= 15 => "idle",
+            _ => continue,
+        };
+        return Err(Error::new(code).explain("Background model deadline reached", json!({"phase":phase})));
+    }
+}
+
 pub(super) fn record_model_attempt(
     store: &Host,
     run: &str,

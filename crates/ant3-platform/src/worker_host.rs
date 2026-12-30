@@ -550,6 +550,9 @@ impl ant3_worker::host::WebHost for Store {
     fn remember_public_page(&self, run: &str, page: PublicPage) {
         self.remember_public_page(run, page)
     }
+    fn search_result_url(&self, run: &str, reference: &str) -> PResult<Option<String>> {
+        self.database().search_result_url(run, reference)
+    }
     fn web_snapshot_reference(
         &self,
         run: &str,

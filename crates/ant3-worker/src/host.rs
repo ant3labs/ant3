@@ -321,6 +321,9 @@ pub trait WebHost: Send + Sync {
     fn public_page(&self, run: &str, url: &str) -> Option<(i64, Arc<PublicPage>, bool)>;
     fn remember_public_page(&self, run: &str, page: PublicPage);
     fn peer_web_receipt(&self, run: &str, url: &str) -> PResult<Option<Value>>;
+    fn search_result_url(&self, _run: &str, _reference: &str) -> PResult<Option<String>> {
+        Ok(None)
+    }
     fn web_snapshot_reference(
         &self,
         run: &str,

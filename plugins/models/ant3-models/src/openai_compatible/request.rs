@@ -24,7 +24,7 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
             Turn::Assistant(reply) => {
                 let mut message = json!({"role":"assistant","content":reply.text});
                 if !reply.calls.is_empty() {
-                    message["tool_calls"]=json!(reply.calls.iter().map(|call|json!({"id":call.id,"type":"function","function":{"name":wire_tool_name(&call.name),"arguments":call.arguments.to_string()}})).collect::<Vec<_>>());
+                    message["tool_calls"]=json!(reply.calls.iter().map(|call|json!({"id":call.id,"type":"function","function":{"name":crate::wire::history_tool_name(&call.name, input),"arguments":call.arguments.to_string()}})).collect::<Vec<_>>());
                 }
                 if !reply.calls.is_empty()
                     && reply.continuation["chat_completions_tool_reasoning"] == true
@@ -36,7 +36,7 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
             }
             Turn::Tools(observations) => {
                 for observation in observations {
-                    history.push(json!({"role":"tool","tool_call_id":observation.call.id,"content":observation.model_content().to_string()}));
+                    history.push(json!({"role":"tool","tool_call_id":observation.call.id,"content":crate::wire::tool_feedback(observation, input).to_string()}));
                 }
             }
         }

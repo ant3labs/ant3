@@ -179,6 +179,9 @@ impl Browser {
                 }
             }
         };
+        if matches!(content["error"].as_str(), Some("unknown_tab" | "tab_limit")) {
+            return Ok(Output { content, changed: false });
+        }
         if visit && content["public_visit"] == true
             && let Some(research) = &self.research
         {
@@ -229,6 +232,13 @@ fn set_upload(page: &mut Page, selector: &str, file: &Value) -> Value {
 }
 
 impl State {
+    fn tab_error(&self, code: &str, message: &str) -> (Value, Option<Vec<u8>>) {
+        (json!({
+            "error": code, "message": message,
+            "details": {"active": self.active, "tabs": self.tabs.keys().collect::<Vec<_>>()}
+        }), None)
+    }
+
     async fn execute(
         &mut self,
         args: Value,
@@ -237,9 +247,14 @@ impl State {
         let invalid = || "invalid_browser_arguments".to_owned();
         let action = args["action"].as_str().ok_or_else(invalid)?;
         let mut public_origin = None;
-        if let Some(id) = args["tab_id"].as_u64() {
+        if action == "new_tab" && self.tabs.len() >= 8 {
+            return Ok(self.tab_error("tab_limit",
+                "Tab limit reached. Reuse a suitable listed tab with open, or close an unneeded tab first."));
+        }
+        if action != "tabs" && let Some(id) = args["tab_id"].as_u64() {
             if !self.tabs.contains_key(&id) {
-                return Err("unknown_tab".to_owned());
+                return Ok(self.tab_error("unknown_tab",
+                    "This tab no longer exists. Inspect a listed tab with snapshot, or open a new one if none remain."));
             }
             self.active = id;
         }
@@ -259,9 +274,6 @@ impl State {
                 return Ok((json!({"closed":true,"active":self.active}), None));
             }
             "open" | "new_tab" => {
-                if action == "new_tab" && self.tabs.len() >= 8 {
-                    return Err("tab_limit".to_owned());
-                }
                 let url = match (args["url"].as_str(), args["html"].as_str()) {
                     (Some(s), None) => {
                         let u = reqwest::Url::parse(s).map_err(|_| invalid())?;

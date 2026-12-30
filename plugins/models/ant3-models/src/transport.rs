@@ -15,6 +15,16 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 const MAX_MODEL_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
+// Only the exact, collision-checked aliases sent with this request may
+// select a function. Misspellings are explained by the Harness, never run.
+fn restore_tool_names(reply: &mut ModelReply, names: &[(String, String)]) {
+    for call in &mut reply.calls {
+        if let Some((_, original)) = names.iter().find(|(wire, _)| wire == &call.name) {
+            call.name = original.clone();
+        }
+    }
+}
+
 fn session_token(seed: &[u8]) -> String {
     use std::fmt::Write as _;
     let digest = Sha256::digest(seed);
@@ -244,11 +254,7 @@ impl Provider {
             if !reply.text.is_empty() || !reply.calls.is_empty() || reply.reasoning.is_some() {
                 live.first_output();
             }
-            for call in &mut reply.calls {
-                if let Some((_, original)) = names.iter().find(|(wire, _)| wire == &call.name) {
-                    call.name = original.clone();
-                }
-            }
+            restore_tool_names(&mut reply, names);
             return Ok(reply);
         }
         let mut bytes = vec![];
@@ -273,11 +279,7 @@ impl Provider {
         if !reply.text.is_empty() || !reply.calls.is_empty() || reply.reasoning.is_some() {
             live.first_output();
         }
-        for call in &mut reply.calls {
-            if let Some((_, original)) = names.iter().find(|(wire, _)| wire == &call.name) {
-                call.name = original.clone();
-            }
-        }
+        restore_tool_names(&mut reply, names);
         Ok(reply)
     }
 }

@@ -209,6 +209,7 @@ pub fn observe_browser(store: &dyn WebHost, content: &Value) -> bool {
 #[derive(Default)]
 pub(super) struct Research {
     references: HashMap<String, (String, String)>,
+    pub(super) links: HashMap<String, String>,
     recorded: std::collections::HashSet<String>,
     leads: std::collections::HashSet<String>,
     missing: std::collections::HashSet<String>,
@@ -239,6 +240,17 @@ impl Research {
         self.references.insert(reference.clone(), record);
         if search {
             page["search_ref"] = json!(reference);
+            // Always replace peer references. A lead is not evidence of a read.
+            for result in page["results"].as_array_mut().into_iter().flatten() {
+                let Some(fields) = result.as_object_mut() else { continue };
+                fields.remove("link_ref");
+                let Some(url) = fields.get("url").and_then(Value::as_str) else { continue };
+                if source_url(url, None).is_ok() {
+                    let id = source_reference(run, url, "link").replacen("src_", "link_", 1);
+                    self.links.insert(id.clone(), url.to_owned());
+                    fields.insert("link_ref".into(), json!(id));
+                }
+            }
         } else {
             page["source_ref"] = json!(reference);
             page["source_status"] = json!("readable");
@@ -367,6 +379,24 @@ impl Research {
             );
         }
     }
+}
+
+/// Expand before approval, then use the ordinary URL validation and fetch path.
+pub fn resolve_link(args: &mut Value, lookup: impl FnOnce(&str) -> Result<Option<String>>) -> Result<()> {
+    let Some(reference) = args.get("link_ref") else { return Ok(()) };
+    let invalid = || Error::new("invalid_link_reference").explain(
+        "Use one link_ref from this run's search results, or one original HTTPS url, never both.",
+        Value::Null,
+    ).before_execution(ToolRetry::CorrectArguments);
+    if args.get("url").is_some() {
+        return Err(invalid());
+    }
+    let id = reference.as_str().filter(|s| s.starts_with("link_") && s.len() == 37).ok_or_else(invalid)?;
+    let url = lookup(id)?.ok_or_else(invalid)?;
+    source_url(&url, None)?;
+    args.as_object_mut().unwrap().remove("link_ref");
+    args["url"] = json!(url);
+    Ok(())
 }
 
 impl Action {

@@ -69,16 +69,10 @@ async fn generate(
         turns: Vec::new(),
     };
     let cancel = CancellationToken::new();
-    let _cancel_on_drop = cancel.clone().drop_guard();
     let output = LiveOutput::internal()
         .with_max_output_tokens(256)
         .with_purpose(ant3_plugin_api::model::ModelPurpose::Title);
-    let result = tokio::time::timeout(
-        Duration::from_secs(3),
-        model.complete(input, &output, cancel.clone()),
-    )
-    .await
-    .unwrap_or_else(|_| Err(ant3::Error::new("title_model_timeout")));
+    let result = super::runner::background_completion(model, input, &output, &cancel).await;
     if let Some(attempt) = output.attempt_record(
         &uuid::Uuid::new_v4().to_string(),
         &model.metadata(),

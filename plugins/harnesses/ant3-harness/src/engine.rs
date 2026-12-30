@@ -186,23 +186,34 @@ pub struct Ant {
     cache_scope: Option<String>,
 }
 impl Ant {
-    fn tool_not_allowed(task: &AgentProfile, name: &str) -> Error {
-        let message = if !task.tools.iter().any(|tool| tool == name)
-            && task.skills.iter().any(|skill| skill == name)
-        {
-            format!(
-                "This is a skill name, not a tool name. Call skill_load({}) and then use the tools it provides.",
-                json!({"name":name})
-            )
-        } else if task.tools.iter().any(|tool| tool == name) {
-            format!(
-                "This tool is authorized but not loaded. Call tool_load({}) before using it.",
-                json!({"names":[name]})
-            )
-        } else {
-            "This name is outside the task's authorized tools. Call tool_load({}) to inspect the catalog, then load an authorized tool. Skills must be loaded with skill_load.".to_owned()
-        };
-        Error::new("tool_not_allowed").explain(message, Value::Null)
+    fn tool_not_allowed(&self, task: &AgentProfile, name: &str) -> Error {
+        let denied = Error::new("tool_not_allowed");
+        if task.tools.iter().any(|tool| tool == name) {
+            return denied.explain(
+                format!("Authorized but not loaded. Call tool_load({}) and use the supplied function on the next turn.", json!({"names":[name]})),
+                json!({"reason":"not_loaded"}),
+            );
+        }
+        if task.skills.iter().any(|skill| skill == name) {
+            return denied.explain(
+                format!("This is a skill. Call skill_load({}).", json!({"name":name})),
+                json!({"reason":"skill_name"}),
+            );
+        }
+        if self.registry.tools.contains_key(name) {
+            return denied.explain("This tool is not authorized for this task. Do not retry it.",
+                json!({"reason":"not_authorized"}));
+        }
+        // Suggestions never change dispatch or reveal another task's tools.
+        let hint = name.strip_prefix("ant3-").unwrap_or(name).replace('-', ".");
+        let suffix = format!(".{hint}");
+        let candidates: Vec<_> = task.tools.iter()
+            .filter(|tool| tool.replace('-', ".") == hint || tool.ends_with(&suffix))
+            .take(5).collect();
+        denied.explain(
+            "Unrecognized function name. Use an exact visible function identifier. For a missing function inspect tool_load({}) and load its canonical name first. This error does not imply a permission denial.",
+            json!({"reason":"unknown_name","candidates":candidates}),
+        ).before_execution(ToolRetry::CorrectArguments)
     }
     pub fn new(registry: Registry, limits: Limits) -> Self {
         Self {
@@ -1054,7 +1065,12 @@ impl Ant {
                         let capacity = if self.limits.tool_calls == u32::MAX { 4 } else {u64::from(self.limits.tool_calls).saturating_sub(count).min(4) as usize};
                         let batch: Vec<_> = calls.iter().take(capacity)
                             .take_while(|call| self.parallel_allowed(call, &admitted_tools, task))
-                            .cloned()
+                            .map_while(|original| {
+                                let mut effective = original.clone();
+                                // An invalid call goes through serial rejection with its own receipt.
+                                crate::arguments::prepare(&mut effective, &admitted_tools).ok()?;
+                                Some((original.clone(), effective))
+                            })
                             .collect();
                         if batch.len() > 1 {
                             // Admit the entire batch before polling any tool. A
@@ -1062,11 +1078,11 @@ impl Ant {
                             if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
                             self.remaining(start)?;
                             let previous_dispatches = session.dispatches.len();
-                            for call in &batch {
+                            for (original, call) in &batch {
                                 let effect_policy = dispatch_effect_policy(&self.registry, &call.name, &admitted_tools);
                                 session.dispatches.push(session::ToolDispatch {
                                     run_id: ctx.run_id.clone(),
-                                    original: call.clone(),
+                                    original: original.clone(),
                                     effective: call.clone(),
                                     denied: None,
                                     effect_policy,
@@ -1082,13 +1098,13 @@ impl Ant {
                             } else {
                                 session.checkpoint(store,session_id).await?;
                             }
-                            for call in &batch {
+                            for (_, call) in &batch {
                                 self.emit(&ctx,&sequence,"tool_started",json!({"call":call,"mutates":false})).await?;
                             }
                             // Reuse a read only inside this already admitted parallel batch.
                             // Every provider call ID still receives its own durable receipt.
                             let mut reads = std::collections::HashMap::new();
-                            for call in batch {
+                            for (original, call) in batch {
                                 calls.pop_front();
                                 count += 1;
                                 let shared = matches!(call.name.as_str(), "file.read" | "file.grep" | "file.find").then(|| {
@@ -1114,7 +1130,7 @@ impl Ant {
                                         }
                                         None => execute.await,
                                     };
-                                    (call, output, receipt, began.elapsed())
+                                    (original, call, output, receipt, began.elapsed())
                                 }));
                             }
                         }
@@ -1123,7 +1139,7 @@ impl Ant {
                         // Poll in this task: host task-local scope stays intact.
                         // Persist each completed receipt without waiting for a
                         // slower peer, and never drop peers on a handled error.
-                        let (index, (call, output, receipt, elapsed)) = std::future::poll_fn(|cx| {
+                        let (index, completed) = std::future::poll_fn(|cx| {
                             for (index, future) in pending.iter_mut().enumerate() {
                                 if let Poll::Ready(result) = future.as_mut().poll(cx) {
                                     return Poll::Ready((index, result));
@@ -1132,13 +1148,15 @@ impl Ant {
                             Poll::Pending
                         }).await;
                         drop(pending.swap_remove(index));
-                        (call.clone(), call, output, receipt, elapsed)
+                        completed
                     } else {
                         let call = calls.pop_front().expect("a pending call or tool future");
                         let original_call = call.clone();
                         let mut call = call;
-                        let mut denied = None;
+                        let mut denied = crate::arguments::prepare(&mut call, &admitted_tools)
+                            .err().map(|error| error.before_execution(ToolRetry::CorrectArguments));
                         for policy in &self.registry.policies {
+                            if denied.is_some() { break; }
                             let decision = tokio::select! { biased;
                                 _=cancel.cancelled()=>Err(Error::new("cancelled")),
                                 r=tokio::time::timeout(self.remaining(start)?, policy.before_tool(&ctx, &mut call))=>r.map_err(|_|Error::new("timeout")).and_then(|r|r)
@@ -1151,11 +1169,11 @@ impl Ant {
                         if self.limits.tool_calls != u32::MAX && count > u64::from(self.limits.tool_calls) { return Err(Error::new("tool_limit")); }
                         if cancel.is_cancelled() { return Err(Error::new("cancelled")); }
                         self.remaining(start)?;
-                        if !admitted_tools.iter().any(|t| t.name == call.name) {
+                        if denied.is_none() && !admitted_tools.iter().any(|t| t.name == call.name) {
                             denied = Some(if tools.iter().any(|t| t.name == call.name) {
-                                Error::new("tool_not_allowed").explain("This tool became available after this model request. Use its full schema in the next model turn.", Value::Null)
+                                Error::new("tool_not_allowed").explain("This tool became available after this model request. Use its full schema in the next model turn.", json!({"reason":"available_next_turn"}))
                             } else {
-                                Self::tool_not_allowed(task, &call.name)
+                                self.tool_not_allowed(task, &call.name)
                             });
                         }
                         let effect_policy = dispatch_effect_policy(&self.registry, &call.name, &admitted_tools);
@@ -1287,7 +1305,7 @@ impl Ant {
                                 }
                             }
                         } else if !task.tools.contains(&call.name) || (progressive && !tools.iter().any(|t|t.name==call.name)) {
-                            let error = Self::tool_not_allowed(task, &call.name);
+                            let error = self.tool_not_allowed(task, &call.name);
                             rejection = Some(ToolRetry::DoNotRetry);
                             ToolReceipt::error_output(&error, false)
                         } else {
@@ -1329,12 +1347,22 @@ impl Ant {
                             "invalid_arguments" | "tool_not_allowed" | "unknown_skill" | "unknown_capability_resource"));
                     let redundant_load = matches!(call.name.as_str(), "skill_load" | "tool_load")
                         && output.content.get("already_loaded").and_then(Value::as_bool) == Some(true);
-                    if !output.changed && (contract_error || redundant_load || read_failed) {
-                        let key = json!([call.name, call.arguments, output.content]).to_string();
+                    let code = output.content["error"].as_str();
+                    // Apply the same stall limit to any tool that explicitly rejected
+                    // the arguments or returned a non-retryable, effect-free failure.
+                    let rejected = code.is_some()
+                        && tool_receipt.effect == ant3_plugin_api::tool::ToolEffect::None
+                        && matches!(tool_receipt.retry, Some(ToolRetry::CorrectArguments | ToolRetry::DoNotRetry));
+                    if !output.changed && (contract_error || redundant_load || read_failed || rejected) {
+                        // Timings and diagnostics may vary for the same failed operation.
+                        let key = json!([call.name, call.arguments, code, output.content["details"]["status"]]).to_string();
                         let attempts = match &stalled_call {
                             Some((previous, attempts)) if previous == &key => attempts + 1,
                             _ => 1,
                         };
+                        if attempts >= 2 {
+                            output.content["recovery"] = json!("Repeated failure. Change the inputs or strategy, use another authorized source or report the gap. Do not repeat this operation.");
+                        }
                         repeated_failure = attempts >= 3;
                         stalled_call = Some((key, attempts));
                     } else {

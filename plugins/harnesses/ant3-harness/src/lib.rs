@@ -23,6 +23,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
+mod arguments;
 mod engine;
 pub mod limits;
 mod registry;

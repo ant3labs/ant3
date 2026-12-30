@@ -28,6 +28,21 @@ impl crate::Database {
         ).optional()?)
     }
 
+    /// Only completed search receipts from this run may supply a navigation target.
+    pub fn search_result_url(&self, run: &str, reference: &str) -> PResult<Option<String>> {
+        let connection = self.lock()?;
+        Ok(connection.query_row(
+            "SELECT json_extract(item.value,'$.url')
+             FROM events e JOIN json_each(e.body,'$.data.output.content.results') item
+             WHERE e.subject=?1 AND e.kind='execution.tool_completed'
+               AND json_extract(e.body,'$.data.call.name')='web.search'
+               AND json_extract(e.body,'$.data.receipt.outcome')='returned'
+               AND item.type='object' AND json_extract(item.value,'$.link_ref')=?2
+             ORDER BY e.seq DESC LIMIT 1",
+            params![run, reference], |row| row.get(0),
+        ).optional()?)
+    }
+
     pub fn web_snapshot_reference(
         &self,
         run: &str,

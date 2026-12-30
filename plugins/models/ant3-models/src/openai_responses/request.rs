@@ -28,13 +28,13 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
                         history.push(json!({"role":"assistant","content":reply.text}));
                     }
                     for call in &reply.calls {
-                        history.push(json!({"type":"function_call","call_id":call.id,"name":wire_tool_name(&call.name),"arguments":call.arguments.to_string()}));
+                        history.push(json!({"type":"function_call","call_id":call.id,"name":crate::wire::history_tool_name(&call.name, input),"arguments":call.arguments.to_string()}));
                     }
                 }
             }
             Turn::Tools(observations) => {
                 for observation in observations {
-                    history.push(json!({"type":"function_call_output","call_id":observation.call.id,"output":observation.model_content().to_string()}));
+                    history.push(json!({"type":"function_call_output","call_id":observation.call.id,"output":crate::wire::tool_feedback(observation, input).to_string()}));
                 }
             }
         }

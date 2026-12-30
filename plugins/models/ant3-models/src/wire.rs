@@ -45,6 +45,33 @@ pub(crate) fn image_message(value: &Value, protocol: &Protocol) -> Value {
     json!({"role":"user","content":[{"type":kind,"text":text},image]})
 }
 
+/// Rejected provider identifiers are already on the wire. Encoding them as
+/// registered, reserved names would teach the next round a different alias.
+pub(crate) fn history_tool_name(name: &str, input: &ModelInput) -> String {
+    if name.starts_with("ant3-")
+        && name.len() <= 64
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        && !input.tools.iter().any(|tool| tool.name == name)
+    {
+        return name.to_owned();
+    }
+    wire_tool_name(name)
+}
+
+pub(crate) fn tool_feedback(observation: &ant3_plugin_api::tool::Observation, input: &ModelInput) -> Value {
+    let mut content = observation.model_content();
+    if content["error"] == "tool_not_allowed"
+        && let Some(candidates) = content["details"]["candidates"].as_array()
+    {
+        let visible: Vec<_> = input.tools.iter()
+            .filter(|spec| candidates.iter().any(|name| name == &spec.name))
+            .map(|spec| wire_tool_name(&spec.name))
+            .collect();
+        content["details"]["visible_functions"] = json!(visible);
+    }
+    content
+}
+
 pub(crate) fn wire_tool_name(name: &str) -> String {
     // Dotted canonical names have a readable protocol representation. The
     // ant3- prefix is reserved and hyphens separate the original components.
