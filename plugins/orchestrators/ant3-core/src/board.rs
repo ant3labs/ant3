@@ -64,9 +64,13 @@ impl PublishInput {
     }
 
     pub fn uses_automatic_title(&self) -> bool {
-        // Released Mac and iOS clients submit the first 50 scalars as a placeholder.
+        // Released Mac and iOS clients submit the first 50 scalars as a placeholder,
+        // and TaskRequest::publication pre-populates automatic_title(None).
+        let trimmed = self.title.trim();
         let first_line = self.request_text().lines().next().unwrap_or_default();
-        self.title.trim().is_empty() || self.title.chars().eq(first_line.chars().take(50))
+        trimmed.is_empty()
+            || self.title.chars().eq(first_line.chars().take(50))
+            || trimmed == self.automatic_title(None)
     }
 
     pub fn automatic_title(&self, generated: Option<&str>) -> String {

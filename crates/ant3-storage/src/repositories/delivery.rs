@@ -20,7 +20,7 @@ pub fn manifest_rows(tx: &Transaction<'_>, task: &str, limit: usize) -> PResult<
             UNION ALL SELECT b.id,b.run_id FROM board_tasks b JOIN branch p ON b.parent_id=p.id
             WHERE b.state='completed' AND b.created_at >= (SELECT created_at FROM board_tasks WHERE id=?1)
          ), sources(run_id,priority) AS (
-            SELECT run_id,CASE WHEN id=?1 THEN 0 ELSE 1 END FROM branch
+            SELECT run_id,CASE WHEN id=?1 THEN 0 ELSE 1 END FROM branch WHERE run_id IS NOT NULL
             UNION ALL SELECT r.id,2 FROM runs r JOIN branch b ON b.id=r.review_task_id
             WHERE r.review_decision='changes_requested' AND r.state='completed'
               AND r.created_at >= (SELECT created_at FROM board_tasks WHERE id=?1) AND r.id IS NOT b.run_id
@@ -28,9 +28,14 @@ pub fn manifest_rows(tx: &Transaction<'_>, task: &str, limit: usize) -> PResult<
             WHERE e.subject=?1 AND e.kind IN ('board.swarm_wait','board.coverage_retry')
               AND e.at >= (SELECT created_at FROM board_tasks WHERE id=?1)
               AND json_extract(e.body,'$.source_run_id') IS NOT (SELECT run_id FROM board_tasks WHERE id=?1)
+            UNION ALL SELECT bm.run_id,2 FROM board_members bm JOIN runs r ON r.id=bm.run_id
+            WHERE bm.root_id=?1 AND r.state='completed'
+              AND (SELECT parent_id FROM board_tasks WHERE id=?1) IS NULL
+         ), ranked(run_id,priority) AS (
+            SELECT run_id,MIN(priority) FROM sources WHERE run_id IS NOT NULL GROUP BY run_id
          )
-         SELECT a.id,a.name,a.bytes,a.digest,a.run_id,s.priority FROM sources s JOIN workspace_artifacts a ON a.run_id=s.run_id
-         ORDER BY s.priority,a.created_at DESC,a.id LIMIT ?2",
+         SELECT a.id,a.name,a.bytes,a.digest,a.run_id,r.priority FROM ranked r JOIN workspace_artifacts a ON a.run_id=r.run_id
+         ORDER BY r.priority,a.created_at DESC,a.id LIMIT ?2",
     )?;
     statement
         .query_map(params![task, limit], |row| {

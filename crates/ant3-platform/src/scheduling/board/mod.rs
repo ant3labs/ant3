@@ -121,7 +121,10 @@ fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
         value["previous_result"] = previous["result"].clone();
         value["previous_run_id"] = review["run_id"].clone();
     }
-    if value["state"] == "completed" && value["parent_id"].is_null() {
+    let manifest_has_artifacts = value["_manifest"]
+        .as_array()
+        .is_some_and(|items| !items.is_empty());
+    if (value["state"] == "completed" || manifest_has_artifacts) && value["parent_id"].is_null() {
         let artifacts = value["_manifest"].clone();
         let report = &value["result"];
         let checks: Vec<_> = report["observations"]
@@ -606,16 +609,16 @@ impl Store {
         key_valid(key)?;
         let previous = self.board_task(id)?;
         let mut request = input.clone();
-        if request.uses_automatic_title() {
-            if let Some(existing_title) = previous["title"]
-                .as_str()
-                .map(str::trim)
-                .filter(|title| !title.is_empty())
-            {
+        if let Some(existing_title) = previous["title"]
+            .as_str()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+        {
+            if request.uses_automatic_title() {
                 request.title = existing_title.to_owned();
-            } else {
-                request.title = request.automatic_title(None);
             }
+        } else if request.uses_automatic_title() {
+            request.title = request.automatic_title(None);
         }
         request.validate()?;
         let fingerprint =
