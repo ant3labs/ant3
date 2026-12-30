@@ -73,6 +73,22 @@ pub fn task_view(
         if total > 0 {
             value["colony_progress"] = json!({"ants":members,"completed":done,"total":total});
         }
+        let active_direct: bool = tx.query_row(
+            "SELECT EXISTS(
+                SELECT 1
+                FROM events e
+                JOIN runs r ON r.id = e.ledger_run_id
+                WHERE e.kind = 'task.input_received'
+                  AND e.ledger_root_id = ?1
+                  AND json_extract(e.body, '$.mode') = 'direct'
+                  AND r.state IN ('queued', 'running', 'waiting')
+            )",
+            [id],
+            |row| row.get(0),
+        )?;
+        if active_direct {
+            value["active_ant_conversations"] = json!(true);
+        }
     }
     if let Some(run) = run.as_deref() {
         value["_run_control"] = json!(crate::repositories::board::run_control(tx, run)?);
