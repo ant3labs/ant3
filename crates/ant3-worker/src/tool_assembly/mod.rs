@@ -446,7 +446,7 @@ impl Tool for WorkshopBackgroundTaskTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: WORKSHOP_BACKGROUND_TASK_TOOL.into(),
-            description: "Dispatch a long-running or independent task (such as building, testing, waiting for CI, multi-file edits, releases, or deep research) to run concurrently in the background while freeing the Workshop chat immediately.".into(),
+            description: "Dispatch a long-running or independent task (such as building, testing, waiting for CI, multi-file edits, releases, or deep research) to run concurrently in the background while freeing the Workshop chat immediately. After calling this tool, reply briefly to the user confirming the handoff and finish the turn right away—do not run duplicate research, skills, or browser calls in the main chat turn.".into(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -493,6 +493,7 @@ impl Tool for WorkshopBackgroundTaskTool {
                 "task_id": task["id"],
                 "title": task["title"],
                 "state": task["state"],
+                "next_action": "Reply briefly confirming the task is running in the background and end this Workshop turn now. Do not execute the dispatched work in this turn.",
             }),
             changed: true,
         })

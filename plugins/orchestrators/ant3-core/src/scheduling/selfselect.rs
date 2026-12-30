@@ -43,7 +43,7 @@ pub struct Claim<'a> {
 impl Claim<'_> {
     pub fn input(&self) -> String {
         format!(
-            "Execute self-selected task {}. Use the board to inspect its scope and any completed contributions.",
+            "Execute self-selected task {}. Use the board to inspect its scope and any completed contributions. When delivering the final root summary, if key metrics, comparisons, roadmap phases, or action checklists make the overview much clearer than plain paragraphs, you may embed a concise ```openui``` block (rooted at `root = Col([...])` using Card, Row, Grid, Badge, Table, Chart, Title, Text, List) alongside brief Markdown takeaways and artifact links.",
             self.task_id
         )
     }

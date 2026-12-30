@@ -149,17 +149,36 @@ impl Browser {
             .get_or_try_init(|| async { start(self.host.clone()) })
             .await?;
         let (reply, rx) = oneshot::channel();
-        worker
-            .send(Job {
-                args,
-                cancel,
-                reply,
-            })
-            .await
-            .map_err(|_| "browser_closed".to_owned())?;
-        let (mut content, image) = rx
-            .await
-            .map_err(|_| "browser_stopped_outcome_unknown".to_owned())??;
+        let job_cancel = cancel.clone();
+        tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err("cancelled".to_owned()),
+            sent = tokio::time::timeout(
+                Duration::from_secs(10),
+                worker.send(Job {
+                    args,
+                    cancel: job_cancel,
+                    reply,
+                }),
+            ) => {
+                match sent {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => return Err("browser_closed".to_owned()),
+                    Err(_) => return Err("browser_busy_timeout".to_owned()),
+                }
+            }
+        }
+        let (mut content, image) = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err("browser_cancelled_outcome_unknown".to_owned()),
+            res = tokio::time::timeout(Duration::from_secs(45), rx) => {
+                match res {
+                    Ok(Ok(inner)) => inner?,
+                    Ok(Err(_)) => return Err("browser_stopped_outcome_unknown".to_owned()),
+                    Err(_) => return Err("browser_timeout_outcome_unknown".to_owned()),
+                }
+            }
+        };
         if visit && content["public_visit"] == true
             && let Some(research) = &self.research
         {
