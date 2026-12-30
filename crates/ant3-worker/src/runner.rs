@@ -1031,6 +1031,7 @@ pub(super) async fn execute(
     } = RunToolAssembly {
         store,
         run,
+        session_id: agent,
         policy: RunToolPolicy {
             configuration: &configuration,
             permissions,

@@ -17,6 +17,7 @@ pub use local::TemporaryWorkspace;
 pub(crate) use local::local_tools;
 
 use crate::{Host, recovery::core_error};
+use ant3::session::SessionStore;
 use ant3::{
     CancellationToken, Context, Error, Observation, Registry, Result, Tool, ToolOutput, ToolProgress, ToolSpec,
 };
@@ -97,6 +98,7 @@ pub fn native_work_tool_specs(store: &Host) -> PResult<Vec<ant3::ToolSpec>> {
 pub(crate) struct RunToolAssembly<'a> {
     pub store: &'a Host,
     pub run: &'a str,
+    pub session_id: &'a str,
     pub policy: RunToolPolicy<'a>,
     pub context: ContextTools,
     pub workspace: Option<PathBuf>,
@@ -124,6 +126,7 @@ impl RunToolAssembly<'_> {
         let Self {
             store,
             run,
+            session_id,
             policy,
             context,
             workspace,
@@ -220,6 +223,7 @@ impl RunToolAssembly<'_> {
                 let tool: Arc<dyn Tool> = Arc::new(WorkshopBackgroundTaskTool {
                     store: store.clone(),
                     run: run.to_owned(),
+                    session_id: session_id.to_owned(),
                 });
                 register_tool(registry, &mut names, store, tool)?;
             }
@@ -424,6 +428,7 @@ impl Tool for EffectTrackedTool {
 struct WorkshopBackgroundTaskTool {
     store: Host,
     run: String,
+    session_id: String,
 }
 
 #[async_trait::async_trait]
@@ -431,7 +436,7 @@ impl Tool for WorkshopBackgroundTaskTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: WORKSHOP_BACKGROUND_TASK_TOOL.into(),
-            description: "Dispatch a long-running or independent task (such as building, testing, waiting for CI, multi-file edits, releases, or deep research) to run concurrently in the background while freeing the Workshop chat immediately. After calling this tool, reply briefly to the user confirming the handoff and finish the turn right away—do not run duplicate research, skills, or browser calls in the main chat turn.".into(),
+            description: "Dispatch long-running work in the background once per Workshop turn. Include the entire goal and all parallel assignments in one call. The background task owns any subdivision and the combined result. After dispatch, briefly confirm the handoff and end the turn immediately without repeating the work.".into(),
             parameters: serde_json::json!({
                 "type": "object",
                 "properties": {
@@ -461,16 +466,65 @@ impl Tool for WorkshopBackgroundTaskTool {
         arguments: Value,
         _cancel: CancellationToken,
     ) -> Result<ToolOutput> {
-        let title = arguments["title"].as_str();
-        let instructions = arguments["instructions"]
-            .as_str()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| Error::new("invalid_arguments"))?;
-        let key = format!("workshop-bg-{}-{}", self.run, context.call_id);
+        // The Harness checkpoints the full assistant reply before dispatch. Use
+        // that same batch on replay, preserving every provider call and receipt.
+        let session = self.store.load(&self.session_id).await?;
+        let calls = session
+            .turns
+            .iter()
+            .rev()
+            .find_map(|turn| match turn {
+                ant3::Turn::Assistant(reply) => Some(&reply.calls),
+                _ => None,
+            })
+            .ok_or_else(|| Error::new("missing_workshop_dispatch"))?;
+        let batch: Vec<_> = calls
+            .iter()
+            .filter(|call| call.name == WORKSHOP_BACKGROUND_TASK_TOOL)
+            .collect();
+        if !batch
+            .iter()
+            .any(|call| call.id == context.call_id && call.arguments == arguments)
+        {
+            return Err(Error::new("invalid_workshop_dispatch"));
+        }
+        let mut parts = Vec::new();
+        for call in &batch {
+            let instructions = call.arguments["instructions"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| Error::new("invalid_arguments"))?;
+            let title = call.arguments["title"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if !parts.contains(&(title, instructions)) {
+                parts.push((title, instructions));
+            }
+        }
+        let (title, instructions) = match parts.as_slice() {
+            [] => return Err(Error::new("missing_workshop_dispatch")),
+            [(title, text)] => (title.map(str::to_owned), text.to_string()),
+            _ => {
+                let mut titles = Vec::new();
+                let mut body = "请在同一任务内完成以下分工，按需拆分子任务并汇总结果。".to_owned();
+                for (title, text) in parts {
+                    body.push_str("\n\n");
+                    if let Some(title) = title {
+                        titles.push(title);
+                        body.push_str(title);
+                        body.push('\n');
+                    }
+                    body.push_str(text);
+                }
+                (Some(titles.join("、")), body)
+            }
+        };
+        let key = format!("workshop-bg-{}-{}", self.run, batch[0].id);
         let task = self
             .store
-            .dispatch_workshop_background_task(&self.run, title, instructions, &key)
+            .dispatch_workshop_background_task(&self.run, title.as_deref(), &instructions, &key)
             .map_err(|fault| Error::new(fault.1))?;
         Ok(ToolOutput {
             content: serde_json::json!({

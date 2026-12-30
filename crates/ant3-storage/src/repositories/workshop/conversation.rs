@@ -50,10 +50,13 @@ pub(crate) fn active_turn_seq(tx: &Transaction<'_>, run: &str) -> PResult<i64> {
 }
 
 pub(crate) fn link_task(tx: &Transaction<'_>, task: &str, turn: i64) -> PResult<()> {
-    tx.execute(
-        "INSERT OR IGNORE INTO workshop_task_origins(task_id,turn_seq) VALUES(?,?)",
+    let linked = tx.execute(
+        "INSERT INTO workshop_task_origins(task_id,turn_seq) VALUES(?,?) ON CONFLICT(turn_seq) DO NOTHING",
         params![task, turn],
     )?;
+    if linked == 0 {
+        return Err(fault(409, "workshop_turn_already_dispatched"));
+    }
     Ok(())
 }
 
