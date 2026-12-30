@@ -16,12 +16,15 @@
 **从源码运行**需要 Rust 1.99+。在仓库根目录启动独立服务时，后续示例中的 `ant3` 可替换为 `./target/debug/ant3`。
 
 ```sh
-cargo run --locked -p ant3-cli -- up
+cargo run --locked -p ant3-cli -- up --data-dir "$HOME/.ant3-dev" --port 17333
+# 在另一终端核对同一实例：
+cargo run --locked -p ant3-cli -- doctor --port 17333
+cargo run --locked -p ant3-cli -- debug --data-dir "$HOME/.ant3-dev" --port 17333
 ```
 
 **原生 App** 仍在开发中。macOS App 启动并管理本机 daemon，macOS 和 iOS App 也可配对现有工作坊。在 Mac 上也可以用 `./ant3 install` 安装 CLI 到 `~/.local/bin`。[跨设备访问](remote-access.zh-CN.md)
 
-独立 daemon 默认监听 `127.0.0.1:7333`。数据目录优先使用 `--data-dir`、`ANT3_DATA_DIR` 或当前目录已有的 `.ant3`，否则使用 `~/.ant3`。macOS 查询和管理命令也会发现 App 默认的运行目录。用 `--port` 指定自定义端口。同一数据目录只能由一个 daemon 打开。macOS App 使用 `~/.ant3` 作为共享工作区时，独立 daemon 请指定其他 `--data-dir`。停止服务后备份包含 `ant3.db` 和配对数据的数据目录，同时备份[共享工作区](workspaces.zh-CN.md)。
+独立 daemon 默认监听 `127.0.0.1:7333`。数据目录优先使用 `--data-dir`、`ANT3_DATA_DIR` 或当前目录已有的 `.ant3`，否则使用 `~/.ant3`。部分 macOS CLI 查询可找到 App 的数据目录；App 由自身管理，不使用 standalone 生命周期命令。在有 App 或其他 daemon 的设备并行开发，使用独立数据目录和未占用的端口，后续命令也指向该实例。`doctor` 按端口查询；同一数据目录只能由一个 daemon 打开。停止服务后备份包含 `ant3.db` 和配对数据的数据目录，同时备份[共享工作区](workspaces.zh-CN.md)。
 
 ```sh
 ant3 doctor
@@ -74,7 +77,7 @@ OpenCode Go 订阅使用控制台个人 API Key（`oc_sk_...`）。模型服务�
 
 在客户端的协作设置里调整「蚁群并发槽」，或通过内核设置 `concurrency.max_concurrent_runs` 配置，范围为 1 至 256，默认 16。所有模型服务共用这个总额度。在 `models save` 的服务 JSON 中可配置 `"capacity":{"group":"studio","max_concurrent":8}`，让配置为 `studio` 的不同地址共用最多 8 个名额。同组配置了不同上限时取最小值，且仍受总额度约束。编辑服务时省略 `capacity` 会保留当前配置，提交 `"capacity":{}` 会恢复按地址分组并继承总额度。
 
-也可以通过 `ant3 up --codex-config-dir /path/to/codex-config --model gpt-6-luna` 读取已有的 Responses 配置。该方式使用 `config.toml` 中的服务地址与 `env_key`，未指定 `env_key` 时读取同目录 `auth.json` 的 `OPENAI_API_KEY`。如需安排智能体直接执行任务，在 Preset 中选择已注册的 ACP 执行器。[ACP 执行器](acp-executors.zh-CN.md)
+也可以通过 `ant3 up --codex-config-dir /path/to/codex-config --model gpt-6-luna` 读取已有的 Responses 配置。该方式使用 `config.toml` 中的服务地址与 `env_key`，未指定 `env_key` 时读取同目录 `auth.json` 的 `OPENAI_API_KEY`。当前任务执行使用内置 Harness；[ACP 外部执行器](acp-executors.zh-CN.md)不可启用。
 
 ## 发布与验收
 
@@ -87,9 +90,9 @@ ant3 board show TASK_ID
 ant3 debug board TASK_ID
 ```
 
-`publish` 返回任务 ID。发布时无需创建实例，平台会从可用 Preset 中选型。实例认领后执行或拆分，子任务完成后父任务可再次被认领以整合结果。根任务执行成功后进入验收。通过验收后归档，退回会保留原结果和意见并触发返工。[任务板状态与验收](task-board.zh-CN.md)
+`publish` 返回任务 ID。发布时无需创建实例，平台会从可用 Preset 中选型。实例认领后执行或拆分，子任务完成后父任务可再次被认领以整合结果。根任务执行成功后按任务的完成方式结束，只有需要评审的任务进入验收。通过验收后归档，退回会保留原结果和意见并触发返工。[任务板状态与验收](task-board.zh-CN.md)
 
-任务详情把状态、进展、待回答问题和结果放在前面。任务、实例池、实例、运行、操作、消息、产物和审计使用无前缀的 32 位十六进制 ID。数据库升级会迁移已有记录和引用。API 继续识别旧格式的资源 ID，返回值使用迁移后的 ID。
+任务详情把状态、进展、待回答问题和结果放在前面。任务、实例池、实例、运行、操作、消息、产物和审计使用无前缀的 32 位十六进制 ID。API 对当前数据库中已有映射的旧资源 ID 保持兼容，响应使用规范 ID。这不意味着旧 schema 会自动升级；当前内核只打开新库或第 64 版库。
 
 用 `board publish --attach PATH` 添加附件，`board attachment` 从任务取回输入文件。执行中可用 `board input` 补充要求或用 `--question-id` 回答提问，使用 `board pause` 或 `board resume` 控制指定 Run。完成后可用 `deliveries work` 和 `deliveries files` 检索交付，用 `deliveries download` 保存产物。
 

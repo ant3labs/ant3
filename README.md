@@ -45,7 +45,7 @@ Download the [Server archive](https://github.com/ant3labs/ant3/releases/latest) 
 
 On Windows, run `.\ant3.exe install` in PowerShell, then `ant3 up` in a new terminal. Building from source requires Rust 1.99+.
 
-Configure a model or register an ACP executor before publishing tasks. Use `ant3 board` to manage tasks and `ant3 debug` for runtime diagnostics (add `--json` for scripts). [Getting started](docs/getting-started.zh-CN.md) · [Device pairing](docs/remote-access.zh-CN.md)
+Configure a model for the built-in Harness before publishing tasks. The [external ACP adapter](docs/acp-executors.zh-CN.md) is under development and cannot be enabled. Use `ant3 board` to manage tasks and `ant3 debug` for runtime diagnostics (add `--json` for scripts). [Getting started](docs/getting-started.zh-CN.md) · [Device pairing](docs/remote-access.zh-CN.md)
 
 Run `cargo run --locked --example quickstart` to try the standalone `ant3` runtime without a daemon or model credentials. [Offline example](plugins/harnesses/ant3-harness/examples/quickstart.rs) · [Runtime contracts](docs/runtime.md)
 
@@ -55,7 +55,7 @@ Run `cargo run --locked --example quickstart` to try the standalone `ant3` runti
   <img src="docs/images/architecture.svg" alt="Ant³ architecture. The access layer connects to the control plane, which provisions peer agents. Peers exchange tasks, results, and traces through a shared environment backed by SQLite." width="400">
 </p>
 
-Each agent has its own session, permissions, and workspace. Peers use a shared protocol and can take on different roles as work progresses. [Architecture design](docs/managed-agents.zh-CN.md)
+Each agent has its own session and permissions; authorized agents on the same host share a device workspace. Peers use a shared protocol and can take on different roles as work progresses. [Architecture design](docs/managed-agents.zh-CN.md)
 
 ## Project status
 

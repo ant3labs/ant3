@@ -8,7 +8,7 @@ features = json.loads((root / 'docs/implementation-status.json').read_text())
 labels = {'implemented':'已实现','partial':'部分实现','planned':'规划中'}
 path_labels = {'emergence':'涌现机制','foundation':'运行底座','verification':'证据与验证','support':'支撑能力','governance':'治理与规模化'}
 path_order = ['emergence','foundation','verification','support','governance']
-lines = ['# 能力与源码索引', '', '本表与 `ant3 debug capabilities` 共享 `docs/implementation-status.json`。能力按涌现路径分类：涌现机制是北极星目标路径，运行底座支撑个体执行，证据与验证保证可信交付，显式编排脚手架提供确定性协作路径，支撑能力与治理/规模化按需推进。状态描述已提供的功能与缺口；验证列仅适用于该行已提供的部分。平台概览见[当前平台状态](status.zh-CN.md)，分层与约束见[架构设计](managed-agents.zh-CN.md)。', '']
+lines = ['# 能力与源码索引', '', '本表与 `ant3 debug capabilities` 共享 `docs/implementation-status.json`。能力按涌现路径分类：涌现机制是北极星目标路径，运行底座支撑个体执行，证据与验证保证可信交付，显式编排脚手架提供确定性协作路径，支撑能力与治理/规模化按需推进。状态描述已提供的功能与缺口；验证列标明既有证据类型，不代表当前修订已复验。平台概览见[当前平台状态](status.zh-CN.md)，分层与约束见[架构设计](managed-agents.zh-CN.md)。', '']
 ids = set()
 for feature in features:
     assert feature['id'] not in ids
@@ -21,7 +21,14 @@ for path_key in path_order:
         continue
     lines += [f"## {path_labels[path_key]}", '', '| 能力 | 状态 | 验证范围 | 当前行为与限制 |', '| --- | --- | --- | --- |']
     for feature in group:
-        verified = {'pending':'待验证','not-implemented':'待实现'}.get(feature['verification'],'本机运行验收')
+        verified = {
+            'existing-tests': '既有测试',
+            'native-tests': '本机测试',
+            'native-run': '本机运行',
+            'native-daemon': '本机 daemon',
+            'pending': '待验证',
+            'not-implemented': '待实现',
+        }[feature['verification']]
         lines.append(f"| {feature['name']} | {labels[feature['status']]} | {verified} | {feature['detail']} |")
     lines.append('')
 lines += ['## 当前模块 → 目标目录', '', '| 能力 | 当前落点 | 目标目录 |', '| --- | --- | --- |']

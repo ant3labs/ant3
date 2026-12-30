@@ -1,10 +1,10 @@
 # Workspace 边界
 
-仓库根清单定义 workspace 成员。包名 `ant3-harness` 对应原生执行内核；同名命令行二进制由 `ant3-cli` 提供。
+仓库根清单定义 workspace 成员。包名 `ant3-harness` 对应原生执行内核；命令行二进制 `ant3` 由 `ant3-cli` 提供。
 
 | Crate | 职责 | 主要项目内直接依赖 |
 | --- | --- | --- |
-| `ant3-harness`（目录 `plugins/harnesses/ant3-harness`） | 原生单 Agent Harness 执行内核 | plugin-api、session |
+| `ant3-harness`（目录 `plugins/harnesses/ant3-harness`） | 原生单 Agent Harness 执行内核 | plugin-api |
 | `ant3-models`（目录 `plugins/models/ant3-models`） | 三类模型协议、配置加载与 ModelBackend，Bailian Decision 传输 | plugin-api |
 | `ant3-core`（目录 `plugins/orchestrators/ant3-core`） | 蚁群规则、协作工具、Workshop 编排策略 | plugin-api |
 | `ant3-plugin-api` | 插件清单、类型化后端、能力契约和调用输出 | 无 |

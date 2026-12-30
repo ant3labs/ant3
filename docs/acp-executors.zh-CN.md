@@ -2,10 +2,11 @@
 
 > **当前状态：开发中，暂停迭代。** `ant3-acp` 插件的 `readiness` 标为 `development`，默认停用且在插件目录中不可启用；即使数据库里保留过旧的启用记录，`builtin_plugin_states` 也会强制关闭它并保持内置 Native Harness 可用。下文描述的是暂停前的设计与既有配置格式，恢复迭代前不保证外部 ACP 行为持续兼容。
 
+## 暂停前的设计与配置（不作为当前操作指南）
 
-Ant³ daemon 可以注册支持 Agent Client Protocol（ACP）v1 stdio 的外部执行器。Preset 选择 ACP 智能体后，Worker 通过 `AcpHarnessBackend` 将整次 Run 交给该执行器，并把回复、停止原因和活动时间线纳入统一 Run 结果。当前 ACP 执行器作为 Harness 后端使用，不再作为原生 Harness 的额外委派工具。
+暂停前的 Ant³ daemon 支持注册支持 Agent Client Protocol（ACP）v1 stdio 的外部执行器。Preset 选择 ACP 智能体后，Worker 通过 `AcpHarnessBackend` 将整次 Run 交给该执行器，并把回复、停止原因和活动时间线纳入统一 Run 结果。当前 ACP 执行器作为 Harness 后端使用，不再作为原生 Harness 的额外委派工具。
 
-## 注册执行器
+### 历史注册流程
 
 macOS App 保存的 ACP 智能体由本机 daemon 从桌面设置读取。保存后，后续目录查询和执行会读取更新后的配置。独立启动的服务器可指定一个 JSON 清单。
 

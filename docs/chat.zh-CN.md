@@ -1,6 +1,6 @@
 # 蚁群群聊与任务时间线
 
-工作坊是可以持续多轮的独立会话。Agent 根据当前消息与此前对话判断是否需要协作，需要时在原会话生成可编辑的 OpenUI 提案。用户确认后，内核才创建协作任务。发布后的选型、认领、拆分与验收沿用共享任务板。客户端可以在同一条时间线展示工作坊消息和任务入口。[任务板](task-board.zh-CN.md)
+工作坊是可以持续多轮的独立会话。Agent 根据当前消息与此前对话判断是否需要协作，需要时在原会话生成可编辑的 OpenUI 提案。原生客户端在用户确认后调用内核创建协作任务。HTTP 接口校验协作已启用及来源为已完成的工作坊轮次，不要求原回复含 OpenUI。发布后的选型、认领、拆分与验收沿用共享任务板。客户端可以在同一条时间线展示工作坊消息和任务入口。[任务板](task-board.zh-CN.md)
 
 文字、图片和文件都随对话消息发送。Agent 可以在本轮读取附件，用户可从历史消息打开原件。确认创建协作任务或调用 `workshop.background_task` 派发后台任务时，该轮附件随任务一起提交。`workshop.background_task` 是工作坊主对话的内建能力：Worker 负责按工作坊轮次装配与幂等键生成，Platform 复用任务板发布流程，Storage 原子写入任务、来源关联与幂等回执；即使关闭多蚂蚁协作，工作坊主对话仍可通过该入口把耗时任务转入后台独立并发执行，前台立即释放继续对话。
 
@@ -22,9 +22,9 @@
 
 ## 活动与回执
 
-同一根任务可有多个 Agent。时间线使用真实的实例和 Run 标识，展示认领、分工、正文、工具动作、阻塞和错误。内置 Harness 的工具调用与 ACP 的工具进展都投影为带标题、状态和详情的动作。属于同一次调用的更新共享分组，客户端可将它们合并展示。执行完成以 Run 与任务状态为准。
+同一根任务可有多个 Agent。时间线使用真实的实例和 Run 标识，展示认领、分工、正文、工具动作、阻塞和错误。内置 Harness 的工具调用投影为带标题、状态和详情的动作；开发中的 ACP 适配器也实现了工具活动投影。属于同一次调用的更新共享分组，客户端可将它们合并展示。执行完成以 Run 与任务状态为准。
 
-内置 Harness 的三类协议可接收供应商流式正文。兼容服务返回完整 JSON 时，仍记录整轮回执。控制面选型使用完整响应。外部 ACP 执行器的计划、工具活动和回复也会写入事件表。[ACP 执行器](acp-executors.zh-CN.md)
+内置 Harness 的三类协议可接收供应商流式正文。兼容服务返回完整 JSON 时，仍记录整轮回执。控制面选型使用完整响应。ACP 适配器的计划、工具活动与回复投影属于暂停前设计，不是当前可用入口。[ACP 执行器](acp-executors.zh-CN.md)
 
 任务频道的设计目标包括定向 `@`、休眠成员召回和跨客户端编号。[蚂蚁身份与任务中的召回](ant-identity.zh-CN.md)
 
@@ -37,6 +37,8 @@
 | `GET /api/v1/chat/workshop/attachments/{seq}?attachment=0` | 按原消息序号和从零开始的位置读取文件 |
 | `POST /api/v1/chat/workshop/confirm` | 提交工作坊回复的 `run_id` 和用户确认后的 `text`，携带该轮附件与最近工作坊上下文创建协作任务。相同回复和内容重试返回原任务 |
 | `POST /api/v1/chat/workshop/runs/{run}/cancel` | 停止指定工作坊回复。排队或等待的轮次立即取消，执行中的轮次收到停止信号后结算 |
+| `POST /api/v1/chat/workshop/runs/{run}/steer` | 为指定工作坊 Run 补充输入，JSON 为 `{"text":"…"}`，须带 `Idempotency-Key` |
+| `POST /api/v1/chat/workshop/runs/{run}/promote` | 将指定的排队轮次转为另一个工作坊 Run 的补充输入，JSON 为 `{"target_run_id":"…"}`，须带 `Idempotency-Key` |
 | `GET /api/v1/chat/messages` | 频道消息，可用 `before` 加载旧消息，`include_tasks=true` 将根任务纳入会话分页 |
 | `POST /api/v1/chat/messages` | 保存普通频道消息，携带 `Idempotency-Key`。正文最多 64 KiB，可选 `reply_to` |
 | `GET /api/chat/history` | 活动历史，使用 `root_id` 过滤、`before` 翻页或 `after` 补读 |
@@ -49,4 +51,4 @@
 
 本机接口使用平台凭证。配对客户端通过工作坊共享网关读取受设备授权的会话与活动。[配对与路径](remote-access.zh-CN.md) · [HTTP 路由](../crates/ant3-server/src/api/routes.rs)
 
-SSE 认证、游标恢复、ACP 工具活动在执行结束前可见以及三类模型协议的流式输出以本机真实请求为验收依据。真实供应商兼容性继续验收。[HTTP 路由](../crates/ant3-server/src/api/routes.rs)
+通过本机真实请求复验 SSE 认证、游标恢复和三类模型协议的流式输出。ACP 执行结束前的工具活动可见性，待恢复迭代后复验。真实供应商兼容性继续验收。[HTTP 路由](../crates/ant3-server/src/api/routes.rs)

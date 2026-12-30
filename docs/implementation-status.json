@@ -39,7 +39,7 @@
     "name": "Preset 继承与参数化",
     "phase": "P2",
     "status": "partial",
-    "detail": "固定版本单继承最多 16 层，参数 schema/默认值与创建时模板展开，最多 16 个插件的能力锁及冲突校验。没有主体权限收窄、预算/资源锁或在线升级。",
+    "detail": "固定版本单继承最多 32 层，参数 schema/默认值与创建时模板展开，最多 32 个插件的能力锁及冲突校验。没有主体权限收窄、预算/资源锁或在线升级。",
     "source": [
       "crates/ant3-platform/src/control/presets/mod.rs"
     ],
@@ -55,7 +55,7 @@
     "name": "有限批量实例化",
     "phase": "P1",
     "status": "implemented",
-    "detail": "HTTP 以 202 接纳创建 Operation。协调器分批创建实例，1,024 个实例的全局容量计入待创建预留。默认同时执行 16 个 Run，单根任务默认 4 只蚂蚁，自选待命池默认 16 个实例，均可通过 settings 调高到各自硬上限。幂等重试复用原回执。",
+    "detail": "HTTP 以 202 接纳创建 Operation。协调器分批创建实例，1,024 个实例的全局容量计入待创建预留。默认 16 个并发 Run，单根任务默认继承全局上限且可收紧；默认最多 16 个自选待命实例。幂等重试复用原回执。",
     "source": [
       "crates/ant3-platform/src/control/fleets.rs",
       "crates/ant3-platform/src/storage/sqlite.rs"
@@ -107,7 +107,7 @@
     "name": "受限子任务拆分",
     "phase": "P2",
     "status": "implemented",
-    "detail": "Agent 只能拆分自己已认领且正在运行的任务；子任务只提交标题、目标与验收标准，平台在来源 Run 成功后激活并交给共享任务板，由后续选型决定执行实例，拆分者不能指定身份。限制：单次最多 8 项、层级最多 6 层、每个根任务树最多 64 项（含根任务）；每轮人工评审周期只能拆一次，失败或取消会连带取消未启动的子任务。",
+    "detail": "Agent 只能拆分自己已认领且正在运行的任务。来源 Run 成功后由共享任务板激活子任务，拆分者不能指定执行身份。单次最多 128 项、最多 6 层，不另设整棵任务树的固定节点配额；每轮人工评审周期只能拆一次，失败或取消会连带取消未启动的子任务。",
     "source": [
       "crates/ant3-platform/src/scheduling/board/mod.rs",
       "plugins/orchestrators/ant3-core/src/tools/board.rs"
@@ -124,7 +124,7 @@
     "name": "持久队列与取消",
     "phase": "P1",
     "status": "implemented",
-    "detail": "持久 Run 队列提供 8 个并发槽、单实例串行、幂等提交与协作取消。已配对的远程 Worker 可领取纯文本叶子任务，结果回到原工作坊。失联时可交回本机，附件和依赖本机工具的任务由本机执行。",
+    "detail": "持久 Run 队列支持默认 16 个并发槽、单实例串行、幂等提交与协作取消。已获授权的远程 Worker 可认领可移植的纯文本叶子任务，结果回到源工作坊；依赖本机附件或工具的任务留在本机。",
     "source": [
       "crates/ant3-platform/src/scheduling/leases.rs",
       "crates/ant3-server/src/api/worker.rs",
@@ -180,7 +180,7 @@
     "name": "内置工具与提示词包",
     "phase": "P1",
     "status": "implemented",
-    "detail": "消息与工作区是系统能力。蚁后、工蚁和兵蚁预设默认使用内置 Harness。外部智能体通过 ACP 注册。本机 Worker 默认提供 read、write、edit、bash；bash 使用 daemon 账户及其环境运行本机 CLI。",
+    "detail": "消息和工作区是系统能力。默认使用内置 Harness。首轮本机 Worker 工具包括 file.read、file.write、file.edit、file.find、file.grep 与 shell.run 等；Shell 按 daemon 用户的权限及环境执行。",
     "source": [
       "crates/ant3-platform/src/control/organization.rs"
     ],
@@ -195,8 +195,8 @@
     "id": "acp-executors",
     "name": "ACP 外部执行器",
     "phase": "P1",
-    "status": "implemented",
-    "detail": "ACP v1 stdio 作为可选 Harness 后端执行整次 Run。显式清单可加载，macOS daemon 可读取桌面设置更新。官方 Codex ACP 的 Board Run、权限审批、取消、失败结算和 Timeline 事件已用独立 daemon 真实验收。session 句柄及最近 prompt/response 摘要已写入通用 Harness Session checkpoint，同一 daemon 跨 Run 复用 session，daemon 重启时先尝试 session/load，执行器不支持时通过历史摘要新建 session 并标记 session_recreated。[注册与调用](acp-executors.zh-CN.md)。",
+    "status": "partial",
+    "detail": "ACP v1 stdio 适配代码保留，插件处于 development，平台强制停用并拒绝重新启用。暂停前的 Codex ACP 本机回执仅作历史参考；取消、恢复、权限和活动投影待恢复迭代后重验。[状态与历史设计](acp-executors.zh-CN.md)。",
     "source": [
       "crates/ant3-server/src/desktop_acp.rs",
       "plugins/harnesses/ant3-acp/src/lib.rs",
@@ -206,7 +206,7 @@
     "target": [
       "plugins/harnesses/ant3-acp/src/"
     ],
-    "verification": "native-daemon",
+    "verification": "pending",
     "scope": "current",
     "path": "foundation"
   },
@@ -292,7 +292,7 @@
     "name": "对等 Agent 共享任务板",
     "phase": "P2",
     "status": "implemented",
-    "detail": "发布任务无需绑定实例。Core 定义任务板协议、协作工具、路由和回执决策，Platform 注入 Run 作用域下的业务操作，Storage 管理账本和状态操作。控制面最多并行执行 8 项选型，Agent 原子认领、上报进度并可拆分。子任务全部完成后原任务可重新认领以整合。根任务由人类验收，可启用新实例审计冻结结果并有界返工。已知失败按预算重试，结果未知交回操作者。支持任务附件、同根消息和不可变文件快照。",
+    "detail": "发布任务无需绑定实例。Core 定义任务板协议、协作工具、路由和回执决策，Platform 注入 Run 作用域下的业务操作，Storage 管理账本和状态操作。控制面最多并行执行 8 项选型，Agent 原子认领、上报进度并可拆分。子任务全部完成后原任务可重新认领以整合。根任务按回复、交付或评审结算；评审可由人类执行，也可启用新实例审计冻结结果并有界返工。已知失败按预算重试，结果未知交回操作者。支持任务附件、同根消息和不可变文件快照。",
     "source": [
       "crates/ant3-platform/src/scheduling/board/mod.rs",
       "plugins/orchestrators/ant3-core/src/tools/board.rs",
@@ -371,7 +371,7 @@
     "phase": "P2",
     "status": "implemented",
     "path": "emergence",
-    "detail": "默认关闭。启用后待命实例按阈值响应并原子竞争认领，池按 Preset 经验繁殖。待命上限默认 64，群体预算默认 20 万，空闲消耗默认 0。环境变量可用于初始化，持久化设置在后续调度生效。通过 ant3 debug colony 检查成员与预算。",
+    "detail": "默认关闭。启用后待命实例按阈值响应并原子竞争认领，池按 Preset 经验繁殖。待命上限默认 16，可配置到 256，群体预算默认 20 万，空闲消耗默认 0。环境变量可用于初始化，持久化设置在后续调度生效。通过 ant3 debug colony 检查成员与预算。",
     "source": [
       "plugins/orchestrators/ant3-core/src/algorithms/division.rs",
       "crates/ant3-platform/src/scheduling/selfselect.rs"
@@ -424,7 +424,7 @@
     "phase": "P2",
     "status": "implemented",
     "scope": "current",
-    "detail": "每个实例有私有工作区，可向同根成员发布不可变构件。文本读写和 JSON 快照每份最多 8 MiB，文件快照最多 512 MiB 并支持二进制。CLI 可读取私有工作区，Mac 成果库分页读取已完成工作与交付文件。跨轮次可写工作区分支仍在设计中。",
+    "detail": "同一设备上的获权 Agent 共享工作区，任务/Agent 临时路径按来源区分。不可变交付快照独立于实时文件；本机命令的文件历史由有界追踪记录。每个任务独立的可写工作区仍未实现。",
     "source": [
       "crates/ant3-platform/src/workspaces/mod.rs",
       "plugins/tools/ant3-workspace/src/package.rs",
@@ -445,7 +445,7 @@
     "name": "命令行运行诊断",
     "phase": "P1",
     "status": "implemented",
-    "detail": "ant3 debug 默认以可读格式显示，支持 --json 输出结构化数据，包括待处理事项、蚁群预算、蚁种经验、任务机制、执行证据、原始事件、实例与池、消息和私有工作区。Mac 成果库通过分页接口读取已完成工作与共享文件。",
+    "detail": "ant3 debug 默认以可读格式显示，支持 --json 输出结构化数据，包括待处理事项、蚁群预算、蚁种经验、任务机制、执行证据、原始事件、实例与池、消息和设备共享工作区。Mac 成果库通过分页接口读取已完成工作与共享文件。",
     "source": [
       "crates/ant3-cli/src/debug.rs",
       "crates/ant3-server/src/api/handlers.rs"

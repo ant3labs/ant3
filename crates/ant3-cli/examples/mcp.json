@@ -4,8 +4,8 @@
       "command": "/ABSOLUTE/PATH/TO/ant3/target/debug/ant3",
       "args": [
         "mcp", "serve", "--transport", "stdio",
-        "--port", "7333",
-        "--data-dir", "/ABSOLUTE/PATH/TO/ant3/.ant3"
+        "--port", "17333",
+        "--data-dir", "/ABSOLUTE/PATH/TO/HOME/.ant3-dev"
       ]
     }
   }

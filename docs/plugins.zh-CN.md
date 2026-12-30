@@ -11,9 +11,9 @@ Worker 按 Run 授权构造目录搜索和导入历史查询能力。内置 Harn
 内置插件状态保存在 `ant3.db` 的 `builtin_plugin_states` 表，外部 MCP 连接保存在 `mcp_connections` 表；两者的读写只经过 Storage 的类型化仓储。Platform 提供目录与业务规则，Server 只暴露 HTTP 契约：
 
 - `GET /api/v1/plugins` 返回按目录分类的内置插件目录、当前启停状态和可用 ACP 执行器。
-- `PUT /api/v1/plugins/{id}` 接受 `{"enabled": bool}`。`ant3-harness` 始终启用且不可由用户关闭；`ant3-acp` 默认关闭，只有至少存在一个已启用且配置有效的 ACP 提供方时才能启用。启用 ACP 会关闭内置 Harness，关闭 ACP 后内置 Harness 恢复；两者始终互斥。ACP 已启用但当前执行配置没有可用外部智能体时，Worker 会拒绝执行并返回 `acp_agent_required`。
+- `PUT /api/v1/plugins/{id}` 接受 `{"enabled": bool}`。`ant3-harness` 始终启用且不可由用户关闭；`ant3-acp` 处于 `development`，强制停用；配置提供方不改变该状态，启用请求会返回 `409 plugin_in_development`。
 - `ant3-telemetry` 的插件开关控制 OpenTelemetry 导出循环；`ant3-knowledge`、`ant3-memory`、技能包与各工具插件的开关在每次 Run 装配时读取，关闭后不会出现在工具目录或执行上下文中。
-- `GET/POST /api/v1/mcp/connections`、`PUT/DELETE /api/v1/mcp/connections/{id}`、`POST /api/v1/mcp/connections/test` 与 `POST /api/v1/mcp/connections/{id}/test` 管理外部 MCP Server 连接。连接支持 Streamable HTTP（可带 Bearer Token）和 stdio 启动命令。启用的连接在后台通过 `ant3-mcp` 的 MCP Client 发现远端工具，按连接配置指纹缓存工具目录，以 `mcp.<连接 ID>.<工具名>` 暴露。原生 Harness 的普通 Run 直接读取已就绪目录而不等待慢连接，工具调用时按需建立连接；显式 MCP 依赖的等待有界且可取消，并保留真实发现错误。更新、停用或删除连接会使旧目录失效，新 Run 使用当前配置和凭据。ACP 会话会把这些连接作为受管 `mcpServers` 传入。`ant3-mcp` 插件关闭时不注入任何受管连接。
+- `GET/POST /api/v1/mcp/connections`、`PUT/DELETE /api/v1/mcp/connections/{id}`、`POST /api/v1/mcp/connections/test` 与 `POST /api/v1/mcp/connections/{id}/test` 管理外部 MCP Server 连接。连接支持 Streamable HTTP（可带 Bearer Token）和 stdio 启动命令。启用的连接在后台通过 `ant3-mcp` 的 MCP Client 发现远端工具，按连接配置指纹缓存工具目录，以 `mcp.<连接 ID>.<工具名>` 暴露。原生 Harness 的普通 Run 直接读取已就绪目录而不等待慢连接，工具调用时按需建立连接；显式 MCP 依赖的等待有界且可取消，并保留真实发现错误。更新、停用或删除连接会使旧目录失效，新 Run 使用当前配置和凭据。ACP 适配代码支持把这些连接作为受管 `mcpServers` 传入，但当前 ACP 路径不可启用。`ant3-mcp` 插件关闭时不注入任何受管连接。
 
 ## Manifest、通用 Contribution 与停用语义
 
@@ -38,7 +38,7 @@ Host 不再为定时任务、记忆、知识、遥测等上层能力定义专用
 - `events`：按事件类型和 JSON 路径过滤条件订阅领域事件。游标保存在 Storage 的 `contribution_event_cursors` 表（migration 54），失败按退避重试并携带幂等键；首次启用从当前最新事件开始，插件停用期间不补发历史事件。
 - `tools` 与 `settings`：Worker 按插件状态装配工具，Platform 按 Manifest 字段 schema 校验、保存和读取设备级配置。
 
-Manifest 同时携带通用 UI/管理元数据 `title`、`description`、`category`、`default_enabled`、`locked`、`configuration`、`readiness` 与 `exclusive_group`。`exclusive_group` 支持 Harness/ACP 这类互斥组，不再通过插件 ID 写特判；`readiness = "acp_executor"` 表示需要至少一个可用 ACP 执行器才能启用。插件状态继续保存在 `builtin_plugin_states` 表。
+Manifest 同时携带通用 UI/管理元数据 `title`、`description`、`category`、`default_enabled`、`locked`、`configuration`、`readiness` 与 `exclusive_group`。`exclusive_group` 支持 Harness/ACP 这类互斥组，不再通过插件 ID 写特判；`readiness = "acp_executor"` 表示需要至少一个可用 ACP 执行器才能启用；当前 ACP 插件实际使用 `development`，不接受启用请求。插件状态继续保存在 `builtin_plugin_states` 表。
 
 通用插件配置存储位于 `ant3-storage` 的 `plugin_config` 表（只存 Storage 拥有的类型化仓储访问）。`GET /api/v1/plugins/{id}/settings` 返回 manifest 声明的配置分区、字段 schema、默认值和当前值（secret 字段只返回是否已配置）；`PUT /api/v1/plugins/{id}/settings/{section}` 按字段 schema 校验并保存。当前阶段只支持 `device` 作用域，其余作用域保留在 Manifest 词汇中。定时任务的 `automation.schedule.max_schedules` 已作为第一个真实配置项接入。
 

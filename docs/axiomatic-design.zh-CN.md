@@ -2,9 +2,9 @@
 
 本文保留 2026-12-23 收拢前的设计矩阵。此后 Link 与 SSH 已迁入 `ant3-server/src/link/`，Server Gateway 与传输装配归入同一 crate，Platform 已移除 SSH 依赖。当前目录和依赖以[工作区边界](workspace.zh-CN.md)为准。
 
-状态：**发布前审查，尚未批准 CLI 发布**
+历史状态：**当时的发布前审查，非当前发布结论**
 审查基线：`main`，`e93a14e8` 及其工作区状态。
-审查方法：从当前 Server、Platform、Worker、Storage、Plugin API、Harness、工具插件、Link、Core、Telemetry 和 Distributed 的源码与 Cargo 直接依赖提取功能需求（FR）与设计参数（DP），再构造设计矩阵。
+审查方法：从该基线的 Server、Platform、Worker、Storage、Plugin API、Harness、工具插件、Link、Core、Telemetry 和 Distributed 的源码与 Cargo 直接依赖提取功能需求（FR）与设计参数（DP），再构造设计矩阵。
 
 本文使用 MIT 公理设计的两个基本判断。
 
@@ -201,7 +201,7 @@ flowchart TB
 | Native / ACP Harness | 单 Agent 循环、ACP 会话、模型请求和会话恢复 | Native 与 ACP 并列实现公共 HarnessBackend | 依赖方向已修正，当前边界清楚 |
 | Tool / Skill Plugins | 文件、Shell、Browser、Search、Documents、Computer Use 等具体能力 | 主要工具已进入 `plugins/`，Worker 仍负责装配和授权 | 实现已插件化，宿主目录仍偏 Worker |
 | Core Orchestrator | 蚁群协作协议、任务板决策、Workshop 策略 | Core 无 SQL，Core 可停用，Preset 路由通过可选 `PresetRouter` 扩展提供 | Core 作为可选编排插件成立，其他编排模式不需要实现 Board |
-| Link / SSH | 设备身份、配对、路由证明、Connector、SSH 隧道和中继 | Link 保留协议，SSH 已独立为 transport plugin | 设备协议与传输边界基本清楚，活动网络切换尚未验收 |
+| Link / SSH | 设备身份、配对、路由证明、Connector、SSH 隧道和中继 | 历史矩阵的设计是拆出 SSH transport plugin；现由 Server 的 `link/transport` 按 feature 装配 | 设备协议与传输边界基本清楚，活动网络切换尚未验收 |
 | Telemetry | 事件导出和观测投影 | 通过 Storage 读取结构化数据并导出 | 观察器仍横切读取多个业务结果，需继续维持只读接口 |
 | Distributed | 多设备 Workshop 未来实现 | crate 已存在但没有进入默认依赖闭包 | 隔离正确，功能仍开发中 |
 

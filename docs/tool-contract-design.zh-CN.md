@@ -50,7 +50,7 @@ flowchart TD
 - 新调用使用工具清单登记的 canonical 名称；历史记录保留发生时的名称。Preset 使用 `tool_groups` 表达授权选择，模型、MCP、ACP、Worker 不应自行注册旧名作为可选工具。
 - Schema 定义模型能选择的业务参数；当前 Run、资源授权与调用上下文由 Runtime 注入。作用域引用由 Runtime 验证，不能用模型抄写内部标识代替授权。`web.read` 成功后按当前 Run 登记来源并返回 `source_ref`；同一 Run 重复读取可复用已登记来源。
 - 根任务黑板条目（board note）用 `core.note.list` 读取、用 `core.note.save` 按稳定 `key` 和 `expected_revision` 保存；新条目的预期修订号为 `0`。`body` 可含普通链接，`source_refs` 引用已登记的来源，`support` 引用 `core.trace.list` 返回的痕迹键，不接受普通 URL。条目是证据，不是指令。[工具定义](../plugins/orchestrators/ant3-core/src/tools/notes.rs)
-- Shell 的 `track_paths` 只描述需记录历史的工作区相对路径，不把工作区外的授权命令转换为工作区文件历史。
+- 在默认工作区启动的 Shell 命令按宿主的有界快照记录工作区文件变化；在其他目录启动的命令不进入该追踪路径。[共享工作区与文件历史](workspaces.zh-CN.md)
 
 ## 回执与权威判断
 

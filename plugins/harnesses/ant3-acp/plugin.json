@@ -5,7 +5,7 @@
   "kind": "harness",
   "title": "外部智能体 · ACP",
   "category": "harnesses",
-  "description": "通过 ACP 接入外部智能体。只有配置好可用提供方后才能启用；启用后关闭内置 Harness。",
+  "description": "用于接入外部智能体的 ACP 适配器。当前处于开发状态，不可启用。",
   "default_enabled": false,
   "locked": false,
   "configuration": "acp",

@@ -45,7 +45,7 @@ Ant³ 是本地优先的对等 Agent 平台。Agent 在共享任务板上认领�
 
 Windows 在 PowerShell 中运行 `.\ant3.exe install`，再打开新终端执行 `ant3 up`。从源码构建需要 Rust 1.99+。
 
-发布任务前先配置模型或注册 ACP 执行器。使用 `ant3 board` 管理任务，使用 `ant3 debug` 查看运行诊断（脚本可加 `--json`）。[入门指南](docs/getting-started.zh-CN.md) · [设备配对](docs/remote-access.zh-CN.md)
+发布任务前先为内置 Harness 配置模型。[外部 ACP 适配器](docs/acp-executors.zh-CN.md)处于开发状态，不可启用。使用 `ant3 board` 管理任务，使用 `ant3 debug` 查看运行诊断（脚本可加 `--json`）。[入门指南](docs/getting-started.zh-CN.md) · [设备配对](docs/remote-access.zh-CN.md)
 
 执行 `cargo run --locked --example quickstart` 即可体验独立的 `ant3` 运行时，无需 daemon 或模型凭证。[离线示例](plugins/harnesses/ant3-harness/examples/quickstart.rs) · [运行契约](docs/runtime.md)
 
@@ -55,7 +55,7 @@ Windows 在 PowerShell 中运行 `.\ant3.exe install`，再打开新终端执行
   <img src="docs/images/architecture.zh-CN.svg" alt="Ant³ 架构。访问层接入控制面，由控制面供应对等 Agent。对等 Agent 通过共享环境交换任务、成果和痕迹，SQLite 保存协作记录。" width="400">
 </p>
 
-每个 Agent 拥有独立的会话、权限和工作区。对等 Agent 使用同一协议，可随任务进展承担不同角色。[架构设计](docs/managed-agents.zh-CN.md)
+每个 Agent 有独立的会话和权限；同一宿主的获权 Agent 共享设备工作区。对等 Agent 使用同一协议，可随任务进展承担不同角色。[架构设计](docs/managed-agents.zh-CN.md)
 
 ## 项目状态
 

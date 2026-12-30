@@ -23,9 +23,9 @@ The shared board draws on **stigmergy**, coordination through changes to a share
 | English description | An ant-inspired Rust platform for peer AI agents to claim tasks, share results, and build together. |
 | Chinese description | 借鉴蚂蚁协作机制的 Rust Agent 平台，通过共享任务板认领工作、分工与成果接力。 |
 | Canonical URL | https://github.com/ant3labs/ant3 |
-| Cargo package / Rust import / CLI | `ant3` |
+| Cargo packages / Rust alias / CLI | `ant3-harness` (library, aliased to `ant3` by the Worker); `ant3-cli` (binary `ant3`) |
 | Rust execution type | `Ant` |
-| Default data directory / environment prefix | `.ant3/` / `ANT3_` |
+| Data directory / environment prefix | [Configuration precedence](../config-precedence.zh-CN.md) / `ANT3_` |
 | Plugin and MCP protocol identifiers | `ant3` identifiers |
 
 Use **³** (U+00B3) in display text and `Ant3` for the ASCII brand. Technical identifiers use `ant3`, the Rust execution type is `Ant`, and environment variables use `ANT3_`. Repository links use `ant3labs/ant3`.

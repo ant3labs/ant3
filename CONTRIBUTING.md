@@ -15,14 +15,14 @@ cargo run --locked --example quickstart
 For standalone server development, start a daemon with `up`. Use a separate `--data-dir` and `--port` to isolate it from an existing installation. For macOS app integration, launch the app to start its daemon.
 
 ```sh
-cargo run --locked -p ant3-cli -- up
+cargo run --locked -p ant3-cli -- up --data-dir "$HOME/.ant3-dev" --port 17333
 ```
 
-In another terminal, use `doctor` to check daemon health or `debug` to inspect state as JSON. Use `board` to work with tasks. Pass the same `--port` to these commands if the daemon uses a custom port, and the same `--data-dir` to `debug` and `board` if it uses a custom data directory. Configure a model or register an ACP executor before publishing tasks. [Local platform guide](docs/getting-started.zh-CN.md) · [Device pairing](docs/remote-access.zh-CN.md)
+Choose an unused port and a dedicated directory that does not contain production data; change both sample values as needed. In another terminal, check the same port with `doctor`. Use the same directory and port for authenticated commands such as `debug` and `board`. Configure a model for the built-in Harness before publishing tasks. [Local platform guide](docs/getting-started.zh-CN.md) · [Device pairing](docs/remote-access.zh-CN.md)
 
 ```sh
-cargo run --locked -p ant3-cli -- doctor
-cargo run --locked -p ant3-cli -- debug
+cargo run --locked -p ant3-cli -- doctor --port 17333
+cargo run --locked -p ant3-cli -- debug --data-dir "$HOME/.ant3-dev" --port 17333 --json
 ```
 
 ## Workspace boundaries
@@ -39,7 +39,7 @@ This workspace contains no test code. Never add `#[cfg(test)]` modules, `#[test]
 
 ## Local kernel updates
 
-For kernel development, build `ant3-cli` and verify it with a separate data directory and port. The macOS SwiftUI App bundles its daemon host from the runtime revision pinned by the client repository. To update a bundled kernel, follow the [client build and installation workflow](https://github.com/ant3labs/apps#验收与安装); record the client and kernel revisions and verify `/health` and the Gateway. For an authorized update of a separately managed daemon, let active tasks finish before restarting it with its existing launch configuration and data directory. Do not install or restart a daily-use service as part of isolated verification.
+For kernel development, build `ant3-cli` and verify it with a separate data directory and port. macOS CI checks the runtime revision pinned by the client repository; local App packaging builds its bundled daemon from the actual adjacent checkout. To update a bundled kernel, follow the [client build and installation workflow](https://github.com/ant3labs/apps#验收与安装); record the client and kernel revisions and verify `/health` and the Gateway. For an authorized update of a separately managed daemon, let active tasks finish before restarting it with its existing launch configuration and data directory. Do not install or restart a daily-use service as part of isolated verification.
 
 ## Before opening a pull request
 

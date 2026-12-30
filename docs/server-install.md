@@ -35,8 +35,17 @@ For login startup use Task Scheduler with your user account, the full path to an
 
 ### Operate the server
 
-`up` runs in the foreground on 127.0.0.1:7333. In another terminal use `ant3 status`, `ant3 doctor`, `ant3 restart` and `ant3 stop`. To coexist with the Mac app, use `ant3 up --port 7334` and `ant3 doctor --port 7334`. Use the same explicit `--data-dir` for all commands if you change it. Standalone controls only manage CLI instances. The default user data directory is `~/.ant3`. A pre-existing local .ant3 or ANT3_DATA_DIR can override it.
+`up` runs in the foreground on 127.0.0.1:7333. In another terminal use `ant3 status`, `ant3 doctor`, `ant3 restart` and `ant3 stop`. Standalone lifecycle commands manage only CLI instances. To coexist with the Mac app, use both a separate data directory and a free port, for example:
 
-Run `ant3 doctor --harness` offline. Configure a [model or ACP executor](https://github.com/ant3labs/ant3/blob/main/docs/getting-started.zh-CN.md) to run real tasks. Python, SSH and external tools are optional and depend on the tasks you choose.
+```sh
+ant3 up --data-dir "$HOME/.ant3-server" --port 17333
+# In another terminal:
+ant3 doctor --port 17333
+ant3 debug --data-dir "$HOME/.ant3-server" --port 17333
+```
 
-Stop the server and back up your data before upgrades. Run `ant3 update` then `ant3 up`. Offline, use `ant3 update --from FILE --sha256 HEX` with a trusted release digest. Disable any login service before `ant3 uninstall`. Uninstall keeps your database, credentials and workspaces.
+Use the same explicit directory for lifecycle and backup commands. Without an explicit directory, `ANT3_DATA_DIR` and an initialized local `.ant3` can take precedence over `~/.ant3`.
+
+Run `ant3 doctor --harness` offline. Configure a [model for the built-in Harness](https://github.com/ant3labs/ant3/blob/main/docs/getting-started.zh-CN.md#配置模型) to run real tasks. Python, SSH and external tools are optional and depend on the tasks you choose.
+
+Before upgrading, create an online backup with `ant3 backup create` and retain the database and its sibling `-files` bundle together. Stop the server, keep a separate copy of the data directory (and workspace if stored elsewhere), then run `ant3 update`. Restart with the original data directory, port and other options; check health and read existing tasks before resuming work. Offline, use `ant3 update --from FILE --sha256 HEX` with a trusted release digest. Disable any login service before `ant3 uninstall`. Uninstall keeps your database, credentials and workspaces.

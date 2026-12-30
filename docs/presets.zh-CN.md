@@ -25,7 +25,7 @@
 }
 ```
 
-启动 daemon 后可发布这个衍生示例：
+启动 daemon 并[为内置 Harness 配置模型](getting-started.zh-CN.md#配置模型)后，可发布这个衍生示例（自定义端口和数据目录时，为两条命令传入一致的 `--port` 和 `--data-dir`）：
 
 ```sh
 ./target/debug/ant3 presets publish --file crates/ant3-cli/examples/composed-preset.json
