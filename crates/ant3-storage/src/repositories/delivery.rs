@@ -138,15 +138,15 @@ impl crate::Database {
         task: &str,
         before: i64,
     ) -> PResult<Vec<PriorPublicationRow>> {
-        self.transaction(|tx| prior_publication_rows(tx, task, before))
+        self.read_transaction(|tx| prior_publication_rows(tx, task, before))
     }
 
     pub fn brief_rows(&self, task: &str) -> PResult<Vec<BriefRow>> {
-        self.transaction(|tx| brief_rows(tx, task))
+        self.read_transaction(|tx| brief_rows(tx, task))
     }
 
     pub fn manifest_rows(&self, task: &str, limit: usize) -> PResult<Vec<ManifestRow>> {
-        self.transaction(|tx| manifest_rows(tx, task, limit))
+        self.read_transaction(|tx| manifest_rows(tx, task, limit))
     }
 }
 

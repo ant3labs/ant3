@@ -221,7 +221,7 @@ impl crate::Database {
     }
 
     pub fn board_task_base(&self, task: &str) -> PResult<Option<Value>> {
-        self.transaction(|tx| task_base(tx, task))
+        self.read_transaction(|tx| task_base(tx, task))
     }
 
     pub fn split_exists(&self, parent: &str, created_at: i64) -> PResult<bool> {
@@ -461,7 +461,7 @@ pub fn completed_task_rows(
 
 impl crate::Database {
     pub fn completed_task_rows(&self, before: Option<i64>) -> PResult<Vec<(i64, String)>> {
-        self.transaction(|tx| completed_task_rows(tx, before))
+        self.read_transaction(|tx| completed_task_rows(tx, before))
     }
 }
 
@@ -499,19 +499,19 @@ pub fn root_count(tx: &Transaction<'_>) -> PResult<usize> {
 
 impl crate::Database {
     pub fn snapshot_root_ids(&self, limit: usize) -> PResult<Vec<String>> {
-        self.transaction(|tx| snapshot_root_ids(tx, limit))
+        self.read_transaction(|tx| snapshot_root_ids(tx, limit))
     }
 
     pub fn board_task_ids(&self, root: Option<&str>) -> PResult<Vec<String>> {
-        self.transaction(|tx| task_ids(tx, root))
+        self.read_transaction(|tx| task_ids(tx, root))
     }
 
     pub fn root_agents(&self, root: &str) -> PResult<Vec<Value>> {
-        self.transaction(|tx| root_agents(tx, root))
+        self.read_transaction(|tx| root_agents(tx, root))
     }
 
     pub fn board_root_count(&self) -> PResult<usize> {
-        self.transaction(root_count)
+        self.read_transaction(root_count)
     }
 }
 

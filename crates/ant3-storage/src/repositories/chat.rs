@@ -105,7 +105,7 @@ impl crate::Database {
         after: Option<i64>,
         limit: usize,
     ) -> PResult<(Vec<ConversationRow>, bool)> {
-        self.transaction(|tx| {
+        self.read_transaction(|tx| {
             let after = if let Some(cursor) = after {
                 let latest = latest_seq(tx)?;
                 (0..=latest).contains(&cursor).then_some(cursor)
@@ -125,11 +125,11 @@ impl crate::Database {
         milestones: bool,
         limit: usize,
     ) -> PResult<Vec<ActivityRow>> {
-        self.transaction(|tx| activity_rows(tx, root, after, before, milestones, limit))
+        self.read_transaction(|tx| activity_rows(tx, root, after, before, milestones, limit))
     }
 
     pub fn chat_latest_public_seq(&self) -> PResult<i64> {
-        self.transaction(latest_public_seq)
+        self.read_transaction(latest_public_seq)
     }
 
     pub fn queue_workshop_message(
@@ -324,7 +324,7 @@ impl crate::Database {
     }
 
     pub fn chat_messages_before(&self, before: i64, limit: usize) -> PResult<Vec<ChatEventRow>> {
-        self.transaction(|tx| messages_before(tx, before, limit))
+        self.read_transaction(|tx| messages_before(tx, before, limit))
     }
 }
 

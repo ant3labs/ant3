@@ -128,6 +128,17 @@ impl Database {
             .map_err(|_| fault(500, "storage_lock_poisoned"))
     }
     pub(crate) fn transaction<T>(&self, f: impl FnOnce(&Transaction<'_>) -> PResult<T>) -> PResult<T> {
+        let mut connection = self.lock()?;
+        let tx = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
+        let value = f(&tx)?;
+        tx.commit()?;
+        Ok(value)
+    }
+    /// Run a strictly read-only query on the WAL reader pool (never touches connection-local TEMP tables).
+    pub(crate) fn read_transaction<T>(
+        &self,
+        f: impl FnOnce(&Transaction<'_>) -> PResult<T>,
+    ) -> PResult<T> {
         let mut connection = self.lock_reader()?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Deferred)?;
         let value = f(&tx)?;
@@ -147,7 +158,7 @@ impl Database {
 }
 impl Database {
     pub fn load_session_json(&self, id: &str) -> PResult<Option<Value>> {
-        self.transaction(|tx| Self::load_session_json_tx(tx, id))
+        self.read_transaction(|tx| Self::load_session_json_tx(tx, id))
     }
 
     pub(crate) fn load_session_json_tx(tx: &Transaction<'_>, id: &str) -> PResult<Option<Value>> {

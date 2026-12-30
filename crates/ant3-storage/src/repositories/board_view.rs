@@ -159,6 +159,6 @@ impl crate::Database {
         review_limit: usize,
         notes_limit: usize,
     ) -> PResult<Value> {
-        self.transaction(|tx| task_view(tx, task, review_limit, notes_limit))
+        self.read_transaction(|tx| task_view(tx, task, review_limit, notes_limit))
     }
 }

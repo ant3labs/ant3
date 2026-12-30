@@ -861,7 +861,7 @@ impl crate::Database {
     }
 
     pub fn execution_status_rows(&self, root: &str) -> PResult<Vec<Value>> {
-        self.transaction(|tx| execution_status_rows(tx, root))
+        self.read_transaction(|tx| execution_status_rows(tx, root))
     }
 
     pub fn checkpoint_operator_input(
@@ -908,11 +908,11 @@ impl crate::Database {
     }
 
     pub fn approval_decision(&self, run: &str, id: &str, at: i64) -> PResult<Option<bool>> {
-        self.transaction(|tx| approval_decision(tx, run, id, at))
+        self.read_transaction(|tx| approval_decision(tx, run, id, at))
     }
 
     pub fn run_should_stop(&self, run: &str) -> PResult<bool> {
-        self.transaction(|tx| run_should_stop(tx, run))
+        self.read_transaction(|tx| run_should_stop(tx, run))
     }
 
     pub fn drain_active_runs_for_shutdown(&self, at: i64) -> PResult<usize> {

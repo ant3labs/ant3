@@ -795,7 +795,7 @@ impl crate::Database {
     }
 
     pub fn fleet(&self, fleet: &str) -> PResult<Value> {
-        self.transaction(|tx| fleet_json(tx, fleet, true))
+        self.read_transaction(|tx| fleet_json(tx, fleet, true))
     }
 
     pub fn fleets(&self) -> PResult<Vec<Value>> {
@@ -806,6 +806,6 @@ impl crate::Database {
     }
 
     pub fn operation(&self, id: &str) -> PResult<Value> {
-        self.transaction(|tx| operation_json(tx, id))
+        self.read_transaction(|tx| operation_json(tx, id))
     }
 }
