@@ -33,6 +33,7 @@ fn desktop_schema() -> &'static str {
 
 #[derive(Clone)]
 pub struct Database {
+    path: Arc<PathBuf>,
     writer: Arc<Mutex<Connection>>,
     readers: Arc<Vec<Mutex<Connection>>>,
     reader_cursor: Arc<std::sync::atomic::AtomicUsize>,
@@ -86,6 +87,7 @@ impl Database {
             }
         }
         Ok(Self {
+            path: Arc::new(path.to_path_buf()),
             writer: Arc::new(Mutex::new(connection)),
             readers: Arc::new(readers),
             reader_cursor: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -102,6 +104,9 @@ impl Database {
             .lock()
             .map_err(|_| fault(500, "storage_lock_poisoned"))? = Some(root);
         Ok(())
+    }
+    pub fn path(&self) -> &Path {
+        &self.path
     }
     pub fn workspace_root(&self) -> PResult<PathBuf> {
         self.workspace_root

@@ -376,6 +376,7 @@ crates/
 │   │   │   ├── delivery.rs
 │   │   │   ├── demand.rs
 │   │   │   ├── desktop.rs
+│   │   │   ├── desktop_store.rs
 │   │   │   ├── diagnostics.rs
 │   │   │   ├── direct.rs
 │   │   │   ├── effects.rs

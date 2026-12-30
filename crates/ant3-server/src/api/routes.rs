@@ -300,7 +300,10 @@ async fn health(
         return fault(503, "worker_unavailable").into_response();
     }
     match app.store.storage_stats() {
-        Ok(storage) => Json(json!({"status":"ok","product":"Ant³","stage":"kernel-preview","storage":storage})).into_response(),
+        Ok(storage) => {
+            let running_runs = storage["running_runs"].as_i64().unwrap_or(0);
+            Json(json!({"status":"ok","product":"Ant³","stage":"kernel-preview","running_runs":running_runs,"storage":storage})).into_response()
+        }
         Err(error) => (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({"status":"degraded","product":"Ant³","error":error.1})),

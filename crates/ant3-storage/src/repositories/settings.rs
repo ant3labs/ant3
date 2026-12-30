@@ -132,6 +132,9 @@ impl Database {
     }
 
     pub fn desktop_preference(&self, key: &str) -> PResult<Option<String>> {
+        if let Ok(Some(value)) = super::desktop_store::read_preference(self.path(), key) {
+            return Ok(value);
+        }
         let connection = self.lock()?;
         Ok(connection
             .query_row(

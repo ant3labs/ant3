@@ -209,6 +209,11 @@ impl Database {
         };
         let workshop_sessions = count("workshop_sessions")?;
         let workshop_session_events = count("workshop_session_events")?;
+        let running_runs: i64 = connection.query_row(
+            "SELECT count(*) FROM runs WHERE state='running'",
+            [],
+            |row| row.get(0),
+        )?;
         Ok(json!({
             "database_bytes": page_count * page_size,
             "free_bytes": freelist_count * page_size,
@@ -219,6 +224,7 @@ impl Database {
             "workshop_session_events": workshop_session_events,
             "workshop_turns": count("workshop_turns")?,
             "events": count("events")?,
+            "running_runs": running_runs,
         }))
     }
 

@@ -92,7 +92,7 @@ pub struct ImportedSession {
     pub title: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 pub struct ImportSession {
     pub provider_id: String,
     pub source: String,
@@ -101,6 +101,13 @@ pub struct ImportSession {
     pub modified_at: i64,
     pub title: String,
     pub messages: String,
+}
+
+#[derive(Serialize)]
+pub struct LegacyDesktopExport {
+    pub preferences: BTreeMap<String, String>,
+    pub environments: Vec<LinkedEnvironment>,
+    pub imported_sessions: Vec<ImportSession>,
 }
 
 pub struct DesktopReader(Connection);
@@ -119,6 +126,62 @@ impl DesktopReader {
     pub fn has_running_run(&self) -> Result<bool> {
         running_run(&self.0)
     }
+
+    pub fn export_legacy_store(&self) -> Result<LegacyDesktopExport> {
+        let mut preferences = BTreeMap::new();
+        if table_exists(&self.0, "desktop_preferences")? {
+            let mut stmt = self
+                .0
+                .prepare("SELECT key, value FROM desktop_preferences ORDER BY key")?;
+            let rows = stmt.query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
+            for row in rows {
+                let (key, value) = row?;
+                preferences.insert(key, value);
+            }
+        }
+        let environments = if table_exists(&self.0, "linked_environments")? {
+            read_environments(&self.0)?
+        } else {
+            Vec::new()
+        };
+        let mut imported_sessions = Vec::new();
+        if table_exists(&self.0, "agent_imported_sessions")? {
+            let mut stmt = self.0.prepare(
+                "SELECT provider_id, source, session_id, project, modified_at, title, messages
+                 FROM agent_imported_sessions
+                 ORDER BY modified_at DESC, source, session_id, provider_id",
+            )?;
+            let rows = stmt.query_map([], |row| {
+                Ok(ImportSession {
+                    provider_id: row.get(0)?,
+                    source: row.get(1)?,
+                    id: row.get(2)?,
+                    project: row.get(3)?,
+                    modified_at: row.get(4)?,
+                    title: row.get(5)?,
+                    messages: row.get(6)?,
+                })
+            })?;
+            for row in rows {
+                imported_sessions.push(row?);
+            }
+        }
+        Ok(LegacyDesktopExport {
+            preferences,
+            environments,
+            imported_sessions,
+        })
+    }
+}
+
+fn table_exists(db: &Connection, name: &str) -> Result<bool> {
+    Ok(db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+        [name],
+        |row| row.get(0),
+    )?)
 }
 
 fn read_preference(db: &Connection, key: &str) -> Result<Option<String>> {

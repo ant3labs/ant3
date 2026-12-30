@@ -19,6 +19,9 @@ fn open(path: &Path) -> PResult<Option<Connection>> {
 }
 
 pub fn has(path: &Path) -> PResult<bool> {
+    if let Some(exists) = super::desktop_store::has_imported_history(path)? {
+        return Ok(exists);
+    }
     let Some(db) = open(path)? else {
         return Ok(false);
     };
@@ -30,6 +33,9 @@ pub fn has(path: &Path) -> PResult<bool> {
 }
 
 pub fn search(path: &Path, query: &str, project: Option<&str>) -> PResult<Option<Value>> {
+    if let Some(result) = super::desktop_store::search_imported_history(path, query, project)? {
+        return Ok(Some(result));
+    }
     let Some(db) = open(path)? else {
         return Ok(None);
     };
@@ -72,6 +78,15 @@ pub fn read(
     session_id: &str,
     message_index: u32,
 ) -> PResult<Option<Value>> {
+    if let Some(result) = super::desktop_store::read_imported_history(
+        path,
+        provider_id,
+        source,
+        session_id,
+        message_index,
+    )? {
+        return Ok(Some(result));
+    }
     let Some(db) = open(path)? else {
         return Ok(None);
     };
