@@ -22,7 +22,6 @@ pub struct Store {
     pub(crate) settings_update: Arc<Mutex<()>>,
     pub(crate) memory_learning: Arc<crate::memory_learning::MemoryLearningQueue>,
     shell_cwd: Option<Arc<Path>>,
-    imported_history_path: Arc<Path>,
     mcp_catalog: Arc<ant3_worker::mcp_connections::McpCatalog>,
 }
 
@@ -45,7 +44,6 @@ impl Store {
             settings_update: Arc::default(),
             memory_learning: Arc::default(),
             shell_cwd: None,
-            imported_history_path: path.into(),
             mcp_catalog: Arc::default(),
         };
         ant3_plugin_host::configure_model_slots(store.max_concurrent_runs()?);
@@ -67,14 +65,6 @@ impl Store {
         self.shell_cwd.as_deref()
     }
 
-    pub fn set_imported_history_path(&mut self, path: PathBuf) {
-        self.imported_history_path = path.into();
-    }
-
-    pub(crate) fn imported_history_path(&self) -> &Path {
-        &self.imported_history_path
-    }
-
     pub fn workspace_root(&self) -> PResult<PathBuf> {
         self.database.workspace_root()
     }
@@ -90,10 +80,22 @@ impl Store {
     pub fn owned_workspace_ids(&self) -> PResult<std::collections::HashSet<String>> {
         self.database.owned_workspace_ids()
     }
-    pub fn desktop_provider_connections(
+    pub fn acp_provider_connections(
         &self,
     ) -> PResult<std::collections::BTreeMap<String, bool>> {
-        self.database.desktop_provider_connections()
+        self.database.acp_provider_connections()
+    }
+
+    pub fn setting_raw(&self, key: &str) -> PResult<Option<String>> {
+        self.database.setting_raw(key)
+    }
+
+    pub fn save_setting_raw(&self, key: &str, value: &str) -> PResult<()> {
+        self.database.save_setting_raw(key, value)
+    }
+
+    pub fn has_running_run(&self) -> PResult<bool> {
+        self.database.has_running_run()
     }
     pub fn model_service_records(
         &self,

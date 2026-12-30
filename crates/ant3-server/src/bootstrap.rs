@@ -27,8 +27,6 @@ pub struct Options {
     pub codex_config_dir: Option<PathBuf>,
     pub model: String,
     pub acp_executors: Option<PathBuf>,
-    /// An embedded desktop may keep imports in a separate local database.
-    pub imported_history_db: Option<PathBuf>,
     pub kernel: Vec<String>,
 }
 pub struct Daemon {
@@ -40,6 +38,10 @@ pub struct Daemon {
 }
 
 impl Daemon {
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
     /// Prevent new routing and claims while the host applies an idle change.
     pub async fn reserve_idle(&self) -> crate::ServerResult<Option<OwnedRwLockWriteGuard<()>>> {
         let Ok(guard) = tokio::time::timeout(
@@ -231,21 +233,12 @@ pub async fn start(
     options: Options,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> crate::ServerResult<Daemon> {
-    start_with_desktop_preferences(options, stop, None).await
-}
-
-pub async fn start_with_desktop_preferences(
-    options: Options,
-    stop: impl Future<Output = ()> + Send + 'static,
-    preferences_db: Option<PathBuf>,
-) -> crate::ServerResult<Daemon> {
     let Options {
         port,
         data_dir,
         codex_config_dir,
         model,
         acp_executors,
-        imported_history_db,
         kernel,
     } = options;
     let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
@@ -298,11 +291,8 @@ pub async fn start_with_desktop_preferences(
     }
     let acp = match acp_executors {
         Some(path) => ant3_platform::worker_runtime::AcpExecutors::load(&path)?.into(),
-        None => desktop_acp::source(preferences_db.as_deref().unwrap_or(&database))?,
+        None => desktop_acp::source(&database)?,
     };
-    if let Some(path) = imported_history_db {
-        store.set_imported_history_path(path);
-    }
     if data_dir.join("sharing.sqlite").try_exists()? {
         crate::gateway::AccessStore::open(&data_dir)?;
     }

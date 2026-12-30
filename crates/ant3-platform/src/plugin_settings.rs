@@ -57,7 +57,7 @@ const CATEGORIES: &[PluginCategory] = &[
 ];
 
 pub fn acp_executor_ids_from_preferences(store: &Store) -> PResult<Vec<String>> {
-    let Some(saved) = store.database().desktop_preference("acp_providers")? else {
+    let Some(saved) = store.database().setting_raw("acp_providers")? else {
         return Ok(Vec::new());
     };
     let Ok(providers) = serde_json::from_str::<Vec<Value>>(&saved) else {

@@ -202,7 +202,7 @@ struct CachedExecutors {
 
 impl CachedExecutors {
     fn refresh(&mut self) -> anyhow::Result<()> {
-        let saved = self.db.desktop_preference(PROVIDERS)?;
+        let saved = self.db.setting_raw(PROVIDERS)?;
         if self.saved != saved {
             self.saved = saved;
             match self.saved.as_deref().map(parse).transpose() {

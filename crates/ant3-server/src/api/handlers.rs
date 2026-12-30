@@ -1029,7 +1029,7 @@ fn agent_connections(
     executors: &AcpExecutors,
 ) -> PResult<std::collections::BTreeMap<String, bool>> {
     Ok(store
-        .desktop_provider_connections()?
+        .acp_provider_connections()?
         .into_iter()
         .filter(|(id, _)| executors.contains(id))
         .collect())

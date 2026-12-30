@@ -261,15 +261,6 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
             .await
             .map_err(Into::into);
     }
-    if command.as_deref()
-        == Some(std::ffi::OsStr::new(
-            ant3_server::desktop_runtime::EXPORT_LEGACY_DESKTOP_STORE_FLAG,
-        ))
-    {
-        let dir = PathBuf::from(args.next().ok_or("missing desktop data directory")?);
-        return ant3_server::desktop_runtime::export_legacy_desktop_store(&dir)
-            .map_err(Into::into);
-    }
     if command.as_deref() == Some(std::ffi::OsStr::new("--zstd-stdout")) {
         use std::io::Write as _;
         let path = args
@@ -509,7 +500,6 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
                     codex_config_dir,
                     model,
                     acp_executors,
-                    imported_history_db: None,
                     kernel,
                 },
                 &share_bind,

@@ -196,6 +196,25 @@ pub fn router(app: App) -> Router {
         )
         .route("/api/v1/settings/catalog", get(settings_catalog))
         .route(
+            "/api/v1/settings/acp-providers",
+            get(super::client_inject::get_acp_providers)
+                .put(super::client_inject::save_acp_providers),
+        )
+        .route(
+            "/api/v1/settings/acp-providers/checks",
+            get(super::client_inject::get_acp_provider_checks)
+                .put(super::client_inject::save_acp_provider_checks),
+        )
+        .route(
+            "/api/v1/memory/imported-sessions",
+            get(super::client_inject::list_imported_sessions)
+                .post(super::client_inject::import_sessions),
+        )
+        .route(
+            "/api/v1/memory/imported-sessions/messages",
+            get(super::client_inject::get_imported_session_messages),
+        )
+        .route(
             "/api/v1/settings/information-sources",
             get(information_sources).post(change_information_source),
         )

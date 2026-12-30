@@ -131,24 +131,21 @@ impl Database {
         })
     }
 
-    pub fn desktop_preference(&self, key: &str) -> PResult<Option<String>> {
-        if let Ok(Some(value)) = super::desktop_store::read_preference(self.path(), key) {
-            return Ok(value);
-        }
+    pub fn setting_raw(&self, key: &str) -> PResult<Option<String>> {
         let connection = self.lock()?;
         Ok(connection
-            .query_row(
-                "SELECT value FROM desktop_preferences WHERE key=?",
-                [key],
-                |row| row.get(0),
-            )
+            .query_row("SELECT value FROM settings WHERE key=?", [key], |row| {
+                row.get(0)
+            })
             .optional()?)
     }
 
-    pub fn desktop_provider_connections(
-        &self,
-    ) -> PResult<std::collections::BTreeMap<String, bool>> {
-        let Some(saved) = self.desktop_preference("acp_provider_checks")? else {
+    pub fn save_setting_raw(&self, key: &str, value: &str) -> PResult<()> {
+        self.upsert_setting_value(key, value, crate::now())
+    }
+
+    pub fn acp_provider_connections(&self) -> PResult<std::collections::BTreeMap<String, bool>> {
+        let Some(saved) = self.setting_raw("acp_provider_checks")? else {
             return Ok(Default::default());
         };
         let value: Value = serde_json::from_str(&saved).unwrap_or_default();

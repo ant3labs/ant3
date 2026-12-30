@@ -278,6 +278,7 @@ crates/
 │   │   │   │   └── transfers.rs
 │   │   │   ├── auth.rs
 │   │   │   ├── chat.rs
+│   │   │   ├── client_inject.rs
 │   │   │   ├── colony_environment.rs
 │   │   │   ├── diagnostics.rs
 │   │   │   ├── handlers.rs
@@ -378,7 +379,6 @@ crates/
 │   │   │   ├── delivery.rs
 │   │   │   ├── demand.rs
 │   │   │   ├── desktop.rs
-│   │   │   ├── desktop_store.rs
 │   │   │   ├── diagnostics.rs
 │   │   │   ├── direct.rs
 │   │   │   ├── effects.rs

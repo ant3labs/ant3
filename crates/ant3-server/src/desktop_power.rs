@@ -1,15 +1,10 @@
-//! macOS idle-sleep assertion and managed run watcher for embedded desktop daemons.
+//! macOS idle-sleep assertion driven purely by kernel-owned runtime settings and run state.
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use ant3_storage::repositories::{desktop::DesktopReader, desktop_store};
+    use ant3_platform::store::Store;
     use objc2_foundation::NSString;
-    use std::{
-        path::{Path, PathBuf},
-        time::{Duration, Instant},
-    };
-
-    const PREFERENCE: &str = "background_activity";
+    use std::time::{Duration, Instant};
 
     #[link(name = "IOKit", kind = "framework")]
     unsafe extern "C" {
@@ -49,66 +44,26 @@ mod macos {
         }
     }
 
-    pub async fn watch_managed_runs(data_dir: PathBuf, desktop_dir: PathBuf) {
-        let (wake, enabled) = tokio::sync::watch::channel(true);
-        let read_preferences = async {
-            let database = ant3_storage::database::path(&desktop_dir);
-            let mut connection = None;
-            let mut interval = tokio::time::interval(Duration::from_secs(2));
-            loop {
-                interval.tick().await;
-                let value = match desktop_store::read_preference(&desktop_dir, PREFERENCE) {
-                    Ok(Some(value)) => Some(value),
-                    _ => {
-                        if connection.is_none() {
-                            connection = DesktopReader::open(&database, Duration::ZERO).ok();
-                        }
-                        connection
-                            .as_ref()
-                            .and_then(|db| db.preference(PREFERENCE).ok())
-                    }
-                };
-                if let Some(value) = value {
-                    let keep_awake = value
-                        .and_then(|value| serde_json::from_str::<serde_json::Value>(&value).ok())
-                        .and_then(|value| {
-                            value.get("keep_awake").and_then(serde_json::Value::as_bool)
-                        })
-                        .unwrap_or(true);
-                    wake.send_if_modified(|enabled| {
-                        let changed = *enabled != keep_awake;
-                        *enabled = keep_awake;
-                        changed
-                    });
-                }
-            }
-        };
-        tokio::select! {
-            _ = read_preferences => (),
-            _ = watch_local_runs(ant3_storage::database::path(&data_dir), enabled) => (),
-        }
-    }
-
-    async fn watch_local_runs(
-        database: PathBuf,
-        mut enabled: tokio::sync::watch::Receiver<bool>,
-    ) {
-        let mut connection = None;
+    pub async fn watch_managed_runs(store: Store) {
         let mut assertion = None;
         let mut last_checked = None;
         let mut last_error = None;
+        let mut interval = tokio::time::interval(Duration::from_secs(2));
         loop {
-            if !*enabled.borrow_and_update() {
+            interval.tick().await;
+            let keep_awake = store
+                .settings_config()
+                .map(|settings| settings.keep_awake)
+                .unwrap_or(true);
+            if !keep_awake {
                 assertion = None;
-                connection = None;
                 last_checked = None;
-                if enabled.changed().await.is_err() {
-                    return;
-                }
+                last_error = None;
                 continue;
             }
-
-            let result = local_run_active(&database, &mut connection)
+            let result = store
+                .has_running_run()
+                .map_err(|error| anyhow::anyhow!(error.1))
                 .inspect(|_| last_checked = Some(Instant::now()))
                 .and_then(|active| {
                     if !active {
@@ -130,27 +85,7 @@ mod macos {
             } else {
                 last_error = None;
             }
-
-            tokio::select! {
-                _ = tokio::time::sleep(Duration::from_secs(2)) => (),
-                changed = enabled.changed() => {
-                    if changed.is_err() { return; }
-                }
-            }
         }
-    }
-
-    fn local_run_active(
-        path: &Path,
-        connection: &mut Option<DesktopReader>,
-    ) -> anyhow::Result<bool> {
-        if connection.is_none() {
-            *connection = Some(DesktopReader::open(path, Duration::ZERO)?);
-        }
-        connection
-            .as_ref()
-            .expect("local run database is open")
-            .has_running_run()
     }
 }
 

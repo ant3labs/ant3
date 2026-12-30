@@ -121,6 +121,8 @@ async fn localize(mut request: Request, next: Next) -> Response {
             "sharing_addresses_required" => "至少需要一个共享监听地址。",
             "invalid_sharing_address" => "共享监听地址格式无效。",
             "sharing_access_not_found" => "未找到要撤销的授权。",
+            "invalid_acp_provider_checks" => "ACP 连接检查结果必须是 JSON 对象。",
+            "imported_session_source_required" => "缺少会话来源参数。",
             _ => match status {
                 401 => "请先验证身份。",
                 403 => "这台设备没有执行该操作的权限。",
@@ -151,6 +153,7 @@ async fn localize(mut request: Request, next: Next) -> Response {
 
 mod auth;
 mod chat;
+mod client_inject;
 mod diagnostics;
 mod colony_environment;
 mod handlers;

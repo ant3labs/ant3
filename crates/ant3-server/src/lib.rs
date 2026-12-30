@@ -10,7 +10,7 @@ pub mod link;
 pub mod remote_worker;
 mod workspace_root;
 pub use bootstrap::{
-    Daemon, Options, Startup, start, start_with_desktop_preferences, up, up_with_sharing,
+    Daemon, Options, Startup, start, up, up_with_sharing,
     up_with_sharing_report, up_with_sharing_until,
 };
 pub use workspace_root::workspace_setting;

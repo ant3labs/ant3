@@ -25,7 +25,6 @@ pub mod coverage;
 pub mod delivery;
 pub mod demand;
 pub mod desktop;
-pub mod desktop_store;
 pub mod diagnostics;
 pub mod direct;
 pub mod effects;

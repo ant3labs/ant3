@@ -47,6 +47,7 @@ pub struct Settings {
     pub budgets: ant3_plugin_api::model::RunBudgetSettings,
     pub global_budget: ant3_plugin_api::model::GlobalBudgetSettings,
     pub retention: RetentionSettings,
+    pub keep_awake: bool,
 }
 
 impl Default for Settings {
@@ -75,6 +76,7 @@ impl Default for Settings {
             budgets: ant3_plugin_api::model::RunBudgetSettings::default(),
             global_budget: ant3_plugin_api::model::GlobalBudgetSettings::default(),
             retention: RetentionSettings::default(),
+            keep_awake: true,
         }
     }
 }
@@ -253,6 +255,7 @@ impl Settings {
                 "budgets" => settings.budgets = serde_json::from_str(body)?,
                 "global_budget" => settings.global_budget = serde_json::from_str(body)?,
                 "retention" => settings.retention = serde_json::from_str(body)?,
+                "keep_awake" => settings.keep_awake = serde_json::from_str(body)?,
                 _ => {}
             }
         }
@@ -286,6 +289,7 @@ impl Settings {
             ("budgets", serde_json::to_value(&self.budgets)?),
             ("global_budget", serde_json::to_value(&self.global_budget)?),
             ("retention", serde_json::to_value(&self.retention)?),
+            ("keep_awake", json!(self.keep_awake)),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value.to_string()))
@@ -378,6 +382,7 @@ impl Settings {
             "budgets": self.budgets,
             "global_budget": self.global_budget,
             "retention": self.retention,
+            "keep_awake": self.keep_awake,
         })
     }
 }

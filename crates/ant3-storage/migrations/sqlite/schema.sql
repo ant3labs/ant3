@@ -848,6 +848,17 @@ SELECT l.start_seq,l.receipt_seq,l.run_id,l.root_id,l.task_id,l.call_id,l.skill,
        END AS context_rounds
 FROM loads l LEFT JOIN events p ON p.seq=l.profile_seq LEFT JOIN events d ON d.seq=l.loaded_seq;
 
+CREATE TABLE IF NOT EXISTS agent_imported_sessions (
+    provider_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    project TEXT NOT NULL,
+    modified_at INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    messages TEXT NOT NULL,
+    PRIMARY KEY (provider_id, source, session_id)
+);
+
 -- Shared with desktop
 CREATE TABLE IF NOT EXISTS desktop_preferences (
     key TEXT PRIMARY KEY NOT NULL,
@@ -899,14 +910,4 @@ CREATE TABLE IF NOT EXISTS workshop_outbox (
     instructions TEXT NOT NULL,
     error TEXT,
     execution_device TEXT
-);
-CREATE TABLE IF NOT EXISTS agent_imported_sessions (
-    provider_id TEXT NOT NULL,
-    source TEXT NOT NULL,
-    session_id TEXT NOT NULL,
-    project TEXT NOT NULL,
-    modified_at INTEGER NOT NULL,
-    title TEXT NOT NULL,
-    messages TEXT NOT NULL,
-    PRIMARY KEY (provider_id, source, session_id)
 );
