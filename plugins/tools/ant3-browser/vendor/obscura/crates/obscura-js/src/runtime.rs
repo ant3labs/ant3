@@ -28,6 +28,25 @@ use crate::ops::{
     StoredNetworkResponseBody,
 };
 
+// Deno calls back into JS to format each callsite. Near stack exhaustion that
+// re-entry can abort V8 and the host process. Bound the live depth check
+// independently of the page's Error.stackTraceLimit.
+fn prepare_page_stack<'s>(
+    scope: &mut v8::PinScope<'s, '_>,
+    error: v8::Local<'s, v8::Value>,
+    sites: v8::Local<'s, v8::Array>,
+) -> v8::Local<'s, v8::Value> {
+    const MAX_FORMAT_DEPTH: usize = 128;
+    if v8::StackTrace::current_stack_trace(scope, MAX_FORMAT_DEPTH)
+        .is_none_or(|trace| trace.get_frame_count() >= MAX_FORMAT_DEPTH)
+    {
+        return v8::String::new(scope, "Error: stack omitted at deep recursion")
+            .unwrap_or_else(|| v8::String::empty(scope))
+            .into();
+    }
+    deno_core::error::prepare_stack_trace_callback(scope, error, sites)
+}
+
 #[cfg(feature = "render")]
 struct RuntimeCanvasSurfaceSource<'a>(&'a HashMap<NodeId, crate::ops::CanvasBackingSurface>);
 
@@ -584,6 +603,9 @@ impl ObscuraJsRuntime {
                 startup_snapshot: Some(SNAPSHOT),
                 ..Default::default()
             });
+            runtime
+                .v8_isolate()
+                .set_prepare_stack_trace_callback(prepare_page_stack);
 
             {
                 let op_state = runtime.op_state();
