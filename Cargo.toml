@@ -44,3 +44,12 @@ resolver = "2"
 
 [workspace.package]
 version = "0.1.1"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+incremental = true
