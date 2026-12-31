@@ -1029,18 +1029,6 @@ impl Ant {
                 completed["cache_projection"]=cache;
                 if let Some(reasoning) = &reply.reasoning {
                     completed["reasoning"] = json!(reasoning);
-                    let generation = format!("reasoning-{}", session.requests.len() - 1);
-                    self.emit(&ctx, &sequence, "execution.text_delta", json!({
-                        "generation":generation,
-                        "stream":"thought",
-                        "offset":0,
-                        "text":reasoning,
-                    })).await?;
-                    self.emit(&ctx, &sequence, "execution.text_end", json!({
-                        "generation":generation,
-                        "stream":"thought",
-                        "text":reasoning,
-                    })).await?;
                 }
                 self.emit(&ctx,&sequence,"model_completed",completed).await?;
                 if reply.calls.is_empty() {

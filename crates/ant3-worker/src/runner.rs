@@ -259,8 +259,10 @@ impl Model for StreamingModel {
             }
         };
         tokio::pin!(future);
-        let mut timer = tokio::time::interval(Duration::from_millis(150));
+        let mut timer = tokio::time::interval(Duration::from_millis(50));
         let mut offset = 0;
+        let mut reasoning_offset = 0;
+        let reasoning_generation = format!("{generation}:thought");
         let mut admitted = None;
         loop {
             let outcome = tokio::select! {
@@ -279,6 +281,23 @@ impl Model for StreamingModel {
                     "model_admitted",
                 )?;
                 admitted = Some(admission);
+            }
+            let reasoning = live.reasoning_so_far();
+            if !live.is_internal() && reasoning.len() > reasoning_offset {
+                observation(
+                    self.store.record(
+                        "execution.text_delta",
+                        &self.run,
+                        json!({
+                            "generation":reasoning_generation,
+                            "stream":"thought",
+                            "offset":reasoning_offset,
+                            "text":&reasoning[reasoning_offset..]
+                        }),
+                    ),
+                    "reasoning_delta",
+                )?;
+                reasoning_offset = reasoning.len();
             }
             let text = live.text_so_far();
             if !live.is_internal() && text.len() > offset {
@@ -308,6 +327,42 @@ impl Model for StreamingModel {
                         .err()
                         .is_some_and(|error| error.code == CapacityWait::ERROR_CODE)
                 {
+                    let final_reasoning = result
+                        .as_ref()
+                        .ok()
+                        .and_then(|r| r.reasoning.as_deref())
+                        .filter(|r| !r.is_empty())
+                        .unwrap_or(&reasoning);
+                    if !final_reasoning.is_empty() || reasoning_offset > 0 {
+                        if final_reasoning.len() > reasoning_offset {
+                            observation(
+                                self.store.record(
+                                    "execution.text_delta",
+                                    &self.run,
+                                    json!({
+                                        "generation":reasoning_generation,
+                                        "stream":"thought",
+                                        "offset":reasoning_offset,
+                                        "text":&final_reasoning[reasoning_offset..]
+                                    }),
+                                ),
+                                "reasoning_delta",
+                            )?;
+                        }
+                        observation(
+                            self.store.record(
+                                "execution.text_end",
+                                &self.run,
+                                json!({
+                                    "generation":reasoning_generation,
+                                    "stream":"thought",
+                                    "text":final_reasoning,
+                                    "error":result.as_ref().err()
+                                }),
+                            ),
+                            "reasoning_end",
+                        )?;
+                    }
                     observation(self.store.record("execution.text_end",&self.run,json!({"generation":generation,"text":result.as_ref().map(|r|r.text.as_str()).unwrap_or(&text),"error":result.as_ref().err()})), "text_end")?;
                 }
                 let capacity_wait = result

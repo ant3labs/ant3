@@ -121,7 +121,7 @@ pub(super) async fn stream(
                         return Some((Ok(error), (store, root, cursor, queue, stop, true)));
                     }
                 }
-                tokio::select! {_=stop.cancelled()=>return None,_=tokio::time::sleep(Duration::from_millis(250))=>{}}
+                tokio::select! {_=stop.cancelled()=>return None,_=tokio::time::sleep(Duration::from_millis(60))=>{}}
             }
         },
     );

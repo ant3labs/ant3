@@ -24,6 +24,7 @@ pub struct Provider {
     pub(crate) options: ModelOptions,
     pub(crate) client: reqwest::Client,
     pub(crate) cache_key_rejected: std::sync::atomic::AtomicBool,
+    pub(crate) reasoning_summary_rejected: std::sync::atomic::AtomicBool,
 }
 
 // OpenCode's inference gateway exposes the same models through
@@ -167,6 +168,7 @@ impl Provider {
             options,
             client,
             cache_key_rejected: Default::default(),
+            reasoning_summary_rejected: Default::default(),
         })
     }
     pub fn startup_source(&self) -> &'static str {

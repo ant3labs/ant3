@@ -1,7 +1,7 @@
 use crate::Protocol;
 use crate::{
     Provider,
-    errors::{network_error, rejects_cache_key},
+    errors::{network_error, rejects_cache_key, rejects_reasoning_summary},
     streaming,
     wire::wire_tool_name,
 };
@@ -151,6 +151,14 @@ impl Provider {
             body["stream_options"] = json!({"include_usage":true});
         }
         if self.protocol == Protocol::OpenaiResponses
+            && self
+                .reasoning_summary_rejected
+                .load(std::sync::atomic::Ordering::Relaxed)
+            && let Some(reasoning) = body.get_mut("reasoning").and_then(Value::as_object_mut)
+        {
+            reasoning.remove("summary");
+        }
+        if self.protocol == Protocol::OpenaiResponses
             && !self
                 .cache_key_rejected
                 .load(std::sync::atomic::Ordering::Relaxed)
@@ -161,19 +169,38 @@ impl Provider {
         let mut response = self
             .send_model_request(path, &body, live, &cancel, opencode_session.as_deref())
             .await?;
-        if body.get("prompt_cache_key").is_some() && matches!(response.status().as_u16(), 400 | 422)
-        {
+        for _ in 0..2 {
+            let has_cache_key = body.get("prompt_cache_key").is_some();
+            let has_summary = body
+                .get("reasoning")
+                .and_then(|r| r.get("summary"))
+                .is_some();
+            if !(has_cache_key || has_summary) || !matches!(response.status().as_u16(), 400 | 422) {
+                break;
+            }
             let status = response.status().as_u16();
             let error = tokio::select! {
                 _ = cancel.cancelled() => return Err(Error::new("cancelled")),
                 result = response.json::<Value>() => result.unwrap_or(Value::Null),
             };
-            if !rejects_cache_key(&error) {
+            let mut stripped = false;
+            if has_cache_key && rejects_cache_key(&error) {
+                self.cache_key_rejected
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                body.as_object_mut().unwrap().remove("prompt_cache_key");
+                stripped = true;
+            }
+            if has_summary && rejects_reasoning_summary(&error) {
+                self.reasoning_summary_rejected
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                if let Some(reasoning) = body.get_mut("reasoning").and_then(Value::as_object_mut) {
+                    reasoning.remove("summary");
+                }
+                stripped = true;
+            }
+            if !stripped {
                 return Err(self.http_error(status, &error));
             }
-            self.cache_key_rejected
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-            body.as_object_mut().unwrap().remove("prompt_cache_key");
             response = self
                 .send_model_request(path, &body, live, &cancel, opencode_session.as_deref())
                 .await?;

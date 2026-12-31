@@ -576,6 +576,9 @@ impl LiveOutput {
     pub fn text_so_far(&self) -> String {
         self.text.lock().map(|t| t.clone()).unwrap_or_default()
     }
+    pub fn reasoning_so_far(&self) -> String {
+        self.reasoning.lock().map(|r| r.clone()).unwrap_or_default()
+    }
     /// Count of requests actually handed to the transport. Used to distinguish
     /// dropped in-flight calls from pre-send queue/preflight errors.
     pub fn sent_request_count(&self) -> u64 {

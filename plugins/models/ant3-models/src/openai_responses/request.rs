@@ -41,7 +41,7 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
     }
     let mut body = json!({"model":provider.model,"instructions":ant3_plugin_api::tool::model_tool_mentions(&input.system),"input":history,
                     "stream":false,"store":false,"include":["reasoning.encrypted_content"],
-                    "reasoning":{"effort":provider.reasoning_effort}});
+                    "reasoning":{"effort":provider.reasoning_effort,"summary":"auto"}});
     if let Some(limit) = limit {
         body["max_output_tokens"] = json!(limit);
     }

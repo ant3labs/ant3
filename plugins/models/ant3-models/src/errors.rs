@@ -2,6 +2,40 @@ use ant3_plugin_api::{model::FailureKind, tool::Error};
 
 use crate::Provider;
 use serde_json::{Value, json};
+pub(crate) fn rejects_reasoning_summary(response: &Value) -> bool {
+    let error = &response["error"];
+    let param = error["param"].as_str().unwrap_or_default();
+    let message = error["message"]
+        .as_str()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    param == "reasoning.summary"
+        || (message.contains("summary")
+            && (message.contains("reasoning") || param.contains("reasoning"))
+            && [
+                "unsupported",
+                "not supported",
+                "unknown",
+                "unrecognized",
+                "not permitted",
+                "unexpected",
+                "invalid",
+                "verified",
+                "organization",
+            ]
+            .iter()
+            .any(|reason| message.contains(reason)))
+        || response["detail"].as_array().is_some_and(|items| {
+            items.iter().any(|item| {
+                item["type"] == "extra_forbidden"
+                    && item["loc"]
+                        .as_array()
+                        .and_then(|a| a.last())
+                        .is_some_and(|v| v == "summary")
+            })
+        })
+}
+
 pub(crate) fn rejects_cache_key(response: &Value) -> bool {
     let error = &response["error"];
     let message = error["message"]
