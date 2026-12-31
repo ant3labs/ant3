@@ -16,7 +16,10 @@ impl Store {
             let url = self.database().source_url_for_run(run, reference)?
                 .ok_or_else(|| fault(400, "source_not_observed"))?;
             let url = reqwest::Url::parse(&url).map_err(|_| fault(400, "invalid_source_reference"))?;
-            if url.scheme() != "https" || !url.username().is_empty() || url.password().is_some() || url.domain().is_none() {
+            if !matches!((url.scheme(), url.port_or_known_default()), ("http", Some(80)) | ("https", Some(443)))
+                || !url.username().is_empty() || url.password().is_some()
+                || url.domain().and_then(catalog_domain).is_none()
+            {
                 return Err(fault(400, "invalid_source_reference"));
             }
             Ok(url.to_string())
@@ -127,7 +130,7 @@ fn catalog_url(value: &str, domain: &str) -> PResult<reqwest::Url> {
     if value.len() > 2048 { return Err(invalid()); }
     let url = reqwest::Url::parse(value).map_err(|_| invalid())?;
     let host = url.domain().and_then(catalog_domain).ok_or_else(invalid)?;
-    if url.scheme() != "https" || url.port_or_known_default() != Some(443)
+    if !matches!((url.scheme(), url.port_or_known_default()), ("http", Some(80)) | ("https", Some(443)))
         || !url.username().is_empty() || url.password().is_some() || url.fragment().is_some()
         || !(host == domain || host.strip_suffix(domain).is_some_and(|prefix| prefix.ends_with('.')))
     {

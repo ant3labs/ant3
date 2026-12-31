@@ -385,7 +385,7 @@ impl Research {
 pub fn resolve_link(args: &mut Value, lookup: impl FnOnce(&str) -> Result<Option<String>>) -> Result<()> {
     let Some(reference) = args.get("link_ref") else { return Ok(()) };
     let invalid = || Error::new("invalid_link_reference").explain(
-        "Use one link_ref from this run's search results, or one original HTTPS url, never both.",
+        "Use one link_ref from this run's search results, or one original HTTP or HTTPS URL, never both.",
         Value::Null,
     ).before_execution(ToolRetry::CorrectArguments);
     if args.get("url").is_some() {
@@ -444,7 +444,7 @@ impl Action {
                         research.leads.extend(
                             links
                                 .lines()
-                                .filter(|l| l.len() <= 512 && l.starts_with("https://"))
+                                .filter(|l| l.len() <= 512 && site(l).is_some())
                                 .take(64)
                                 .map(str::to_owned),
                         );
@@ -476,7 +476,7 @@ impl Action {
                 .as_str()
                 .ok_or_else(|| Error::new("invalid_url"))?;
             vec![search::Endpoint {
-                host: site(raw).ok_or_else(|| Error::new("public_https_url_required"))?,
+                host: site(raw).ok_or_else(|| Error::new("public_http_or_https_url_required"))?,
                 url: source_url(raw, None)?,
             }]
         };

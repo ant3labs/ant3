@@ -287,9 +287,14 @@ $deliverable = "交付要求"
             if kind=="workshop.activity" {
                 let kind = body["kind"].as_str().unwrap_or_default();
                 let mut data = body["data"].clone();
-                if matches!(kind, "run.waiting" | "run.settled")
-                    && let Some(presentation) = execution::project(kind, &data, language)
-                {
+                let presentation = match kind {
+                    "run.waiting" | "run.settled" => execution::project(kind, &data, language),
+                    "execution.tool_started" | "execution.tool_progress" | "execution.tool_completed" => {
+                        execution::mirrored_tool(kind, &data, language)
+                    },
+                    _ => None,
+                };
+                if let Some(presentation) = presentation {
                     data["presentation"] = serde_json::to_value(presentation)?;
                 }
                 return Ok(json!({"seq":seq,"kind":kind,"subject":body["task_id"],"at":at,"root_id":root,
@@ -313,6 +318,7 @@ $deliverable = "交付要求"
                 }),
                 "execution.tool_completed" => json!({
                     "id": body["data"]["call"]["id"], "name": body["data"]["call"]["name"],
+                    "outcome": body["data"]["receipt"]["outcome"],
                     "changed": body["data"]["output"]["changed"],
                     "error": body["data"]["receipt"]["error"]["code"],
                     "exit_code": body["data"]["receipt"]["exit_code"],

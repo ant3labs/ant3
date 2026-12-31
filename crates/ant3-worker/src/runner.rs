@@ -1552,8 +1552,25 @@ impl SessionStore for InteractiveStore {
             .store
             .peer_changes(&self.run, after)
             .map_err(|e| Error::new(e.1))?;
-        if !offered.is_empty() {
-            update.get_or_insert_with(|| json!({}))["peer_research"] = json!({"untrusted_open_checks":offered,"guidance":"These research proposals are distinct from available peer assists. Check the board for a matching task first. Follow its existing task_id if assigned. Recruit by gap_key only when no task exists."});
+        let (proposals, assists): (Vec<_>, Vec<_>) =
+            offered.into_iter().partition(|item| item["proposal_key"].is_string());
+        if !proposals.is_empty() {
+            update.get_or_insert_with(|| json!({}))["peer_research"] = json!({
+                "untrusted_research_proposals":proposals,
+                "guidance":"Use ant3_list_tasks to find a matching assignment. Follow its task_id if assigned. Otherwise call ant3_manage_swarm with action recruit and pass proposal_key as gap_key."
+            });
+        }
+        if !assists.is_empty() {
+            let update = update.get_or_insert_with(|| json!({}));
+            if let Some(available) = update["untrusted_available_assists"].as_array_mut() {
+                for assist in assists {
+                    if !available.iter().any(|item| item["gap_key"] == assist["gap_key"]) {
+                        available.push(assist);
+                    }
+                }
+            } else {
+                update["untrusted_available_assists"] = json!(assists);
+            }
         }
         if self.research
             && let Some(review) =

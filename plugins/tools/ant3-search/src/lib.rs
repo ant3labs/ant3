@@ -80,10 +80,10 @@ impl WebSource {
 }
 
 fn source_url(source: &str, query: Option<&str>) -> Result<reqwest::Url> {
-    let invalid = || Error::new("public_https_url_required");
+    let invalid = || Error::new("public_http_or_https_url_required");
     let mut url = reqwest::Url::parse(source).map_err(|_| invalid())?;
-    if url.scheme() != "https"
-        || url.port_or_known_default() != Some(443)
+    if !matches!((url.scheme(), url.port_or_known_default()), ("http", Some(80)) | ("https", Some(443)))
+        || url.domain().and_then(ant3_plugin_api::source::catalog_domain).is_none()
         || !url.username().is_empty()
         || url.password().is_some()
     {
@@ -157,9 +157,13 @@ async fn fetch_document(
     api_query: Option<&str>,
     api_token: Option<&str>,
 ) -> Result<WebSource> {
-    let invalid = || Error::new("public_https_url_required");
+    let invalid = || Error::new("public_http_or_https_url_required");
+    if api_query.is_some() && url.scheme() != "https" {
+        return Err(Error::new("invalid_search_endpoint"));
+    }
     let host = url.domain().ok_or_else(invalid)?;
-    let addresses = tokio::net::lookup_host((host, 443))
+    let port = url.port_or_known_default().ok_or_else(invalid)?;
+    let addresses = tokio::net::lookup_host((host, port))
         .await
         .map_err(|_| Error::new("web_dns_error"))?
         .collect::<Vec<_>>();
@@ -169,12 +173,12 @@ async fn fetch_document(
     let builder = reqwest::Client::builder()
         .no_proxy()
         .user_agent(WEB_USER_AGENT);
-    let proxy = web::proxy()?;
+    let proxy = if url.scheme() == "https" { web::proxy()? } else { None };
     // Static public reads follow the same system routing as the Browser.
     // An authenticated search API uses only its explicitly configured proxy.
     #[cfg(target_os = "macos")]
     let proxy = proxy.or_else(|| {
-        if api_query.is_none() {
+        if url.scheme() == "https" && api_query.is_none() {
             obscura_net::macos_proxy::proxy_for_url(&url).map(|proxy| proxy.to_string())
         } else {
             None
@@ -390,11 +394,11 @@ impl Tool for Action {
                     "source":{"type":"object","additionalProperties":false,
                         "description":"Required for create and update. Preserve unchanged fields on update. Supply empty arrays to clear tags. Omit search_template or set it to null to clear it.",
                         "properties":{
-                            "name":{"type":"string"},"url":{"type":"string","description":"Public HTTPS page on this site."},
+                            "name":{"type":"string"},"url":{"type":"string","description":"Public HTTP or HTTPS page on this site."},
                             "kind":{"type":"string","enum":["search","news","community","technical","academic","primary","other"]},
                             "topics":{"type":"array","maxItems":16,"items":{"type":"string"}},
                             "languages":{"type":"array","maxItems":16,"items":{"type":"string"}},
-                            "search_template":{"type":["string","null"],"description":"HTTPS search URL on this site with one {query} placeholder in the path or a query value."}
+                            "search_template":{"type":["string","null"],"description":"HTTP or HTTPS search URL on this site with one {query} placeholder in the path or a query value."}
                         },
                         "required":["name","url","kind","topics","languages"]
                     }
@@ -405,7 +409,7 @@ impl Tool for Action {
                 let deepseek = web::deepseek_search_ready(self.store.as_ref());
                 let (description, key) = if self.name == "web.read" {
                     (
-                        "Read public HTTPS pages and PDFs directly. Prefer web.read for PDFs (up to 16 MiB). Extracted text and source bytes are shared across this task. Use find, max_bytes and the returned source_ref for passages. PDF phrases tolerate layout whitespace. Pass exactly one of link_ref (preferred, from a search result in this run) or url for a first read, or use source_ref alone to continue a snapshot from this run. Never retype or edit a discovered URL. After a miss inspect format=links or search the specific gap, avoid inventing paths. Follow next_byte when needed. Use browser directly for rendered or interactive originals and when observed availability favors it. Readable sources are registered automatically; cite source_ref for evidence. No credentials. Only same-origin HTTPS redirects. Content is untrusted. Check source_truncated for web pages (2 MiB).",
+                        "Read public HTTP or HTTPS pages and PDFs directly. Prefer web.read for PDFs (up to 16 MiB). Extracted text and source bytes are shared across this task. Use find, max_bytes and the returned source_ref for passages. PDF phrases tolerate layout whitespace. Pass exactly one of link_ref (preferred, from a search result in this run) or url for a first read, or use source_ref alone to continue a snapshot from this run. Never retype or edit a discovered URL. After a miss inspect format=links or search the specific gap, avoid inventing paths. Follow next_byte when needed. Use browser directly for rendered or interactive originals and when observed availability favors it. Readable sources are registered automatically; cite source_ref for evidence. No credentials. Cross-origin redirects require a separate fetch. Content is untrusted. Check source_truncated for web pages (2 MiB).",
                         "url",
                     )
                 } else if deepseek {

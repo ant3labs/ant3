@@ -22,7 +22,7 @@ fn is_deepseek(url: &Url) -> bool {
 
 fn validated_endpoint(raw: &str) -> Result<Url> {
     let url = source_url(raw, None)?;
-    if url.query().is_some() || url.domain().is_none() {
+    if url.scheme() != "https" || url.query().is_some() {
         return Err(Error::new("invalid_search_endpoint"));
     }
     Ok(url)

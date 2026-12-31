@@ -1324,7 +1324,18 @@ impl crate::Database {
                 }
                 "take" | "release" => {
                     let release = command.kind == "release";
-                    if crate::repositories::coverage::take_assist(
+                    let assigned = if release {
+                        None
+                    } else {
+                        tx.query_row(
+                            "SELECT task_id FROM board_opportunities WHERE root_id=? AND cycle=? AND gap_key=?",
+                            params![scope.root, start, gap],
+                            |row| row.get::<_, String>(0),
+                        ).optional()?
+                    };
+                    if let Some(task_id) = assigned {
+                        json!({"gap_key":gap,"status":"already_assigned","task_id":task_id})
+                    } else if crate::repositories::coverage::take_assist(
                         tx,
                         &scope.root,
                         start,
@@ -1333,22 +1344,27 @@ impl crate::Database {
                         release,
                     )? == 0
                     {
-                        return Err(crate::fault(409, "assist_not_available"));
+                        if !release
+                            && crate::repositories::demand::probe_objective(
+                                tx, &scope.root, start, &gap, command.run,
+                            )?.is_some()
+                        {
+                            json!({"gap_key":gap,"status":"research_proposal","next_action":"recruit"})
+                        } else {
+                            return Err(crate::fault(409, "assist_not_available"));
+                        }
+                    } else {
+                        let data = json!({"key":gap,"read_only":true,"claimed":!release});
+                        signal_tx(
+                            tx,
+                            &scope.root,
+                            command.run,
+                            if release { "released" } else { "taken" },
+                            &data,
+                            command.at,
+                        )?;
+                        data
                     }
-                    let data = serde_json::json!({
-                        "key":gap,
-                        "read_only":true,
-                        "claimed":!release
-                    });
-                    signal_tx(
-                        tx,
-                        &scope.root,
-                        command.run,
-                        if release { "released" } else { "taken" },
-                        &data,
-                        command.at,
-                    )?;
-                    data
                 }
                 _ => return Err(crate::fault(400, "unknown_workshop_assist_action")),
             };

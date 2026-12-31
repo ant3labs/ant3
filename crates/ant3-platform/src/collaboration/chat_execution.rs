@@ -1,9 +1,10 @@
 use crate::language::Language;
 use ant3_plugin_api::environment::CONTEXT_MCP_SERVER;
+use ant3_plugin_api::tool::model_tool_name;
 use serde::Serialize;
 use serde_json::Value;
 
-pub(super) const TOOL_DETAILS_VERSION: u8 = 3;
+pub(super) const TOOL_DETAILS_VERSION: u8 = 4;
 const DETAIL_LIMIT: usize = 4096;
 const JSON_DETAIL_LIMIT: usize = 16 * 1024;
 
@@ -16,6 +17,8 @@ pub(super) struct Action {
     title_argument: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_id: Option<String>,
     language: &'static str,
     status: Option<&'static str>,
     group: Option<String>,
@@ -39,6 +42,7 @@ impl Action {
             title_key,
             title_argument: None,
             tool_name: None,
+            tool_id: None,
             language: Language::default().tag(),
             status: None,
             group: None,
@@ -146,18 +150,54 @@ fn outcome(exit: Option<i64>, failed: bool) -> &'static str {
     }
 }
 
-fn tool_action(name: &str) -> Action {
-    let kind = match name {
+fn tool_kind(name: &str) -> &'static str {
+    match name {
         "shell.run" | "shell.output" | "shell.input" | "shell.stop" | "shell.start" | "shell.session" => "command",
         "file.read" | "file.write" | "file.edit" | "file.patch" | "workspace.file.read"
         | "workspace.file.write" | "workspace.file.list" | "workspace.artifact.import"
         | "workspace.artifact.publish" | "workspace.temporary.publish" => "file",
         _ => "tool",
-    };
+    }
+}
+
+fn tool_action(name: &str) -> Action {
+    let kind = tool_kind(name);
     if name.is_empty() {
         Action::new(kind, "调用工具")
     } else {
         Action::new(kind, "调用工具").named_tool(name)
+    }
+}
+
+fn native_tool_action(name: &str) -> Action {
+    let mut action = Action::new(tool_kind(name), "调用工具");
+    if !name.is_empty() {
+        action = action.named_tool(model_tool_name(name));
+        action.tool_id = Some(name.to_owned());
+    }
+    action
+}
+
+pub(super) fn mirrored_tool(kind: &str, data: &Value, language: Language) -> Option<Action> {
+    let name = data["name"].as_str()?;
+    let status = tool_status(kind, &data["outcome"]);
+    Some(native_tool_action(name)
+        .group("harness", data["id"].as_str())
+        .status(status)
+        .section("错误", error(&data["error"]), false)
+        .localized(language))
+}
+
+fn tool_status(kind: &str, outcome: &Value) -> &'static str {
+    if kind != "execution.tool_completed" {
+        return "running";
+    }
+    match outcome.as_str() {
+        Some("cancelled") => "cancelled",
+        Some("error") => "failed",
+        Some("running") => "running",
+        Some("returned") => "completed",
+        _ => "unknown",
     }
 }
 
@@ -170,26 +210,12 @@ fn native_tool(kind: &str, data: &Value) -> Action {
     let receipt = &data["receipt"];
     let exit = receipt["exit_code"].as_i64();
     let reason = error(&receipt["error"]);
-    let status = if completed {
-        match receipt["outcome"].as_str() {
-            Some("cancelled") => "cancelled",
-            Some("error") => "failed",
-            Some("running") => "running",
-            Some("returned") => "completed",
-            _ => "unknown",
-        }
-    } else {
-        "running"
-    };
-    let action = if name == "web.read" && arguments["url"].is_string() {
-        Action::new("fetch", "调用工具").named_tool(name).section(
-            "URL",
-            arguments["url"].as_str(),
-            false,
-        )
-    } else {
-        tool_action(name)
-    };
+    let status = tool_status(kind, &receipt["outcome"]);
+    let mut action = native_tool_action(name);
+    if name == "web.read" && arguments["url"].is_string() {
+        action.kind = "fetch";
+        action = action.section("URL", arguments["url"].as_str(), false);
+    }
     let mut action = action
         .group("harness", call["id"].as_str())
         .status(status)

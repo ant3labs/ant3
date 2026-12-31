@@ -437,10 +437,10 @@ impl Store {
                 .into_iter()
                 .filter(|(_, _, taken_by)| taken_by.is_none())
                 .take(3)
-                .map(|(key, objective, taken_by)| json!({"key":key,"objective":objective,"taken_by":taken_by}))
+                .map(|(key, objective, _)| json!({"gap_key":key,"objective":objective}))
                 .collect();
             if !available.is_empty() {
-                delta["untrusted_open_checks"] = json!(available);
+                delta["untrusted_available_assists"] = json!(available);
             }
             if delta["untrusted_peer_changes"]
                 .as_array()

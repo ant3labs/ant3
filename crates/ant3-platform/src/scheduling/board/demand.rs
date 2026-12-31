@@ -148,7 +148,7 @@ fn observe(store: &Store, run: &str, settings: &Settings) -> PResult<Vec<Value>>
                 run: run.to_owned(),
                 signal,
             });
-            visible.push(json!({"gap_key":key,"stimulus":stimulus}));
+            visible.push(json!({"gap_key":key,"objective":a["objective"],"stimulus":stimulus}));
         }
     }
     visible.sort_by(|a, b| {
@@ -329,7 +329,7 @@ fn probe(
         return Ok(vec![]);
     }
     Ok(vec![
-        json!({"gap_key":key,"objective":query,"stimulus":stimulus,"provisional":true}),
+        json!({"proposal_key":key,"objective":query,"stimulus":stimulus}),
     ])
 }
 
