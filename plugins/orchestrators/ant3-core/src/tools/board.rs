@@ -8,9 +8,14 @@ use ant3_plugin_api::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Arc;
+use ant3_plugin_api::tool::model_tool_name;
+use std::{collections::BTreeSet, sync::Arc};
+
+const MAX_RESULT_BATCH: usize = 8;
 fn spec(kind: u8) -> ToolSpec {
-    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES,"description":"Use observable outcomes and evidence needed to verify them. Include fixed limits on words, characters or pages only when required by the user or the delivery format."},"optional":{"type":"boolean","description":"True for advisory evidence the parent can deliver without, provided it explains any gap. Omit for a required prerequisite."},"required_tools":{"type":"array","items":{"type":"string","enum":REQUIRED_TOOLS},"uniqueItems":true,"description":format!("List only indispensable tools. These narrow eligibility, never grant permission. Portable temporary workspace tools: {}.", PORTABLE_TOOLS.join(", "))},"evidence_source":{"type":"string","description":"Optional source from live workshop sources, only when an observation must come from that environment. Implies portable. Supports runtime facts only. Omit for ordinary work."},"portable":{"type":"boolean","description":"Allow an attached execution device to handle this self-contained leaf using text or a fresh temporary workspace. Declare required_tools for temporary workspace files and computation. Leave false for existing files, attachments, external actions or private data."}},"required":["title","instructions","acceptance"]});
+    let tool_names: Vec<_> = REQUIRED_TOOLS.iter().map(|name| model_tool_name(name)).collect();
+    let portable_names = PORTABLE_TOOLS.iter().map(|name| model_tool_name(name)).collect::<Vec<_>>();
+    let task = json!({"type":"object","additionalProperties":false,"properties":{"title":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_TITLE_BYTES},"instructions":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_INSTRUCTIONS_BYTES},"acceptance":{"type":"string","minLength":1,"maxLength":crate::limits::TASK_ACCEPTANCE_BYTES,"description":"Use observable outcomes and evidence needed to verify them. Include fixed limits on words, characters or pages only when required by the user or the delivery format."},"optional":{"type":"boolean","description":"True for advisory evidence the parent can deliver without, provided it explains any gap. Omit for a required prerequisite."},"required_tools":{"type":"array","items":{"type":"string","enum":tool_names},"uniqueItems":true,"description":format!("List only indispensable tools. These narrow eligibility, never grant permission. Portable temporary workspace tools: {}.", portable_names.join(", "))},"evidence_source":{"type":"string","description":"Optional source from live workshop sources, only when an observation must come from that environment. Implies portable. Supports runtime facts only. Omit for ordinary work."},"portable":{"type":"boolean","description":"Allow an attached execution device to handle this self-contained leaf using text or a fresh temporary workspace. Declare required_tools for temporary workspace files and computation. Leave false for existing files, attachments, external actions or private data."}},"required":["title","instructions","acceptance"]});
     let (name, description, parameters) = match kind {
         0 => (
             "ant3.board.list",
@@ -75,8 +80,14 @@ fn spec(kind: u8) -> ToolSpec {
         ),
         _ => (
             "ant3.board.result",
-            "Only read settled results. Never poll active peers, their changes arrive automatically. Read a peer's answer, errors and selected receipts. Follow next_offset within the same view. Set full_report only for missing evidence or contradictions; restart at offset 0 when switching views.",
-            json!({"type":"object","additionalProperties":false,"properties":{"task_id":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::IDENTIFIER_BYTES},"full_report":{"type":"boolean"},"offset":{"type":"integer","minimum":0},"limit":{"type":"integer","minimum":1,"maximum":crate::limits::BOARD_RESULT_PAGE_CHARS}},"required":["task_id"]}),
+            "Read settled peer results. Pass task_ids for bounded previews of several tasks, or task_id to page one answer. The batch shares one response limit. Full reports and offsets are for a single task. Active peers send updates automatically.",
+            json!({"type":"object","additionalProperties":false,"properties":{
+                "task_id":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::IDENTIFIER_BYTES},
+                "task_ids":{"type":"array","minItems":1,"maxItems":MAX_RESULT_BATCH,"uniqueItems":true,
+                    "items":{"type":"string","minLength":1,"maxLength":ant3_plugin_api::identity::IDENTIFIER_BYTES}},
+                "full_report":{"type":"boolean"},"offset":{"type":"integer","minimum":0},
+                "limit":{"type":"integer","minimum":1,"maximum":crate::limits::BOARD_RESULT_PAGE_CHARS}
+            }}),
         ),
     };
     ToolSpec {
@@ -154,7 +165,8 @@ fn result_limit() -> usize {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ResultPage {
-    task_id: String,
+    task_id: Option<String>,
+    task_ids: Option<Vec<String>>,
     #[serde(default)]
     full_report: bool,
     #[serde(default)]
@@ -162,6 +174,18 @@ struct ResultPage {
     #[serde(default = "result_limit")]
     limit: usize,
 }
+fn normalize_requirements(args: &mut Value) {
+    if let Some(names) = args.get_mut("required_tools").and_then(Value::as_array_mut) {
+        for name in names {
+            if let Some(registered) = name.as_str().and_then(|visible| {
+                REQUIRED_TOOLS.iter().find(|name| model_tool_name(name) == visible)
+            }) {
+                *name = json!(registered);
+            }
+        }
+    }
+}
+
 #[async_trait::async_trait]
 impl Tool for BoardTool {
     fn spec(&self) -> ToolSpec {
@@ -173,7 +197,7 @@ impl Tool for BoardTool {
     async fn execute(
         &self,
         context: &Context,
-        args: Value,
+        mut args: Value,
         cancel: CancellationToken,
     ) -> Result<ToolOutput> {
         if cancel.is_cancelled() {
@@ -181,6 +205,14 @@ impl Tool for BoardTool {
         }
         let invalid_arguments =
             || Error::new("invalid_arguments").before_execution(ToolRetry::CorrectArguments);
+        if matches!(self.kind, 2 | 8) {
+            normalize_requirements(&mut args);
+            if let Some(tasks) = args.get_mut("tasks").and_then(Value::as_array_mut) {
+                for task in tasks {
+                    normalize_requirements(task);
+                }
+            }
+        }
         let command = match self.kind {
             0 => {
                 let input: Page =
@@ -318,11 +350,33 @@ impl Tool for BoardTool {
             _ => {
                 let input: ResultPage =
                     serde_json::from_value(args).map_err(|_| invalid_arguments())?;
-                Command::ResultPage {
-                    task_id: input.task_id,
-                    offset: input.offset,
-                    limit: input.limit,
-                    full_report: input.full_report,
+                let valid_id = |id: &str| {
+                    !id.is_empty() && id.len() <= ant3_plugin_api::identity::IDENTIFIER_BYTES
+                };
+                match (input.task_id, input.task_ids) {
+                    (Some(task_id), None) if valid_id(&task_id) => Command::ResultPage {
+                        task_id,
+                        offset: input.offset,
+                        limit: input.limit,
+                        full_report: input.full_report,
+                    },
+                    (None, Some(ids))
+                        if !input.full_report && input.offset == 0
+                            && (1..=MAX_RESULT_BATCH).contains(&ids.len())
+                            && ids.iter().all(|id| valid_id(id))
+                            && ids.iter().collect::<BTreeSet<_>>().len() == ids.len()
+                            && (1..=crate::limits::BOARD_RESULT_PAGE_CHARS).contains(&input.limit) =>
+                    {
+                        let limit = (input.limit.min(result_limit()) / ids.len()).max(1);
+                        let results = ids.into_iter().map(|task_id| self.host.execute(
+                            Command::ResultPage { task_id, offset: 0, limit, full_report: false },
+                        )).collect::<Result<Vec<_>>>()?;
+                        return Ok(ToolOutput { content: json!({"results":results}), changed: false });
+                    }
+                    _ => return Err(invalid_arguments().explain(
+                        "Pass task_id for one result, or distinct task_ids for a preview batch without offset or full_report.",
+                        Value::Null,
+                    )),
                 }
             }
         };

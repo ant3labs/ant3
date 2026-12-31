@@ -36,24 +36,19 @@ pub trait ShellHost: WorkspaceAccess {
 
 pub fn plugin(
     host: Arc<dyn ShellHost>,
-    run: &str,
     root: PathBuf,
     shell_cwd: Option<PathBuf>,
 ) -> StaticPlugin {
-    let sessions = Arc::new(Mutex::new(HashMap::new()));
+    let sessions = Arc::new(sessions::Sessions::default());
     let mut tools: Vec<Arc<dyn Tool>> = vec![Arc::new(bash::Bash {
-        host: host.clone(),
-        workspace: root.clone(),
+        host,
+        workspace: root,
         shell_cwd,
+        sessions: sessions.clone(),
     })];
-    for name in ["shell.start", "shell.session"] {
-        tools.push(Arc::new(sessions::SessionTool {
-            host: host.clone(),
-            run: run.into(),
-            root: root.clone(),
-            name,
-            sessions: sessions.clone(),
-        }));
+    use sessions::CommandTool::{Input, Output, Stop};
+    for kind in [Output, Input, Stop] {
+        tools.push(Arc::new(sessions::SessionTool { kind, sessions: sessions.clone() }));
     }
     StaticPlugin::from_tools("ant3-shell", tools)
 }

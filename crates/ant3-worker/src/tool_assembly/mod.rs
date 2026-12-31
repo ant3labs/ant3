@@ -71,8 +71,10 @@ pub fn native_work_tool_specs(store: &Host) -> PResult<Vec<ant3::ToolSpec>> {
             .into_iter()
             .map(|plugin| Arc::new(plugin) as Arc<dyn Plugin>),
     );
-    if states.get("ant3-automation").copied().unwrap_or(true) {
-        plugins.push(factories::run_plugin("ant3-automation", store, run)?);
+    for plugin in ["ant3-automation", "ant3-skill-management"] {
+        if states.get(plugin).copied().unwrap_or(true) {
+            plugins.push(factories::run_plugin(plugin, store, run)?);
+        }
     }
     let mut specs = plugins
         .into_iter()
@@ -207,6 +209,13 @@ impl RunToolAssembly<'_> {
                         policy.automation_allows(name)
                     })?
                 {
+                    register_tool(registry, &mut names, store, work(tool))?;
+                }
+            }
+            if policy.root && enabled("ant3-skill-management") {
+                for tool in grants::register_run_tools(
+                    host, run, store, "ant3-skill-management", allows,
+                )? {
                     register_tool(registry, &mut names, store, work(tool))?;
                 }
             }

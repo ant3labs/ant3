@@ -677,22 +677,20 @@ fn create_schedule_storage(store: &Store, args: Value) -> PResult<Value> {
 }
 
 impl Store {
-    pub fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
-        let owner = crate::builtin_manifests::builtin_registry()?
-            .tool_owner(name)
-            .ok_or_else(|| fault(400, "unknown_tool"))?
-            .to_owned();
-        self.require_plugin_enabled(&owner)?;
-        if matches!(name, "skill.list" | "skill.save") {
-            let Some((root, turn)) = self.database().skill_context(run)? else {
-                return Err(fault(403, "board_claim_required"));
-            };
-            return match name {
-                "skill.list" => skill_list_storage(self, args["name"].as_str()),
-                "skill.save" => save_direct(self, args, &root, turn),
-                _ => unreachable!(),
-            };
+    pub fn manage_skill(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
+        self.require_plugin_enabled("ant3-skill-management")?;
+        let Some((root, turn)) = self.database().skill_context(run)? else {
+            return Err(fault(403, "board_claim_required"));
+        };
+        match name {
+            "skill.list" => skill_list_storage(self, args["name"].as_str()),
+            "skill.save" => save_direct(self, args, &root, turn),
+            _ => Err(fault(400, "unknown_tool")),
         }
+    }
+
+    pub fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
+        self.require_plugin_enabled("ant3-automation")?;
         if self.database().direct_run_active(run)? {
             return Err(fault(403, "board_claim_required"));
         }

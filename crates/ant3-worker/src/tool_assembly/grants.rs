@@ -346,7 +346,7 @@ pub(super) fn effective_permissions(tools: &[String], mode: permissions::Approva
         "approval_checks": checks,
         "workspace_write": has("file.write") || has("file.edit") || has("file.patch") || has("workspace.file.write") || has("workspace.artifact.import"),
         "publish": has("workspace.artifact.publish"),
-        "shell": has("shell.run") || has("shell.start"),
+        "shell": has("shell.run"),
         "browser": has("browser"),
         "computer_use": has("computer_use"),
     })
@@ -425,7 +425,6 @@ impl RunToolPolicy<'_> {
                     | "file.edit"
                     | "file.patch"
                     | "shell.run"
-                    | "shell.start"
                     | "file.find"
                     | "file.grep"
                     | "image.inspect"

@@ -34,6 +34,14 @@ fn run_plugin_directory() -> &'static PluginDirectory<RunPluginContext, Arc<dyn 
             })
             .expect("valid automation plugin factory");
         directory
+            .register("ant3-skill-management", |context| {
+                Ok(Arc::new(ant3_skill_management::plugin(Arc::new(ToolHost {
+                    store: context.store.clone(),
+                    run: context.run.clone(),
+                }))))
+            })
+            .expect("valid skill management plugin factory");
+        directory
             .register("ant3-workspace", |context| {
                 Ok(Arc::new(ant3_workspace::plugin(Arc::new(WorkspaceHost {
                     store: context.store.clone(),
@@ -100,7 +108,6 @@ fn local_plugin_directory()
                 });
                 Ok(ant3_shell::plugin(
                     host,
-                    &context.run,
                     context.root.clone(),
                     context.shell_cwd.clone(),
                 ))

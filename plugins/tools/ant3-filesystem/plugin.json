@@ -13,7 +13,6 @@
       { "name": "file.read" },
       { "name": "file.write", "mutates": true },
       { "name": "file.edit", "mutates": true },
-      { "name": "file.patch", "mutates": true },
       { "name": "file.find" },
       { "name": "file.grep" }
     ]

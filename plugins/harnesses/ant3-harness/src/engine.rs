@@ -2,6 +2,7 @@
 use crate::context::SessionBudget;
 use crate::*;
 use ant3_plugin_api::model::{CapacityWait, ContextSettings, FailureKind, ModelPurpose};
+use ant3_plugin_api::tool::model_tool_name;
 use serde_json::json;
 use std::{
     collections::{BTreeSet, VecDeque},
@@ -32,6 +33,14 @@ fn dispatch_effect_policy(
                 ant3_plugin_api::tool::ToolEffectPolicy::ReadOnly
             }
         })
+}
+
+fn command_control(name: &str) -> bool {
+    matches!(name, "shell.output" | "shell.input" | "shell.stop")
+}
+
+fn skill_management(name: &str) -> bool {
+    matches!(name, "skill.list" | "skill.save")
 }
 
 const MODEL_RETRY_SECONDS: [u64; 5] = [1, 2, 4, 8, 16];
@@ -149,7 +158,7 @@ impl Repetitions {
                 || output["running"] == true
                 || matches!(
                     name,
-                    "shell.start" | "shell.session" | "shell.run" | WAIT_TOOL | ASK_TOOL
+                    "shell.output" | "shell.input" | "shell.stop" | "shell.start" | "shell.session" | "shell.run" | WAIT_TOOL | ASK_TOOL
                 )
             {
                 self.0.clear();
@@ -188,15 +197,21 @@ pub struct Ant {
 impl Ant {
     fn tool_not_allowed(&self, task: &AgentProfile, name: &str) -> Error {
         let denied = Error::new("tool_not_allowed");
-        if task.tools.iter().any(|tool| tool == name) {
-            return denied.explain(
-                format!("Authorized but not loaded. Call tool_load({}) and use the supplied function on the next turn.", json!({"names":[name]})),
-                json!({"reason":"not_loaded"}),
-            );
+        if let Some(tool) = task.tools.iter().find(|tool| tool.as_str() == name || model_tool_name(tool) == name) {
+            let visible = model_tool_name(tool);
+            let hint = if command_control(tool) {
+                "Start an authorized background command first. Its receipt includes a command_id.".into()
+            } else if skill_management(tool) {
+                "Load skill_creator for an explicit request to manage a custom skill.".into()
+            } else {
+                format!("Use the visible function {visible}, or load it via tool_search({}).", json!({"names":[visible]}))
+            };
+            return denied.explain(hint, json!({"reason":"not_loaded","candidates":[tool]}))
+                .before_execution(ToolRetry::CorrectArguments);
         }
         if task.skills.iter().any(|skill| skill == name) {
             return denied.explain(
-                format!("This is a skill. Call skill_load({}).", json!({"name":name})),
+                format!("This is a skill. Call load_skill({}).", json!({"name":name})),
                 json!({"reason":"skill_name"}),
             );
         }
@@ -211,7 +226,7 @@ impl Ant {
             .filter(|tool| tool.replace('-', ".") == hint || tool.ends_with(&suffix))
             .take(5).collect();
         denied.explain(
-            "Unrecognized function name. Use an exact visible function identifier. For a missing function inspect tool_load({}) and load its canonical name first. This error does not imply a permission denial.",
+            "Unrecognized function name. Use an exact visible function identifier. For a missing function use tool_search with the intended action. This error does not imply a permission denial.",
             json!({"reason":"unknown_name","candidates":candidates}),
         ).before_execution(ToolRetry::CorrectArguments)
     }
@@ -383,22 +398,19 @@ impl Ant {
                     })
                     .cloned(),
             );
-            let mut names = task.tools.clone();
-            names.push("tool_load".into());
-            if self.timer_wait {
-                names.push(WAIT_TOOL.into());
-            }
-            if self.user_input {
-                names.push(ASK_TOOL.into());
-            }
-            if !task.skills.is_empty() {
-                names.push("skill_load".into());
-            }
+            let mut names: Vec<_> = available_tools.iter()
+                .filter(|tool| !command_control(&tool.name) && !skill_management(&tool.name))
+                .map(|tool| model_tool_name(&tool.name))
+                .collect();
             names.sort_unstable();
+            names.dedup();
             tools.push(ToolSpec {
                 name: "tool_load".into(),
                 description: crate::prompts::TOOL_LOAD_DESCRIPTION.text.into(),
-                parameters: json!({"type":"object","properties":{"names":{"type":"array","description":"Exact authorized tool names. Omit names to see descriptions. Visible tools can already be called.","minItems":1,"maxItems":8,"items":{"type":"string","enum":names}}},"additionalProperties":false}),
+                parameters: json!({"type":"object","properties":{
+                    "query":{"type":"string","minLength":1,"maxLength":200,"description":"Search the names and descriptions of authorized tools."},
+                    "names":{"type":"array","description":"Exact tool names returned by discovery.","minItems":1,"maxItems":8,"items":{"type":"string","enum":names}}
+                },"additionalProperties":false}),
                 mutates: false,
             });
         }
@@ -1198,7 +1210,7 @@ impl Ant {
                         self.emit(&ctx,&sequence,"tool_started",json!({"call":call,"mutates":admitted_tools.iter().find(|t|t.name==call.name).map(|t|t.mutates)})).await?;
                         let began = std::time::Instant::now();
                         let progress = ToolProgress::default();
-                        if matches!(call.name.as_str(), "shell.run" | "shell.start") {
+                        if call.name == "shell.run" {
                             progress.preparing_command();
                         }
                         let mut executed_receipt = None;
@@ -1288,7 +1300,10 @@ impl Ant {
                             } else {
                                 let provider=self.registry.skills.get(name).ok_or_else(||Error::new("unknown_skill"))?;
                                 let initial = provider.initial_tools();
-                                let selected: Vec<_> = available_tools.iter().filter(|t| initial.contains(&t.name)).cloned().collect();
+                                let selected: Vec<_> = available_tools.iter().filter(|t| {
+                                    initial.contains(&t.name) && !command_control(&t.name)
+                                        && (!skill_management(&t.name) || name == "skill_creator")
+                                }).cloned().collect();
                                 let already_loaded = loaded_skills.contains(name) && selected.iter().all(|spec| tools.iter().any(|t| t.name == spec.name));
                                 if already_loaded {
                                     ToolOutput{content:json!({"name":name,"already_loaded":true}),changed:false}
@@ -1298,10 +1313,10 @@ impl Ant {
                                         if !tools.iter().any(|t| t.name == spec.name) { tools.push(spec.clone()); }
                                     }
                                     let related = provider.tools();
-                                    let remaining: Vec<_> = available_tools.iter().filter(|t| related.contains(&t.name) && !tools.iter().any(|loaded| loaded.name == t.name)).cloned().collect();
+                                    let remaining: Vec<_> = available_tools.iter().filter(|t| related.contains(&t.name) && !command_control(&t.name) && !skill_management(&t.name) && !tools.iter().any(|loaded| loaded.name == t.name)).cloned().collect();
                                     loaded_skills.insert(name.to_owned());
                                     self.emit(&ctx,&sequence,"skill_loaded",json!({"name":loaded.info.name,"revision":loaded.revision,"call_id":call.id,"tools":selected.iter().map(|t| &t.name).collect::<Vec<_>>()})).await?;
-                                    ToolOutput{content:json!({"name":loaded.info.name,"revision":loaded.revision,"instructions":loaded.instructions,"loaded":selected.iter().map(|t| &t.name).collect::<Vec<_>>(),"available":Self::tool_catalog(&remaining)}),changed:false}
+                                    ToolOutput{content:json!({"name":loaded.info.name,"revision":loaded.revision,"instructions":loaded.instructions,"loaded":selected.iter().map(|t| model_tool_name(&t.name)).collect::<Vec<_>>(),"available":Self::tool_catalog(remaining.iter())}),changed:false}
                                 }
                             }
                         } else if !task.tools.contains(&call.name) || (progressive && !tools.iter().any(|t|t.name==call.name)) {
@@ -1368,6 +1383,16 @@ impl Ant {
                     } else {
                         stalled_call = None;
                         repeated_failure = false;
+                    }
+                    if progressive && call.name == "shell.run"
+                        && output.content["command_id"].is_string()
+                        && matches!(tool_receipt.outcome, ant3_plugin_api::tool::ToolOutcome::Returned | ant3_plugin_api::tool::ToolOutcome::Running)
+                    {
+                        for control in available_tools.iter().filter(|spec| command_control(&spec.name)) {
+                            if !tools.iter().any(|spec| spec.name == control.name) {
+                                tools.push(control.clone());
+                            }
+                        }
                     }
                     let observation = Observation { call: original_call, output, receipt: Some(tool_receipt.clone()) };
                     report.observations.push(observation.clone());
@@ -1580,80 +1605,59 @@ impl Ant {
             .ok_or_else(|| Error::new("timeout"))
     }
     fn load_tools(available: &[ToolSpec], active: &mut Vec<ToolSpec>, args: &Value) -> ToolOutput {
+        let mut searchable: Vec<_> = available.iter()
+            .filter(|tool| !command_control(&tool.name) && !skill_management(&tool.name))
+            .collect();
+        let result = |content| ToolOutput { content, changed: false };
         if args.as_object().is_some_and(|object| object.is_empty()) {
-            return ToolOutput {
-                content: json!({"available":Self::tool_catalog(available),"active":active.iter().map(|tool| &tool.name).collect::<Vec<_>>()}),
-                changed: false,
-            };
+            return result(json!({"available":Self::tool_catalog(searchable),
+                "active":active.iter().map(|tool| model_tool_name(&tool.name)).collect::<Vec<_>>()}));
         }
-        let names = args.get("names").and_then(Value::as_array).filter(|names| {
-            args.as_object().is_some_and(|object| object.len() == 1)
-                && !names.is_empty()
-                && names.len() <= 8
-                && names.iter().all(Value::is_string)
+        let one_field = args.as_object().is_some_and(|object| object.len() == 1);
+        if one_field && let Some(query) = args["query"].as_str().filter(|query| !query.trim().is_empty() && query.len() <= 200) {
+            let query = query.trim().to_lowercase();
+            let words: Vec<_> = query.split_whitespace().collect();
+            let mut matches: Vec<_> = searchable.iter().filter_map(|tool| {
+                let title = model_tool_name(&tool.name).replace('_', " ");
+                let description = tool.description.to_lowercase();
+                let score: usize = words.iter().map(|word| {
+                    if title.contains(word) { 3 } else { usize::from(description.contains(word)) }
+                }).sum();
+                (score > 0 || model_tool_name(&tool.name) == query).then_some((score, *tool))
+            }).collect();
+            matches.sort_by(|(left, a), (right, b)| right.cmp(left).then_with(|| a.name.cmp(&b.name)));
+            return result(json!({"matches":Self::tool_catalog(matches.into_iter().take(8).map(|(_, tool)| tool)),
+                "message":"Load a matching function by its exact name. If there is no match, try a shorter query or list the available tools."}));
+        }
+        let names = args["names"].as_array().filter(|names| {
+            one_field && !names.is_empty() && names.len() <= 8 && names.iter().all(Value::is_string)
         });
         let Some(names) = names else {
-            return ToolOutput {
-                content: json!({"error":"invalid_arguments","message":crate::prompts::TOOL_BATCH_EMPTY.text}),
-                changed: false,
-            };
+            return result(json!({"error":"invalid_arguments","message":crate::prompts::TOOL_BATCH_EMPTY.text}));
         };
-        let unknown: Vec<_> = names
-            .iter()
-            .filter_map(Value::as_str)
-            .filter(|name| {
-                !available
-                    .iter()
-                    .chain(active.iter())
-                    .any(|tool| tool.name == *name)
-            })
-            .collect();
-        if !unknown.is_empty() {
-            let authorized_names = available
-                .iter()
-                .chain(active.iter().filter(|tool| {
-                    !available.iter().any(|spec| spec.name == tool.name)
-                }))
-                .map(|tool| &tool.name)
-                .collect::<Vec<_>>();
-            return ToolOutput {
-                content: json!({"error":"tool_not_allowed","message":crate::prompts::TOOL_BATCH_EMPTY.text,"unknown_names":unknown,"authorized_names":authorized_names}),
-                changed: false,
-            };
+        searchable.retain(|tool| names.iter().any(|name| name == model_tool_name(&tool.name)));
+        if names.iter().any(|name| !searchable.iter().any(|tool| name == model_tool_name(&tool.name))) {
+            return result(json!({"error":"tool_not_allowed","message":crate::prompts::TOOL_BATCH_EMPTY.text}));
         }
-        let selected: Vec<_> = available
-            .iter()
-            .filter(|tool| {
-                names
-                    .iter()
-                    .any(|name| name.as_str() == Some(tool.name.as_str()))
-            })
-            .collect();
         let before = active.len();
-        for spec in &selected {
-            if !active.iter().any(|tool| tool.name == spec.name) {
-                active.push((*spec).clone());
+        for tool in searchable {
+            if !active.iter().any(|spec| spec.name == tool.name) {
+                active.push(tool.clone());
             }
         }
-        ToolOutput {
-            content: json!({"loaded":names,"already_loaded":before == active.len(),"message":"Use the visible functions with these canonical names in the next model turn. No further load is needed."}),
-            changed: false,
-        }
+        result(json!({"loaded":names,"already_loaded":before == active.len(),
+            "message":"Call any of these functions directly on the next model turn."}))
     }
-    fn tool_catalog(tools: &[ToolSpec]) -> String {
-        tools
-            .iter()
-            .map(|t| {
-                format!(
-                    "{} [{}]: {}",
-                    t.name,
-                    if t.mutates { "write" } else { "read" },
-                    t.description
-                )
-            })
+
+    fn tool_catalog<'a>(tools: impl IntoIterator<Item = &'a ToolSpec>) -> String {
+        tools.into_iter()
+            .map(|t| format!("{} [{}]: {}", model_tool_name(&t.name),
+                if t.mutates { "write" } else { "read" }, ant3_plugin_api::tool::model_tool_mentions(&t.description)))
             .collect::<Vec<_>>()
-            .join("\n")
+            .join("
+")
     }
+
     fn visible_skill_names(&self, session: &session::Session) -> BTreeSet<String> {
         let start = session.compaction.as_ref().map_or(0, |c| c.through);
         let mut names = BTreeSet::new();

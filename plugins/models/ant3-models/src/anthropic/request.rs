@@ -77,7 +77,7 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
         }
     }
     let max_tokens = limit.unwrap_or(8_192);
-    let mut body = json!({"model":provider.model,"system":input.system,"messages":history,
+    let mut body = json!({"model":provider.model,"system":ant3_plugin_api::tool::model_tool_mentions(&input.system),"messages":history,
                     "max_tokens":max_tokens,"stream":false});
     let reasoning_budget = max_tokens
         .saturating_sub(1024)

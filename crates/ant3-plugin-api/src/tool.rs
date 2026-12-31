@@ -4,6 +4,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+mod names;
+pub use names::{model_tool_mentions, model_tool_name};
 #[path = "tool_receipt.rs"]
 mod receipt;
 pub use receipt::{ToolEffect, ToolExecution, ToolOutcome, ToolReceipt, ToolRetry};

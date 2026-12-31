@@ -19,14 +19,9 @@ pub(crate) fn spec(name: &str) -> ToolSpec {
             json!({"path":string,"content":string,"create_only":{"type":"boolean","description":"Fail on an existing path. Incompatible with expected_digest."}}),
             vec!["path", "content"],
         ),
-        "file.patch" => (
-            "Atomically patch one existing file. Read it first and supply the returned digest as expected_digest for a shared workspace file. Start each hunk with @@ for unique context, or @@ N to require the first original line at 1-based line N (e.g. @@ 42). Prefix full lines with space (context), - (remove) or + (insert). No filenames. All hunks must match the original exactly and not overlap.",
-            json!({"path":string,"patch":string}),
-            vec!["path", "patch"],
-        ),
         _ => (
-            "Atomically edit one existing file. Read it first with file.read and copy the returned digest into expected_digest for a shared workspace file. For multiple changes to one file, submit one edits array with a single expected_digest. Each old_text must match the original exactly once, with no overlaps. For one change, a single old_text and new_text pair also works. Re-read on conflict.",
-            json!({"path":string,"old_text":string,"new_text":string,"edits":{"type":"array","items":pair,"minItems":1,"maxItems":128}}),
+            "Atomically edit one existing file. Read it first with file.read and copy the returned digest into expected_digest for a shared workspace file. For multiple changes to one file, submit one edits array with a single expected_digest. Each old_text must match the original exactly once, with no overlaps. For one change, a single old_text and new_text pair also works. Re-read on conflict. To apply a supplied patch to this file, use patch with @@ hunks and full context lines.",
+            json!({"path":string,"old_text":string,"new_text":string,"edits":{"type":"array","items":pair,"minItems":1,"maxItems":128},"patch":{"type":"string","minLength":1,"description":"A supplied single-file patch. Use @@ or @@ N hunks and full lines prefixed by space, - or +. No file headers. Cannot be combined with edits or a replacement pair."}}),
             vec!["path"],
         ),
     };
@@ -476,21 +471,18 @@ pub fn run(
     if !exists && expected.is_some() {
         return Err(conflict(&relative));
     }
-    let (text, diff, before) = if matches!(name, "file.edit" | "file.patch") {
+    let (text, diff, before) = if name == "file.edit" {
         let original = read()?;
         if expected.is_some() {
             check(&original)?;
         }
         let fields = args.as_object_mut().ok_or_else(invalid)?;
         fields.remove("path");
-        let replacements = if name == "file.patch" {
-            parse_patch(
-                &original,
-                fields
-                    .get("patch")
-                    .and_then(Value::as_str)
-                    .ok_or_else(invalid)?,
-            )?
+        let replacements = if let Some(patch) = fields.remove("patch") {
+            if !fields.is_empty() {
+                return Err(invalid());
+            }
+            parse_patch(&original, patch.as_str().ok_or_else(invalid)?)?
         } else if let Some(edits) = fields.remove("edits") {
             if !fields.is_empty() {
                 return Err(invalid());

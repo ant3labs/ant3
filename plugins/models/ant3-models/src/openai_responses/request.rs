@@ -39,7 +39,7 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
             }
         }
     }
-    let mut body = json!({"model":provider.model,"instructions":input.system,"input":history,
+    let mut body = json!({"model":provider.model,"instructions":ant3_plugin_api::tool::model_tool_mentions(&input.system),"input":history,
                     "stream":false,"store":false,"include":["reasoning.encrypted_content"],
                     "reasoning":{"effort":provider.reasoning_effort}});
     if let Some(limit) = limit {

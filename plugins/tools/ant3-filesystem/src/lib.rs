@@ -41,7 +41,7 @@ pub trait FilesystemHost: WorkspaceAccess {
 }
 
 pub fn plugin(host: Arc<dyn FilesystemHost>, root: PathBuf) -> StaticPlugin {
-    let tools = ["file.read", "file.write", "file.edit", "file.patch", "file.find", "file.grep"]
+    let tools = ["file.read", "file.write", "file.edit", "file.find", "file.grep"]
         .into_iter()
         .map(|name| {
             Arc::new(FileTool {

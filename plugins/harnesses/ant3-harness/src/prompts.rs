@@ -19,21 +19,21 @@ pub(crate) const TOOL_LOAD_DESCRIPTION: Spec = Spec {
     purpose: "Describe progressive loading of authorized tools",
     stage: "tool_catalog",
     contains_user_data: false,
-    text: "Make additional tools callable. Choose 1–8 exact names from the names enum, for example {\"names\":[\"file.patch\"]} if that name is listed and its function is missing. The next model turn receives their full argument schemas. Call already visible functions directly. Pass {} to see what all authorized tools do. Loading executes no business operation.",
+    text: "Find and load authorized tools. Pass query to search by intent, names to load up to eight exact results, or {} to list the authorized catalog. Loading executes no operation.",
 };
 pub(crate) const SKILL_GUIDANCE: Spec = Spec {
     id: "harness.skills.selection.v1",
     purpose: "Explain how to select and reuse skills",
     stage: "tool_catalog",
     contains_user_data: false,
-    text: "\n\nSkills provide workflows, common tools and reference resources. For specialized work, use skill_load with the most relevant skill name. For a single missing tool use tool_load directly when available. Reuse instructions already in the conversation. Simple questions and tasks with the tools already visible can proceed directly.",
+    text: "\n\nSkills provide workflows, common tools and reference resources. For specialized work, use load_skill with the most relevant skill name. For a single missing tool use tool_search directly when available. Reuse instructions already in the conversation. Simple questions and tasks with the tools already visible can proceed directly.",
 };
 pub(crate) const PROGRESSIVE_TOOL_GUIDANCE: Spec = Spec {
     id: "harness.tools.progressive_loading.v1",
     purpose: "Explain how to inspect or load deferred tools",
     stage: "tool_catalog",
     contains_user_data: false,
-    text: "\n\nAdditional authorized tools are listed in tool_load's names enum. Use visible functions by their supplied identifiers. For a missing tool, call tool_load with its exact listed canonical name; use {} when you need descriptions to choose. After loading, use the newly visible function and its schema in the next model turn. Function descriptions identify their canonical names when the protocol encodes them differently. A previously used tool may need loading again on a new task.",
+    text: "\n\nCall visible functions directly. If one is missing, use tool_search to find its name, then load it. Use the returned name on the next model turn.",
 };
 pub(crate) const SKILL_LOAD_DESCRIPTION: Spec = Spec {
     id: "harness.skills.skill_load.v1",

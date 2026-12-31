@@ -3,7 +3,7 @@ use crate::Protocol;
 use ant3_plugin_api::model::{ModelInput, ModelReply};
 use ant3_plugin_api::{
     model::TokenUsage,
-    tool::{Error, Result},
+    tool::{Error, Result, model_tool_mentions, model_tool_name},
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -60,6 +60,13 @@ pub(crate) fn history_tool_name(name: &str, input: &ModelInput) -> String {
 
 pub(crate) fn tool_feedback(observation: &ant3_plugin_api::tool::Observation, input: &ModelInput) -> Value {
     let mut content = observation.model_content();
+    if observation.call.name == "skill_load" {
+        for field in ["instructions", "text"] {
+            if let Some(text) = content[field].as_str() {
+                content[field] = json!(model_tool_mentions(text));
+            }
+        }
+    }
     if content["error"] == "tool_not_allowed"
         && let Some(candidates) = content["details"]["candidates"].as_array()
     {
@@ -73,15 +80,18 @@ pub(crate) fn tool_feedback(observation: &ant3_plugin_api::tool::Observation, in
 }
 
 pub(crate) fn wire_tool_name(name: &str) -> String {
-    // Dotted canonical names have a readable protocol representation. The
-    // ant3- prefix is reserved and hyphens separate the original components.
+    let alias = model_tool_name(name);
+    if alias != name {
+        return alias.to_owned();
+    }
+    // A namespaced core capability always retains the Ant³ prefix.
     if let Some(suffix) = name.strip_prefix("ant3.")
         && suffix.len() <= 59
         && suffix.split('.').all(|part| {
             !part.is_empty() && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         })
     {
-        return format!("ant3-{}", suffix.replace('.', "-"));
+        return format!("ant3_{}", suffix.replace('.', "_"));
     }
     if name.contains('.')
         && name.len() <= 59
@@ -121,10 +131,10 @@ pub(crate) fn wire_tool_name(name: &str) -> String {
 /// Link the provider-safe function identifier to the canonical name used by
 /// the authorization catalog, skills and receipts.
 pub(crate) fn wire_tool_description(tool: &ant3_plugin_api::tool::ToolSpec) -> String {
-    if wire_tool_name(&tool.name) == tool.name {
-        tool.description.clone()
+    if model_tool_name(&tool.name) != tool.name || wire_tool_name(&tool.name) == tool.name {
+        model_tool_mentions(&tool.description)
     } else {
-        format!("Canonical tool: {}. {}", tool.name, tool.description)
+        format!("Canonical tool: {}. {}", tool.name, model_tool_mentions(&tool.description))
     }
 }
 /// OpenAI strict mode requires closed objects and every property to be

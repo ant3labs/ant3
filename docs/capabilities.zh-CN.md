@@ -229,6 +229,8 @@ crates/
 │   └── Cargo.toml
 ├── ant3-plugin-api/
 │   ├── src/
+│   │   ├── tool/
+│   │   │   └── names.rs
 │   │   ├── action.rs
 │   │   ├── contribution.rs
 │   │   ├── environment.rs
@@ -977,6 +979,11 @@ plugins/
 │   │   │   ├── limits.rs
 │   │   │   ├── process.rs
 │   │   │   └── sessions.rs
+│   │   ├── Cargo.toml
+│   │   └── plugin.json
+│   ├── ant3-skill-management/
+│   │   ├── src/
+│   │   │   └── lib.rs
 │   │   ├── Cargo.toml
 │   │   └── plugin.json
 │   ├── ant3-snippets/

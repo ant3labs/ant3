@@ -1,0 +1,17 @@
+{
+  "id": "ant3-skill-management",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "技能管理",
+  "category": "tools",
+  "description": "查询和保存用户自定义技能。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {
+    "tools": [
+      { "name": "skill.list" },
+      { "name": "skill.save", "mutates": true }
+    ]
+  }
+}

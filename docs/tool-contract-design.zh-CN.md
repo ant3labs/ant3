@@ -1,5 +1,10 @@
 # 工具调用契约
 
+模型函数名和运行时登记名各有用途。权限、预设、技能清单和执行回执使用登记名。模型调用使用[固定映射](../crates/ant3-plugin-api/src/tool/names.rs)，其中 Core 工具使用 `ant3_` 前缀。`tool_search` 只查询或加载当前 Run 授权的工具。`load_skill` 加载工作流程和关联工具。
+
+`bash` 在 macOS 和 Linux 上执行命令，Windows 的入口为 `powershell`。设置 `background: true` 后，命令返回 `command_id`。当前运行随后得到 `read_output`、`write_stdin` 和 `stop_command` 中已获授权的工具。文件修改统一由 `edit_file` 接收单项替换、批量替换或已有的单文件补丁，沿用共享文件版本检查。
+
+
 具体工具、输入 Schema 与处理器归各[插件](../plugins/README.zh-CN.md)。Plugin API 定义公共契约，Plugin Host 管理注册、启停与授权，Worker 按 Run 装配工具和宿主上下文，Platform 提供业务操作，Storage 保存回执与历史，Server 和 CLI 承载外部协议入口。当前目录和用户操作见[运行时导读](runtime-guide.zh-CN.md)及[内部工具扩展](plugins.zh-CN.md)。
 
 ## 默认渐进加载
@@ -18,7 +23,7 @@ flowchart TD
     B --> B5["file.find"]
     B --> B6["file.grep"]
 
-    C --> C1["tool_load"]
+    C --> C1["tool_search"]
     C --> C2["skill_load"]
     C --> C3["session.ask_user"]
     C --> C4["session.wait"]
@@ -42,7 +47,7 @@ flowchart TD
 | `file.find` | 定位文件和目录 |
 | `file.grep` | 查找文件内容 |
 
-`workspace.file.list` 与 `workspace.file.read` 移入按需目录，保留各自的完整工具契约。`web.search`、`web.read`、`browser` 全部按需加载。`deep_research` 的 `initial_tools` 同时声明三个 Web 工具及 `source.catalog`，根据当前 Run 权限加载全部可用选项，模型根据目标网站、源内容、可用性与交互需要选择。对明确的单个工具需求，可以直接使用 `tool_load`。`browser_operation` 继续提供专门的页面交互工作流程。工具排序优先展示通用执行和检索入口，其余工具沿用注册顺序，无额外的 Web 路径优先级。
+`workspace.file.list` 与 `workspace.file.read` 移入按需目录，保留各自的完整工具契约。`web.search`、`web.read`、`browser` 全部按需加载。`deep_research` 的 `initial_tools` 同时声明三个 Web 工具及 `source.catalog`，根据当前 Run 权限加载全部可用选项，模型根据目标网站、源内容、可用性与交互需要选择。对明确的单个工具需求，可以使用 `tool_search`。`browser_operation` 继续提供专门的页面交互工作流程。工具排序优先展示通用执行和检索入口，其余工具沿用注册顺序，无额外的 Web 路径优先级。
 
 
 ## 名称、输入与引用

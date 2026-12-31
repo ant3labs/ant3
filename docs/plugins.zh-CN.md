@@ -51,7 +51,8 @@ Manifest 同时携带通用 UI/管理元数据 `title`、`description`、`catego
 
 - `ant3-memory`：私有记忆召回、owner 记忆注入、学习任务与手动记忆文档写入/删除在停用后停止；已保存记忆与历史仍保留，重新启用后继续使用。Worker 不再按插件 ID 判断记忆；入口统一由 Contribution action 激活控制，学习队列在停用时清空。
 - `ant3-knowledge`：知识列表/召回、审核后的知识收割、知识库变更、环境搜索、工作坊共享知识镜像和环境索引任务在停用后停止；已保存知识与索引数据保留，排队的目录扫描在重新启用后由 `knowledge.indexer` 继续处理。
-- `ant3-automation`：`schedule.list/change` 与 `skill.list/save` 工具、到期调度触发（含文件监控与提醒）以及“定时 …”消息快捷解析。定时任务的规则解析、日历时间计算、下一次触发时间、列表视图和消息快捷解析位于 `plugins/tools/ant3-automation/src/schedule.rs` 与 `runtime.rs`；周期作业 `automation.scheduler` 通过 ContributionRuntime 每 250 ms 调用 `schedule.tick`，Platform 以注入的 `ScheduleRuntime` 类型化端口访问 `ant3-storage` 现有的日程表与事务，Server 只按 action ID 调用 `schedule.parse_message`。插件关闭后调度、工具与快捷解析全部停止，已创建的定时任务及历史保留，重新启用后继续。
+- `ant3-automation`：`schedule.list/change` 工具、到期调度触发（含文件监控与提醒）以及“定时 …”消息快捷解析。定时任务的规则解析、日历时间计算、下一次触发时间、列表视图和消息快捷解析位于 `plugins/tools/ant3-automation/src/schedule.rs` 与 `runtime.rs`；周期作业 `automation.scheduler` 通过 ContributionRuntime 每 250 ms 调用 `schedule.tick`，Platform 以注入的 `ScheduleRuntime` 类型化端口访问 `ant3-storage` 现有的日程表与事务，Server 只按 action ID 调用 `schedule.parse_message`。插件关闭后调度、工具与快捷解析全部停止，已创建的定时任务及历史保留，重新启用后继续。
+- `ant3-skill-management` 提供 `list_skills` 和 `save_skill`，运行时登记为 `skill.list` 和 `skill.save`。由 `skill_creator` 工作流程按需加载，沿用自定义技能版本校验和审批。停用 Automation 时仍可使用。
 - `ant3-telemetry`：通过 Manifest 声明 daemon job `telemetry.exporter` 和 action `telemetry.export`，由 ContributionRuntime 管理启停和取消；Server 不再单独 spawn 导出循环，导出循环也不再自行读取插件开关。
 
 ## 插件存储域（Storage Domain Host API）

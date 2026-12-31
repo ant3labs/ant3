@@ -10,6 +10,7 @@ pub(super) struct Bash {
     pub host: Arc<dyn ShellHost>,
     pub workspace: PathBuf,
     pub shell_cwd: Option<PathBuf>,
+    pub sessions: Arc<crate::sessions::Sessions>,
 }
 
 #[derive(Default)]
@@ -145,7 +146,7 @@ impl CommandBudget {
             "reason":if quiet < deadline { "idle" } else { "deadline" },
             "elapsed_ms":started.elapsed().as_millis() as u64,
             "outcome_unknown":true,"stdout":out.finish(),"stderr":err.finish(),
-            "message":"Command timed out. Check partial effects before retrying. Fix stalled commands or use shell.start for long jobs."}),
+            "message":"Command timed out. Check partial effects before retrying. Fix stalled commands or set background=true for long commands."}),
         )
     }
 }
@@ -166,13 +167,15 @@ impl Tool for Bash {
         let description = description
             .replace("Bash", "Windows PowerShell")
             .replace("$ANT3_WORKSPACE", "$env:ANT3_WORKSPACE");
+        let description = format!("{description} Set background=true to start a long command and receive command_id. Once started, use read_output to inspect it.");
         ToolSpec {
             name: "shell.run".into(),
             description,
             mutates: true,
-            parameters: json!({"type":"object","properties":{"command":{"type":"string"},
+            parameters: json!({"type":"object","properties":{"command":{"type":"string","minLength":1},
+                "background":{"type":"boolean","description":"Start a background command. Omit the synchronous output and timeout arguments."},
                 "timeout_seconds":{"type":"integer","minimum":1,"maximum":COMMAND_MAX_SECONDS,
-                    "description":format!("Override both limits with a fixed deadline in seconds. Default: stop after {COMMAND_IDLE_SECONDS}s without output or {COMMAND_TIMEOUT_SECONDS}s total. Use shell.start for longer jobs.")},
+                    "description":format!("Override both limits with a fixed deadline in seconds. Default: stop after {COMMAND_IDLE_SECONDS}s without output or {COMMAND_TIMEOUT_SECONDS}s total. Use background=true for longer jobs.")},
                 "max_output_bytes":{"type":"integer","minimum":1024,"maximum":OUTPUT_LIMIT,
                     "description":"Per stream, default 16384. Longer output retains the start and final diagnostics. Narrow commands when truncated."}
             },"required":["command"],"additionalProperties":false}),
@@ -202,6 +205,22 @@ impl Tool for Bash {
             .host
             .workdir(&args)
             .map_err(|error| error.before_execution(ToolRetry::CorrectArguments))?;
+        let cwd = directory.as_deref()
+            .or(self.shell_cwd.as_deref())
+            .unwrap_or(&self.workspace);
+        let script = args["command"].as_str().filter(|script| !script.trim().is_empty())
+            .ok_or_else(|| Error::new("invalid_arguments")
+                .explain("Provide a non-empty command.", json!({"field":"command"}))
+                .before_execution(ToolRetry::CorrectArguments))?;
+        if args["background"] == true {
+            if args.get("timeout_seconds").is_some() || args.get("max_output_bytes").is_some() {
+                return Err(Error::new("invalid_arguments").explain(
+                    "Omit timeout_seconds and max_output_bytes when starting a background command.",
+                    Value::Null,
+                ).before_execution(ToolRetry::CorrectArguments));
+            }
+            return self.sessions.start(&self.workspace, cwd.to_owned(), script, cancel, progress).await;
+        }
         let limit = match args.get("max_output_bytes") {
             None => 16 * 1024,
             Some(value) => value
@@ -218,20 +237,9 @@ impl Tool for Bash {
                 })?,
         };
         let budget = CommandBudget::from_args(&args)?;
-        let mut command = crate::process::shell(args["command"].as_str().ok_or_else(|| {
-            Error::new("invalid_local_tool_input")
-                .before_execution(ToolRetry::CorrectArguments)
-                .explain(
-                    "command must be a string.",
-                    json!({"field":"command","expected":"string"}),
-                )
-        })?);
+        let mut command = crate::process::shell(script);
         let io = |_| Error::new("local_tool_io_failed");
         std::fs::create_dir_all(&self.workspace).map_err(io)?;
-        let cwd = directory
-            .as_ref()
-            .or(self.shell_cwd.as_ref())
-            .unwrap_or(&self.workspace);
         let changes = if cwd == self.workspace.as_path() {
             self.host
                 .track_command(&context.event_id, &self.workspace, cancel.clone())

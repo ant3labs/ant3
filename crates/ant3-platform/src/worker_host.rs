@@ -125,6 +125,9 @@ impl ant3_worker::host::ExecutionHost for Store {
     fn core_plugin_for_run(&self, run: &str) -> PResult<Arc<dyn Plugin>> {
         self.core_plugin_for_run(run)
     }
+    fn manage_skill(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
+        self.manage_skill(run, name, args)
+    }
     fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
         self.execute_automation(run, name, args)
     }

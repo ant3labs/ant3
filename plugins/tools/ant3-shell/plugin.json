@@ -11,8 +11,9 @@
   "contributions": {
     "tools": [
       { "name": "shell.run", "mutates": true },
-      { "name": "shell.start", "mutates": true },
-      { "name": "shell.session", "mutates": true }
+      { "name": "shell.output" },
+      { "name": "shell.input", "mutates": true },
+      { "name": "shell.stop", "mutates": true }
     ]
   }
 }

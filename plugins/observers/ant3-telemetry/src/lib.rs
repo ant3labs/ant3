@@ -476,8 +476,8 @@ struct ToolStats {
 impl ToolStats {
     fn record(&mut self, span: &mut Span, result: &Value, at: i64, failed: bool) {
         self.calls += 1;
-        let command = matches!(span.name.as_str(), "shell.start" | "shell.session");
-        if span.name == "shell.session"
+        let command = matches!(span.name.as_str(), "shell.run" | "shell.output" | "shell.start" | "shell.session");
+        if matches!(span.name.as_str(), "shell.output" | "shell.session")
             && let Some(streak) = result["empty_polls"].as_i64()
         {
             let idle = result["idle_ms"].as_i64().unwrap_or_default();

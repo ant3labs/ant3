@@ -135,7 +135,7 @@ fn task_from_storage(store: &Store, mut value: Value) -> PResult<Value> {
                 let output = &item["output"]["content"];
                 let name = item["call"]["name"].as_str()?;
                 if output["error"].is_null()
-                    && !matches!(name, "shell.run" | "shell.start" | "shell.session" | "file.write" | "file.edit" | "workspace.artifact.publish")
+                    && !matches!(name, "shell.run" | "shell.output" | "shell.input" | "shell.stop" | "shell.start" | "shell.session" | "file.write" | "file.edit" | "workspace.artifact.publish")
                 {
                     return None;
                 }

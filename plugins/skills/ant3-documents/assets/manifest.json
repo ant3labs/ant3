@@ -46,8 +46,6 @@
       "related_tools": [
         "image.inspect",
         "file.write",
-        "shell.start",
-        "shell.session",
         "workspace.artifact.publish",
         "workspace.artifact.read"
       ],
@@ -66,8 +64,6 @@
       "related_tools": [
         "file.read",
         "file.write",
-        "shell.start",
-        "shell.session",
         "document.export",
         "image.inspect"
       ],

@@ -14,7 +14,8 @@
 | [ant3-media](ant3-media/) | 媒体检查和转码 |
 | [ant3-image](ant3-image/) | 图像检查、OCR、生成和编辑 |
 | [ant3-analysis](ant3-analysis/) | 数据分析和图表，SQLite 快照经 Storage |
-| [ant3-automation](ant3-automation/) | 日程及技能管理 |
+| [ant3-automation](ant3-automation/) | 日程、提醒与触发 |
+| [ant3-skill-management](ant3-skill-management/) | 自定义技能查询与保存 |
 | [ant3-snippets](ant3-snippets/) | 工作坊收藏片段的 Storage Domain 与管理操作，不作为普通 Run 工具装配 |
 
 工具注册、调用及回执见[工具调用契约](../../docs/tool-contract-design.zh-CN.md)。

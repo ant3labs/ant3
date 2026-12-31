@@ -5,7 +5,7 @@
   "kind": "tool",
   "title": "自动化",
   "category": "tools",
-  "description": "日程与技能管理工具。",
+  "description": "日程、提醒和事件触发。",
   "default_enabled": true,
   "locked": false,
   "contributions": {
@@ -21,9 +21,7 @@
     ],
     "tools": [
       { "name": "schedule.list" },
-      { "name": "schedule.change", "mutates": true },
-      { "name": "skill.list" },
-      { "name": "skill.save", "mutates": true }
+      { "name": "schedule.change", "mutates": true }
     ],
     "settings": [
       {

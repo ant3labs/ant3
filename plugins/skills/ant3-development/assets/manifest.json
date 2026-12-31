@@ -42,10 +42,7 @@
       "initial_tools": [
         "file.find",
         "file.grep",
-        "file.read",
-        "file.patch",
-        "shell.start",
-        "shell.session"
+        "file.read"
       ],
       "related_tools": [
         "file.write",
@@ -67,8 +64,6 @@
         "file.read"
       ],
       "related_tools": [
-        "shell.start",
-        "shell.session",
         "shell.run",
         "workspace.file.list",
         "ant3.board.progress"
@@ -91,8 +86,6 @@
         "shell.run",
         "browser",
         "computer_use",
-        "shell.start",
-        "shell.session",
         "ant3.delivery.submit"
       ],
       "resources": [

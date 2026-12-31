@@ -412,6 +412,9 @@ pub fn collect_evidence(requests: Vec<String>, report: &Value) -> Evidence {
                 | "file.find"
                 | "file.grep"
                 | "shell.run"
+                | "shell.output"
+                | "shell.input"
+                | "shell.stop"
                 | "shell.start"
                 | "shell.session"
                 | "web.read"
@@ -435,7 +438,7 @@ pub fn collect_evidence(requests: Vec<String>, report: &Value) -> Evidence {
             continue;
         }
         if !failed
-            && matches!(tool, "shell.run" | "shell.start" | "shell.session")
+            && matches!(tool, "shell.run" | "shell.output" | "shell.input" | "shell.stop" | "shell.start" | "shell.session")
             && exit != Some(0)
         {
             continue;

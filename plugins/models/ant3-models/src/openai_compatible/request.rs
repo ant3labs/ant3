@@ -12,7 +12,7 @@ pub(crate) fn encode(provider: &Provider, input: &ModelInput, limit: Option<u64>
     let mut turns = vec![Turn::User(input.text.clone())];
     turns.extend(input.turns.clone());
 
-    history.push(json!({"role":"system","content":input.system}));
+    history.push(json!({"role":"system","content":ant3_plugin_api::tool::model_tool_mentions(&input.system)}));
     for turn in &turns {
         match turn {
             Turn::User(text) => history.push(json!({"role":"user","content":text})),

@@ -600,6 +600,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-skill-management"
+version = "0.1.0"
+dependencies = [
+ "ant3-plugin-api",
+ "async-trait",
+ "serde_json",
+]
+
+[[package]]
 name = "ant3-skill-research"
 version = "0.1.0"
 dependencies = [
@@ -680,6 +689,7 @@ dependencies = [
  "ant3-skill-collaboration",
  "ant3-skill-development",
  "ant3-skill-documents",
+ "ant3-skill-management",
  "ant3-skill-research",
  "ant3-skill-visual",
  "ant3-storage",

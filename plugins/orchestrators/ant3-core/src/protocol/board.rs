@@ -78,7 +78,6 @@ pub const REQUIRED_TOOLS: &[&str] = &[
     "file.read",
     "file.write",
     "file.edit",
-    "file.patch",
     "file.find",
     "file.grep",
     "workspace.file.list",
@@ -89,8 +88,6 @@ pub const REQUIRED_TOOLS: &[&str] = &[
     "workspace.artifact.list",
     "workspace.artifact.read",
     "shell.run",
-    "shell.start",
-    "shell.session",
     "web.read",
     "web.search",
     "source.catalog",
@@ -109,7 +106,7 @@ pub const REQUIRED_TOOLS: &[&str] = &[
 ];
 
 pub const PORTABLE_TOOLS: &[&str] = &[
-    "file.read", "file.write", "file.edit", "file.patch", "file.find", "file.grep",
+    "file.read", "file.write", "file.edit", "file.find", "file.grep",
     "workspace.file.list", "shell.run",
 ];
 

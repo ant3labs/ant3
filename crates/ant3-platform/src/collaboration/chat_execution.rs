@@ -148,7 +148,7 @@ fn outcome(exit: Option<i64>, failed: bool) -> &'static str {
 
 fn tool_action(name: &str) -> Action {
     let kind = match name {
-        "shell.run" | "shell.start" | "shell.session" => "command",
+        "shell.run" | "shell.output" | "shell.input" | "shell.stop" | "shell.start" | "shell.session" => "command",
         "file.read" | "file.write" | "file.edit" | "file.patch" | "workspace.file.read"
         | "workspace.file.write" | "workspace.file.list" | "workspace.artifact.import"
         | "workspace.artifact.publish" | "workspace.temporary.publish" => "file",

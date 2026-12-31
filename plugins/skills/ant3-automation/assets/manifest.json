@@ -40,7 +40,8 @@
       "roles": [
         "worker",
         "soldier"
-      ]
+      ],
+      "required_tools": ["skill.list"]
     }
   }
 }

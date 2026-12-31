@@ -116,6 +116,7 @@ pub trait ExecutionHost: Send + Sync {
     fn execution_prompt(&self, task: &Value) -> PResult<String>;
     fn user_skills(&self, configuration: &Configuration) -> PResult<Vec<Arc<dyn Skill>>>;
     fn core_plugin_for_run(&self, run: &str) -> PResult<Arc<dyn Plugin>>;
+    fn manage_skill(&self, run: &str, name: &str, args: Value) -> PResult<Value>;
     fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value>;
     fn contribution_active(&self, kind: &str, id: &str) -> PResult<bool>;
     fn queue_memory_learning(&self, job: LearningJob) -> PResult<bool>;

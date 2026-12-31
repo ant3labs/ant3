@@ -31,23 +31,16 @@ pub(super) struct Process {
     messages: mpsc::Receiver<(&'static str, String)>,
     last_activity: tokio::time::Instant,
     empty_polls: u32,
-    changes: Option<Box<dyn CommandChange>>,
 }
 
 impl Process {
     fn launch(
-        root: &PathBuf,
-        directory: Option<PathBuf>,
+        root: &Path,
+        directory: PathBuf,
         command: &str,
-        background: bool,
-        changes: Option<Box<dyn CommandChange>>,
     ) -> Result<Self> {
         std::fs::create_dir_all(root).map_err(|_| Error::new("workspace_io_error"))?;
-        let directory = directory.unwrap_or_else(|| root.clone());
         let mut command = crate::process::shell(command);
-        if let Some(change) = &changes {
-            change.set_temp(&mut command);
-        }
         let (mut child, group) = crate::process::spawn(
             command
                 .current_dir(&directory)
@@ -90,11 +83,6 @@ impl Process {
                         match sender.try_send((channel, text)) {
                             Ok(()) => {}
                             Err(mpsc::error::TrySendError::Closed(_)) => break,
-                            Err(mpsc::error::TrySendError::Full(item)) if !background => {
-                                if sender.send(item).await.is_err() {
-                                    break;
-                                }
-                            }
                             Err(mpsc::error::TrySendError::Full((_, discarded))) => {
                                 overflow.fetch_add(
                                     discarded.len(),
@@ -122,32 +110,17 @@ impl Process {
             messages,
             last_activity: tokio::time::Instant::now(),
             empty_polls: 0,
-            changes,
         })
     }
 
-    async fn stop(mut self, progress: &ToolProgress) {
+    async fn stop(mut self) {
         drop(self._group);
         let _ = tokio::time::timeout(Duration::from_secs(2), self.child.wait()).await;
-        if let Some(change) = self.changes.take()
-            && change.finish().await
-        {
-            progress.effect_committed();
-        }
     }
 
-    async fn status(&mut self, id: &str, logs: bool, progress: &ToolProgress) -> Result<Value> {
-        let exit = self
-            .child
-            .try_wait()
-            .map_err(|_| Error::new("command_wait_failed"))?;
-        if exit.is_some()
-            && let Some(change) = self.changes.take()
-            && change.finish().await
-        {
-            progress.effect_committed();
-        }
-        let mut value = json!({"session_id":id,"workdir":self.directory,"running":exit.is_none(),
+    fn status(&mut self, id: &str, logs: bool) -> Result<Value> {
+        let exit = self.child.try_wait().map_err(|_| Error::new("command_wait_failed"))?;
+        let mut value = json!({"command_id":id,"workdir":self.directory,"running":exit.is_none(),
             "elapsed_ms":self.started.elapsed().as_millis(),"exit_code":exit.and_then(|s|s.code()),
             "success":exit.map(|s|s.success()),"pending_output":!self.messages.is_empty()});
         if logs {
@@ -170,20 +143,15 @@ impl Process {
         let mut response = json!({"workdir":self.directory,"running":true});
         let mut stdout = String::new();
         let mut stderr = String::new();
-        let passive = args["session_id"].is_string()
-            && args["chars"].as_str().is_none_or(str::is_empty)
-            && args["eof"] != true;
         let mut wait =
             Duration::from_millis(args["yield_ms"].as_u64().unwrap_or(1000).clamp(25, 30000));
-        if passive {
-            let floor = [2, 15, 30][self.empty_polls.min(2) as usize];
-            wait = wait.max(Duration::from_secs(floor));
-        }
+        let floor = [2, 15, 30][self.empty_polls.min(2) as usize];
+        wait = wait.max(Duration::from_secs(floor));
         let read = async {
             let mut total = 0;
             loop {
                 // Coalesce a burst without holding fresh output until the backoff expires.
-                let message = if passive && total > 0 {
+                let message = if total > 0 {
                     match tokio::time::timeout(Duration::from_millis(40), self.messages.recv())
                         .await
                     {
@@ -206,7 +174,7 @@ impl Process {
                     return Ok(());
                 }
             }
-            let status = if passive && total > 0 {
+            let status = if total > 0 {
                 // Pipes can close just before exit, or long before a quiet process ends.
                 match tokio::time::timeout(Duration::from_millis(40), self.child.wait()).await {
                     Ok(status) => status,
@@ -225,7 +193,7 @@ impl Process {
             _ = cancel.cancelled() => return Err(Error::new("cancelled")),
             result = tokio::time::timeout(wait,read) => if let Ok(result) = result { result?; },
         }
-        if passive && response["running"] == true && stdout.is_empty() && stderr.is_empty() {
+        if response["running"] == true && stdout.is_empty() && stderr.is_empty() {
             self.empty_polls = self.empty_polls.saturating_add(1);
             let idle = self.last_activity.elapsed();
             response["empty_polls"] = self.empty_polls.into();
@@ -248,145 +216,125 @@ impl Process {
     }
 }
 
+#[derive(Default)]
+pub(super) struct Sessions(Mutex<HashMap<String, Process>>);
+
+impl Sessions {
+    pub async fn start(
+        &self,
+        root: &Path,
+        directory: PathBuf,
+        command: &str,
+        cancel: CancellationToken,
+        progress: &ToolProgress,
+    ) -> Result<ToolOutput> {
+        let mut sessions = self.0.lock().await;
+        if cancel.is_cancelled() {
+            return Err(Error::new("cancelled").before_execution(ToolRetry::DoNotRetry));
+        }
+        if sessions.len() >= 4 {
+            return Err(Error::new("command_session_limit")
+                .before_execution(ToolRetry::SafeAfterRefresh));
+        }
+        // Background commands outlive the call and cannot hold the workspace write lock.
+        let process = Process::launch(root, directory, command)
+            .map_err(|error| error.before_execution(ToolRetry::DoNotRetry))?;
+        progress.command_spawned();
+        let id = uuid::Uuid::new_v4().to_string();
+        sessions.insert(id.clone(), process);
+        Ok(ToolOutput {
+            content: json!({"running":true,"command_id":id}),
+            changed: true,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum CommandTool {
+    Output,
+    Input,
+    Stop,
+}
+
 pub(super) struct SessionTool {
-    pub host: Arc<dyn ShellHost>,
-    pub run: String,
-    pub root: PathBuf,
-    pub name: &'static str,
-    pub sessions: Arc<Mutex<HashMap<String, Process>>>,
+    pub kind: CommandTool,
+    pub sessions: Arc<Sessions>,
 }
 
 #[async_trait::async_trait]
 impl Tool for SessionTool {
     fn spec(&self) -> ToolSpec {
-        let string = json!({"type":"string","minLength":1});
-        let delay = json!({"type":"integer","minimum":25,"maximum":30000});
-        let (description, properties, required) = match self.name {
-            "shell.start" => (
-                if cfg!(windows) {
-                    "Start Windows PowerShell in the workspace. Use $env:ANT3_WORKSPACE and shell.session for background sessions."
-                } else {
-                    "Start Bash in the workspace. background=true returns a session_id immediately; use shell.session for status, logs or input. Sessions last only for this active Run; finish before waiting or answering."
-                },
-                json!({"command":string,"yield_ms":delay,"background":{"type":"boolean"}}),
-                "command",
+        let id = json!({"type":"string","minLength":1,"description":"ID returned when starting the background command."});
+        let (name, description, properties) = match self.kind {
+            CommandTool::Output => (
+                "shell.output",
+                "Read output and exit status for an existing background command. Default waits briefly for new output. Use view=status for status only or view=tail for recent logs without consuming new output.",
+                json!({"command_id":id,"view":{"type":"string","enum":["new","status","tail"]},"yield_ms":{"type":"integer","minimum":25,"maximum":30000}}),
             ),
-            "shell.session" => (
-                "Default poll needs session_id. List sessions with action=list. status or logs inspect one session without consuming output. Send input, close stdin with eof, or cancel one session with cancel=true. Empty reads wait adaptively up to 30s and wake on output. Do independent work before waiting. Do not send secrets.",
-                json!({"action":{"enum":["list","logs","status","poll"]},"session_id":string,"chars":{"type":"string"},"eof":{"type":"boolean"},"cancel":{"type":"boolean"},"yield_ms":delay}),
-                "",
+            CommandTool::Input => (
+                "shell.input",
+                "Send input to an existing background command, or close its stdin with eof=true. Never send secrets.",
+                json!({"command_id":id,"chars":{"type":"string","minLength":1},"eof":{"type":"boolean"}}),
             ),
-            _ => unreachable!(),
+            CommandTool::Stop => (
+                "shell.stop",
+                "Stop an existing background command and its processes.",
+                json!({"command_id":id}),
+            ),
         };
         ToolSpec {
-            name: self.name.into(),
+            name: name.into(),
             description: description.into(),
-            mutates: true,
-            parameters: json!({"type":"object","properties":properties,"required":if required.is_empty(){vec![]}else{vec![required]},"additionalProperties":false}),
+            parameters: json!({"type":"object","properties":properties,"required":["command_id"],"additionalProperties":false}),
+            mutates: !matches!(self.kind, CommandTool::Output),
         }
     }
-    async fn execute(
-        &self,
-        context: &Context,
-        args: Value,
-        cancel: CancellationToken,
-    ) -> Result<ToolOutput> {
-        self.execute_with_progress(context, args, cancel, &ToolProgress::default())
-            .await
+
+    fn parallel_safe(&self) -> bool {
+        false
     }
 
-    async fn execute_with_progress(
+    async fn execute(
         &self,
         _: &Context,
         args: Value,
         cancel: CancellationToken,
-        progress: &ToolProgress,
     ) -> Result<ToolOutput> {
-        progress.observe_effects();
-        if self.name == "shell.start" {
-            progress.preparing_command();
-        }
-        let invalid = || Error::new("invalid_arguments");
-        let string = |key: &str| {
-            args[key]
-                .as_str()
-                .filter(|v| !v.is_empty())
-                .ok_or_else(invalid)
-        };
+        let invalid = || Error::new("invalid_arguments").before_execution(ToolRetry::CorrectArguments);
+        let id = args["command_id"].as_str().filter(|id| !id.is_empty()).ok_or_else(invalid)?;
+        let mut sessions = self.sessions.0.lock().await;
         if cancel.is_cancelled() {
-            return Err(Error::new("cancelled"));
+            return Err(Error::new("cancelled").before_execution(ToolRetry::DoNotRetry));
         }
-        let content = {
-            let mut sessions = self.sessions.lock().await;
-            if self.name == "shell.session"
-                && matches!(args["action"].as_str(), Some("list" | "status" | "logs"))
-            {
-                if args.get("chars").is_some() || args["cancel"] == true || args["eof"] == true {
+        let missing = || Error::new("command_session_closed").before_execution(ToolRetry::CorrectArguments);
+        let (content, changed) = match self.kind {
+            CommandTool::Output => {
+                let process = sessions.get_mut(id).ok_or_else(missing)?;
+                let mut content = match args["view"].as_str() {
+                    Some("status") => process.status(id, false)?,
+                    Some("tail") => process.status(id, true)?,
+                    Some("new") | None => {
+                        let content = process.poll(&args, cancel).await?;
+                        if content["running"] == false {
+                            sessions.remove(id);
+                        }
+                        content
+                    }
+                    _ => return Err(invalid()),
+                };
+                content["command_id"] = json!(id);
+                (content, false)
+            }
+            CommandTool::Input => {
+                let process = sessions.get_mut(id).ok_or_else(missing)?;
+                let chars = args["chars"].as_str().filter(|value| !value.is_empty());
+                if chars.is_none() && args["eof"] != true {
                     return Err(invalid());
                 }
-                let content = if args["action"] == "list" {
-                    let mut entries = Vec::new();
-                    for (id, p) in sessions.iter_mut() {
-                        entries.push(p.status(id, false, progress).await?);
-                    }
-                    json!({"sessions":entries})
-                } else {
-                    let id = string("session_id")?;
-                    sessions
-                        .get_mut(id)
-                        .ok_or_else(|| Error::new("command_session_closed"))?
-                        .status(id, args["action"] == "logs", progress)
-                        .await?
-                };
-                return Ok(ToolOutput {
-                    content,
-                    changed: false,
-                });
-            }
-            let (id, mut process) = if self.name == "shell.start" {
-                if sessions.len() >= 4 {
-                    return Err(Error::new("command_session_limit"));
-                }
-                let directory = self.host.workdir(&args)?;
-                let command = string("command")?;
-                let background = args["background"] == true;
-                // Background sessions stay alive across subsequent tool calls; holding the exclusive
-                // workspace lock inside a parked session deadlocks the same or sibling runs.
-                let changes = if !background && directory.is_none() {
-                    self.host
-                        .track_command(&self.run, &self.root, cancel.clone())
-                        .await?
-                } else {
-                    None
-                };
-                let process = Process::launch(
-                    &self.root,
-                    directory,
-                    command,
-                    background,
-                    changes,
-                )?;
-                progress.command_spawned();
-                (uuid::Uuid::new_v4().to_string(), process)
-            } else {
-                let id = string("session_id")?.to_string();
-                let process = sessions
-                    .remove(&id)
-                    .ok_or_else(|| Error::new("command_session_closed"))?;
-                (id, process)
-            };
-            if self.name == "shell.start" && args["background"] == true {
-                sessions.insert(id.clone(), process);
-                json!({"running":true,"session_id":id})
-            } else if args["cancel"] == true {
-                process.stop(progress).await;
-                json!({"running":false,"cancelled":true})
-            } else {
-                if let Some(chars) = args["chars"].as_str().filter(|text| !text.is_empty()) {
-                    let input = process
-                        .input
-                        .as_mut()
-                        .ok_or_else(|| Error::new("stdin_closed"))?;
+                let input = process.input.as_mut().ok_or_else(|| {
+                    Error::new("stdin_closed").before_execution(ToolRetry::DoNotRetry)
+                })?;
+                if let Some(chars) = chars {
                     tokio::time::timeout(Duration::from_secs(5), input.write_all(chars.as_bytes()))
                         .await
                         .map_err(|_| Error::new("stdin_timeout"))?
@@ -395,27 +343,13 @@ impl Tool for SessionTool {
                 if args["eof"] == true {
                     process.input.take();
                 }
-                let mut receipt = match process.poll(&args, cancel).await {
-                    Ok(receipt) => receipt,
-                    Err(error) => {
-                        process.stop(progress).await;
-                        return Err(error);
-                    }
-                };
-                if receipt["running"] == true {
-                    receipt["session_id"] = json!(id);
-                    sessions.insert(id, process);
-                } else if let Some(change) = process.changes.take()
-                    && change.finish().await
-                {
-                    progress.effect_committed();
-                }
-                receipt
+                (json!({"command_id":id,"success":true}), true)
+            }
+            CommandTool::Stop => {
+                sessions.remove(id).ok_or_else(missing)?.stop().await;
+                (json!({"command_id":id,"success":true,"cancelled":true,"running":false}), true)
             }
         };
-        Ok(ToolOutput {
-            content,
-            changed: true,
-        })
+        Ok(ToolOutput { content, changed })
     }
 }

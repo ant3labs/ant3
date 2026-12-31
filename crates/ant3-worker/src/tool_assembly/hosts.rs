@@ -170,6 +170,12 @@ impl ant3_automation::AutomationHost for ToolHost {
     }
 }
 
+impl ant3_skill_management::SkillManagementHost for ToolHost {
+    fn execute(&self, name: &str, args: Value) -> Result<Value> {
+        self.store.manage_skill(&self.run, name, args).map_err(error)
+    }
+}
+
 impl ant3_analysis::AnalysisHost for ToolHost {
     fn snapshot_rows(
         &self,

@@ -88,7 +88,16 @@ impl TemporaryWorkspace {
         })
     }
     pub fn specs(&self) -> Vec<ToolSpec> {
-        self.tools.iter().map(|tool| tool.spec()).collect()
+        self.tools.iter().map(|tool| {
+            let mut spec = tool.spec();
+            if spec.name == "shell.run" {
+                if let Some(properties) = spec.parameters["properties"].as_object_mut() {
+                    properties.remove("background");
+                }
+                spec.description = "Run a foreground shell command in this temporary workspace. Inspect exit_code, stdout and stderr.".into();
+            }
+            spec
+        }).collect()
     }
     pub async fn run(
         &self,
@@ -107,6 +116,11 @@ impl TemporaryWorkspace {
             || cancel.is_cancelled()
         {
             return Err(Error::new("workspace_denied").before_execution(ToolRetry::DoNotRetry));
+        }
+        if call.name == "shell.run" && call.arguments.get("background").is_some() {
+            return Err(Error::new("invalid_arguments")
+                .explain("This temporary workspace only supports foreground commands.", json!({"field":"background"}))
+                .before_execution(ToolRetry::CorrectArguments));
         }
         let ctx = Context {
             run_id: run.into(),

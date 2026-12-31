@@ -247,7 +247,7 @@ flowchart TB
 | `plugins/tools/` | 导出工具 | 主要内部职责 |
 | --- | --- | --- |
 | `ant3-filesystem` | `file.read`、`file.write`、`file.edit`、`file.patch`、`file.find`、`file.grep` | 路径解析、分页、摘要冲突、原子写入、变更记录 |
-| `ant3-shell` | `shell.run`、`shell.start`、`shell.session` | Bash / PowerShell、进程会话、前后台、限时与部分输出 |
+| `ant3-shell` | `shell.run`、`shell.output`、`shell.input`、`shell.stop` | 模型使用 `bash` 或 `powershell` 执行前台及后台命令。后台命令返回 ID 后加载输出、输入和停止工具。 |
 | `ant3-workspace` | `workspace.file.list`、`workspace.file.read`、`workspace.file.write`、`workspace.artifact.import`、`workspace.artifact.publish`、`workspace.artifact.list`、`workspace.artifact.read`、`workspace.temporary.publish` | 工作区授权、快照和不可变交付物，临时工作区的发布入口保留独立作用域 |
 | `ant3-browser` | `browser` | 标签页、导航、快照、交互、提取、验证、上传下载 |
 | `ant3-computer-use` | `computer_use` | 驱动发现、系统授权、应用与窗口、截屏、键鼠和释放。原生依赖按平台裁剪 |
@@ -256,7 +256,8 @@ flowchart TB
 | `ant3-media` | `media.inspect`、`media.export` | 媒体检查、转码和导出 |
 | `ant3-image` | `image.inspect`、`image.create` | 图像检查、生成与编辑 |
 | `ant3-analysis` | `data.analyze` | 结构化数据读取、计算与结果文件 |
-| `ant3-automation` | `schedule.list`、`schedule.change`、`skill.list`、`skill.save` | 日程与技能管理，区分读取和修改权限 |
+| `ant3-automation` | `schedule.list`、`schedule.change` | 日程、提醒和触发。 |
+| `ant3-skill-management` | `skill.list`、`skill.save` | 自定义技能管理。普通执行由 Harness 加载技能。 |
 
 | 其他预制插件 | 内部模块与边界 |
 | --- | --- |

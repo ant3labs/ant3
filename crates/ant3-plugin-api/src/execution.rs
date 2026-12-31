@@ -102,7 +102,7 @@ impl Configuration {
             | "document.export"
             => Some("write"),
             "file.edit" | "file.patch" => Some("edit"),
-            "shell.run" | "shell.start" | "shell.session" | "browser" | "computer_use" => {
+            "shell.run" | "shell.output" | "shell.input" | "shell.stop" | "shell.start" | "shell.session" | "browser" | "computer_use" => {
                 Some("bash")
             }
             _ => None,
@@ -118,7 +118,7 @@ impl Configuration {
                     && !matches!(name, "workspace.artifact.list" | "workspace.artifact.read"),
             ))
             || !permissions.allows(name)
-            || Self::automation_skill(name).is_some_and(|skill| {
+            || Self::management_skill(name).is_some_and(|skill| {
                 self.skills
                     .as_ref()
                     .is_some_and(|enabled| !enabled.iter().any(|item| item == skill))
@@ -133,7 +133,7 @@ impl Configuration {
         })
     }
 
-    fn automation_skill(name: &str) -> Option<&'static str> {
+    fn management_skill(name: &str) -> Option<&'static str> {
         match name {
             "schedule.list" | "schedule.change" => Some("task_scheduling"),
             "skill.list" | "skill.save" => Some("skill_creator"),

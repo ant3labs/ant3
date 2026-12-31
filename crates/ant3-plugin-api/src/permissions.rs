@@ -30,7 +30,7 @@ impl ApprovalMode {
                 matches!(self, Self::Ask | Self::AcceptEdits)
             }
             "web.read" | "web.search" => matches!(self, Self::Ask | Self::AcceptEdits),
-            "shell.run" | "shell.start" | "shell.session" | "browser" | "computer_use" => {
+            "shell.run" | "shell.output" | "shell.input" | "shell.stop" | "shell.start" | "shell.session" | "browser" | "computer_use" => {
                 self != Self::FullAccess
             }
             _ => false,

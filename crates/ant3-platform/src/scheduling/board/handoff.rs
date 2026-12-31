@@ -122,7 +122,7 @@ fn project(report: &Value, budget: usize, excerpts: bool) -> Value {
                     continue;
                 }
             }
-            "shell.run" | "shell.start" | "shell.session" if receipt["exit_code"].is_number() => {
+            "shell.run" | "shell.output" | "shell.input" | "shell.stop" | "shell.start" | "shell.session" if receipt["exit_code"].is_number() => {
                 item["exit_code"] = receipt["exit_code"].clone();
                 if excerpts {
                     for channel in ["stdout", "stderr"] {

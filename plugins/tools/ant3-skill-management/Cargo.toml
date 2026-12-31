@@ -1,0 +1,11 @@
+[package]
+name = "ant3-skill-management"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+
+[dependencies]
+ant3-plugin-api = { path = "../../../crates/ant3-plugin-api" }
+async-trait = "0.1"
+serde_json = "1"
