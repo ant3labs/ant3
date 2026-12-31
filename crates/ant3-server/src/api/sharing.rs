@@ -9,8 +9,22 @@ use axum::{
     Json,
     extract::{Path, Query, State},
 };
-use serde::Deserialize;
+use super::Store;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+
+const SHARING_SETTING_KEY: &str = "sharing_gateway";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct PersistedSharingConfig {
+    enabled: bool,
+    #[serde(default)]
+    addresses: Vec<String>,
+    #[serde(default)]
+    advertised: Vec<String>,
+    #[serde(default)]
+    relay: String,
+}
 use std::{
     net::SocketAddr,
     path::PathBuf,
@@ -45,6 +59,36 @@ impl SharingController {
     pub fn stop(&self) {
         if let Ok(mut guard) = self.active.lock() {
             *guard = None;
+        }
+    }
+
+    pub fn restore_from_store(&self, store: &Store) {
+        let raw = match store.setting_raw(SHARING_SETTING_KEY) {
+            Ok(Some(raw)) => raw,
+            _ => return,
+        };
+        let config = match serde_json::from_str::<PersistedSharingConfig>(&raw) {
+            Ok(config) if config.enabled => config,
+            _ => return,
+        };
+        let addresses: Vec<SocketAddr> = config
+            .addresses
+            .iter()
+            .filter_map(|addr| addr.parse::<SocketAddr>().ok())
+            .collect();
+        if addresses.is_empty() {
+            return;
+        }
+        let relay = (!config.relay.trim().is_empty()).then(|| config.relay.trim().to_owned());
+        if let Err(error) = self.start_or_rebind(addresses.clone(), config.advertised.clone(), relay.clone()) {
+            eprintln!("Daemon sharing auto-restore failed on saved addresses: {}", error.1);
+            // Fall back to loopback listener on the saved port so local/relay management still recovers.
+            if let Some(port) = addresses.first().map(|a| a.port()) {
+                let fallback = vec![SocketAddr::from(([127, 0, 0, 1], port))];
+                if let Err(fallback_err) = self.start_or_rebind(fallback, config.advertised, relay) {
+                    eprintln!("Daemon sharing fallback restore failed: {}", fallback_err.1);
+                }
+            }
         }
     }
 
@@ -238,13 +282,34 @@ pub(super) async fn start(
                 .map_err(|_| fault(400, "invalid_sharing_address"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    let relay = (!body.relay.trim().is_empty()).then(|| body.relay.trim().to_owned());
-    let status = app.sharing.start_or_rebind(addresses, body.advertised, relay)?;
+    let relay_trimmed = body.relay.trim().to_owned();
+    let relay = (!relay_trimmed.is_empty()).then(|| relay_trimmed.clone());
+    let status = app
+        .sharing
+        .start_or_rebind(addresses, body.advertised.clone(), relay)?;
+    let persisted = PersistedSharingConfig {
+        enabled: true,
+        addresses: body.addresses,
+        advertised: body.advertised,
+        relay: relay_trimmed,
+    };
+    if let Ok(encoded) = serde_json::to_string(&persisted) {
+        let _ = app.store.save_setting_raw(SHARING_SETTING_KEY, &encoded);
+    }
     Ok(Json(status))
 }
 
 pub(super) async fn stop(State(app): State<App>) -> PResult<Json<Value>> {
     app.sharing.stop();
+    let persisted = PersistedSharingConfig {
+        enabled: false,
+        addresses: Vec::new(),
+        advertised: Vec::new(),
+        relay: String::new(),
+    };
+    if let Ok(encoded) = serde_json::to_string(&persisted) {
+        let _ = app.store.save_setting_raw(SHARING_SETTING_KEY, &encoded);
+    }
     Ok(Json(app.sharing.status_json()?))
 }
 

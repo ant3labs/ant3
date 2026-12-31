@@ -392,6 +392,7 @@ pub async fn start(
         port,
         token.clone(),
     );
+    sharing.restore_from_store(&store);
     let shutdown_sharing = sharing.clone();
     let state = App {
         store: store.clone(),
