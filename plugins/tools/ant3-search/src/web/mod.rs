@@ -8,7 +8,7 @@ pub fn proxy() -> Result<Option<String>> {
         return Ok(None);
     };
     let proxy = reqwest::Url::parse(&raw).map_err(|_| Error::new("invalid_web_proxy"))?;
-    if !matches!(proxy.scheme(), "http" | "https")
+    if !matches!(proxy.scheme(), "http" | "https" | "socks5" | "socks5h")
         || proxy.host().is_none()
         || !proxy.username().is_empty()
         || proxy.password().is_some()
@@ -16,6 +16,71 @@ pub fn proxy() -> Result<Option<String>> {
         return Err(Error::new("invalid_web_proxy"));
     }
     Ok(Some(raw))
+}
+
+/// Resolve an explicit environment proxy (`HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY`)
+/// honoring `NO_PROXY` for public web fetches when `ANT3_WEB_PROXY` is unset.
+pub(super) fn env_proxy_for_url(url: &reqwest::Url) -> Result<Option<String>> {
+    if env_no_proxy_matches(url) {
+        return Ok(None);
+    }
+    let vars: &[&str] = match url.scheme() {
+        "https" => &["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"],
+        "http" => &["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"],
+        _ => return Ok(None),
+    };
+    for name in vars {
+        if let Ok(raw) = std::env::var(name) {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let parsed =
+                reqwest::Url::parse(trimmed).map_err(|_| Error::new("web_proxy_error").explain(
+                    format!("Invalid proxy URL in {name}."),
+                    json!({"source": name}),
+                ))?;
+            if !matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h")
+                || parsed.host().is_none()
+                || !parsed.username().is_empty()
+                || parsed.password().is_some()
+            {
+                return Err(Error::new("web_proxy_error").explain(
+                    format!("Unsupported proxy URL in {name}."),
+                    json!({"source": name}),
+                ));
+            }
+            return Ok(Some(trimmed.to_owned()));
+        }
+    }
+    Ok(None)
+}
+
+fn env_no_proxy_matches(url: &reqwest::Url) -> bool {
+    let raw = std::env::var("NO_PROXY")
+        .or_else(|_| std::env::var("no_proxy"))
+        .unwrap_or_default();
+    if raw.trim().is_empty() {
+        return false;
+    }
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    let host_lower = host.to_ascii_lowercase();
+    for entry in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        if entry == "*" {
+            return true;
+        }
+        let rule = entry.split(':').next().unwrap_or(entry).to_ascii_lowercase();
+        let stripped = rule.trim_start_matches('.').trim_start_matches("*.");
+        if stripped.is_empty() {
+            continue;
+        }
+        if host_lower == stripped || host_lower.ends_with(&format!(".{stripped}")) {
+            return true;
+        }
+    }
+    false
 }
 
 pub(super) async fn check_response(response: &mut reqwest::Response, public: bool) -> Result<()> {
@@ -116,13 +181,34 @@ async fn blocked_response(response: &mut reqwest::Response) -> Option<&'static s
 }
 
 pub(super) fn request_failure(error: reqwest::Error, phase: &'static str) -> Error {
-    let phase = if error.is_connect() { "connect" } else { phase };
+    let mut detail = error.to_string();
+    let lower = detail.to_ascii_lowercase();
+    let is_tls = lower.contains("tls")
+        || lower.contains("handshake")
+        || lower.contains("certificate")
+        || lower.contains("rustls");
+    let phase = if is_tls {
+        "tls"
+    } else if error.is_connect() {
+        "connect"
+    } else {
+        phase
+    };
+    if detail.len() > 240 {
+        detail.truncate(detail.floor_char_boundary(240));
+    }
     let (code, message) = if error.is_timeout() {
-        ("web_timeout", "The HTTP request timed out.")
+        if is_tls {
+            ("web_timeout", "The TLS handshake timed out.")
+        } else if phase == "connect" {
+            ("web_timeout", "The TCP/TLS connection timed out.")
+        } else {
+            ("web_timeout", "The HTTP request timed out.")
+        }
     } else {
         ("web_request_failed", "The HTTP transport failed.")
     };
-    Error::new(code).explain(message, json!({"phase":phase}))
+    Error::new(code).explain(message, json!({"phase":phase,"cause":detail}))
 }
 
 fn configured() -> Option<String> {

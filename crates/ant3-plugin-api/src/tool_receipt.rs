@@ -199,11 +199,22 @@ impl ToolReceipt {
                 if error.effect == Some(ToolEffect::Committed) {
                     progress.effect_committed();
                 }
+                let confirmed_none = error.effect == Some(ToolEffect::None);
                 let uncertain = mutates
                     && error.code == "cancelled"
                     && error.rejected.is_none()
+                    && !confirmed_none
                     && progress.command_started() != Some(false);
-                (Self::error_output(&error, uncertain), error.rejected)
+                let output = Self::error_output(&error, uncertain);
+                if confirmed_none {
+                    let mut receipt =
+                        Self::from_output(&output, execution, false, progress, error.rejected);
+                    if error.rejected.is_none() {
+                        receipt.execution = execution;
+                    }
+                    return (output, receipt);
+                }
+                (output, error.rejected)
             }
         };
         let receipt = Self::from_output(&output, execution, mutates, progress, rejection);

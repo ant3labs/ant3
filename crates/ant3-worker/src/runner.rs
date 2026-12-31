@@ -1250,6 +1250,23 @@ pub(super) async fn execute(
         store: store.clone(),
         run: run.into(),
     }));
+    if board.is_some() && !solo && audit.is_none() {
+        let handoff = board.as_ref().is_some_and(|scope| scope["handoff"] == true);
+        let queen = kind == Some(ExecutionRole::Queen);
+        let can_recruit = target.as_ref().is_some_and(|t| {
+            t["workshop"]["can_recruit"] == true || t["workshop"]["mode"] == "swarm"
+        });
+        registry
+            .policy(Arc::new(CollaborationStatePolicy {
+                store: store.clone(),
+                run: run.into(),
+                root,
+                queen,
+                handoff,
+                can_recruit,
+            }))
+            .map_err(core_error)?;
+    }
     // Reuse the same authorized view. Never pull extra tasks into the prompt
     // for cache affinity, or memoize a peer's claims across revisions.
     if !sources.is_empty() {
@@ -1424,6 +1441,9 @@ pub(super) async fn execute(
         run: run.to_owned(),
         research,
         can_coordinate,
+        board: board.is_some() && !solo && audit.is_none(),
+        handoff: board.as_ref().is_some_and(|scope| scope["handoff"] == true),
+        swarm_announced: std::sync::atomic::AtomicBool::new(phase == "swarm"),
     };
     let accepts_operator_input = interactive || workshop_turn;
     let session_store: Arc<dyn SessionStore> = if accepts_operator_input {
@@ -1551,9 +1571,64 @@ fn model_profile(metadata: &Value) -> Value {
     profile
 }
 
+struct CollaborationStatePolicy {
+    store: Host,
+    run: String,
+    root: bool,
+    queen: bool,
+    handoff: bool,
+    can_recruit: bool,
+}
+
+#[async_trait::async_trait]
+impl ant3::policy::Policy for CollaborationStatePolicy {
+    fn name(&self) -> &str {
+        "collaboration_state_tools"
+    }
+
+    async fn before_step(
+        &self,
+        _ctx: &ant3::Context,
+        input: &mut ant3::ModelInput,
+    ) -> ant3::Result<()> {
+        let Ok(board) = self.store.read_board(&self.run) else {
+            return Ok(());
+        };
+        let target = board["scope"]["claimed_task_id"]
+            .as_str()
+            .and_then(|id| board["tasks"].as_array()?.iter().find(|t| t["id"] == id));
+        let phase = self.store.execution_phase(target, false, self.handoff);
+        let can_recruit = self.can_recruit
+            || target.is_some_and(|t| {
+                t["workshop"]["can_recruit"] == true || t["workshop"]["mode"] == "swarm"
+            });
+        let access = crate::host::CollaborationTools {
+            audit: false,
+            board: true,
+            solo: false,
+            queen: self.queen,
+            root: self.root,
+            phase,
+            can_recruit,
+        };
+        input.tools.retain(|spec| {
+            if spec.name.starts_with("ant3.") {
+                self.store
+                    .collaboration_tool_allowed(access, &spec.name, &|_| true)
+            } else {
+                true
+            }
+        });
+        Ok(())
+    }
+}
+
 struct InteractiveStore {
     research: bool,
     can_coordinate: bool,
+    board: bool,
+    handoff: bool,
+    swarm_announced: std::sync::atomic::AtomicBool,
     store: Host,
     run: String,
 }
@@ -1625,6 +1700,24 @@ impl SessionStore for InteractiveStore {
                 }
             } else {
                 update["untrusted_available_assists"] = json!(assists);
+            }
+        }
+        if self.board
+            && !self
+                .swarm_announced
+                .load(std::sync::atomic::Ordering::Relaxed)
+            && let Ok(board) = self.store.read_board(&self.run)
+        {
+            let target = board["scope"]["claimed_task_id"]
+                .as_str()
+                .and_then(|id| board["tasks"].as_array()?.iter().find(|t| t["id"] == id));
+            if self.store.execution_phase(target, false, self.handoff) == "swarm" {
+                self.swarm_announced
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                update.get_or_insert_with(|| json!({}))["collaboration_mode"] = json!({
+                    "phase": "swarm",
+                    "guidance": "Swarm mode is now active on this task. ant3_delegate_tasks is no longer available. Follow existing subtasks by task_id via ant3_list_tasks and ant3_read_task_result; use ant3_manage_swarm (open / open_batch / recruit / assess / converge) for any new independent contribution."
+                });
             }
         }
         if self.research

@@ -105,7 +105,7 @@ impl Tool for HarnessTool {
         // process pending navigation and must preserve uncertainty.
         let lists_tabs = browser && arguments["action"] == "tabs";
         let output = self.0.invoke_tool(context, arguments, cancel, progress).await.map_err(|error| {
-            if browser && matches!(error.code.as_str(), "browser_busy_timeout" | "public_http_or_https_url_required" | "browser_https_required_for_input") {
+            if browser && error.rejected.is_none() && matches!(error.code.as_str(), "browser_busy_timeout" | "public_http_or_https_url_required" | "browser_https_required_for_input") {
                 let retry = if error.code == "browser_busy_timeout" {
                     ToolRetry::SafeAfterRefresh
                 } else {

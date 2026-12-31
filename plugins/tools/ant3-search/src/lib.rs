@@ -152,12 +152,61 @@ fn decode_page(mut bytes: Vec<u8>, media: &str, truncated: bool) -> Result<Strin
     Ok(text.into_owned())
 }
 
+async fn resolve_public_proxy(
+    url: &reqwest::Url,
+    authenticated: bool,
+) -> Result<Option<String>> {
+    // Authenticated search APIs require HTTPS and use only explicitly configured ANT3_WEB_PROXY.
+    if let Some(explicit) = web::proxy()? {
+        return Ok(Some(explicit));
+    }
+    if authenticated {
+        return Ok(None);
+    }
+    if let Some(env_proxy) = web::env_proxy_for_url(url)? {
+        return Ok(Some(env_proxy));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let target = url.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            obscura_net::macos_proxy::resolve_proxy_for_url(&target)
+        })
+        .await
+        .map_err(|_| {
+            Error::new("web_proxy_error").explain(
+                "System proxy resolution task failed.",
+                json!({"phase": "proxy_resolution"}),
+            )
+        })?;
+        match outcome {
+            obscura_net::macos_proxy::ProxyResolution::Proxy(proxy_url) => {
+                Ok(Some(proxy_url.to_string()))
+            }
+            obscura_net::macos_proxy::ProxyResolution::Direct => Ok(None),
+            obscura_net::macos_proxy::ProxyResolution::Error(reason) => Err(
+                Error::new("web_proxy_error").explain(
+                    format!("System proxy (PAC) resolution failed: {reason}"),
+                    json!({"phase": "proxy_resolution", "reason": reason}),
+                ),
+            ),
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(None)
+    }
+}
+
 async fn fetch_document(
     url: reqwest::Url,
     api_query: Option<&str>,
     api_token: Option<&str>,
 ) -> Result<WebSource> {
-    let invalid = || Error::new("public_http_or_https_url_required");
+    let invalid = || {
+        Error::new("public_http_or_https_url_required")
+            .explain("Provide a valid public HTTP or HTTPS URL with a domain name.", Value::Null)
+    };
     if api_query.is_some() && url.scheme() != "https" {
         return Err(Error::new("invalid_search_endpoint"));
     }
@@ -165,34 +214,54 @@ async fn fetch_document(
     let port = url.port_or_known_default().ok_or_else(invalid)?;
     let addresses = tokio::net::lookup_host((host, port))
         .await
-        .map_err(|_| Error::new("web_dns_error"))?
+        .map_err(|error| {
+            Error::new("web_dns_error").explain(
+                format!("DNS resolution failed for {host}."),
+                json!({"host": host, "cause": error.to_string()}),
+            )
+        })?
         .collect::<Vec<_>>();
-    if addresses.is_empty() || !addresses.iter().all(|address| public_address(address.ip())) {
-        return Err(invalid());
+    if addresses.is_empty() {
+        return Err(Error::new("web_dns_error").explain(
+            format!("DNS returned no addresses for {host}."),
+            json!({"host": host}),
+        ));
     }
+    let non_public: Vec<String> = addresses
+        .iter()
+        .filter(|address| !public_address(address.ip()))
+        .map(|address| address.ip().to_string())
+        .collect();
+    if !non_public.is_empty() {
+        return Err(Error::new("web_private_address_denied").explain(
+            format!(
+                "Destination host {host} resolved to a non-public address ({}) and was refused.",
+                non_public.join(", ")
+            ),
+            json!({"host": host, "addresses": non_public}),
+        ));
+    }
+    let proxy = resolve_public_proxy(&url, api_query.is_some()).await?;
     let builder = reqwest::Client::builder()
         .no_proxy()
         .user_agent(WEB_USER_AGENT);
-    let proxy = if url.scheme() == "https" { web::proxy()? } else { None };
-    // Static public reads follow the same system routing as the Browser.
-    // An authenticated search API uses only its explicitly configured proxy.
-    #[cfg(target_os = "macos")]
-    let proxy = proxy.or_else(|| {
-        if url.scheme() == "https" && api_query.is_none() {
-            obscura_net::macos_proxy::proxy_for_url(&url).map(|proxy| proxy.to_string())
-        } else {
-            None
-        }
-    });
-    let builder = if let Some(proxy) = proxy {
-        builder.proxy(reqwest::Proxy::https(proxy).map_err(|_| Error::new("invalid_web_proxy"))?)
+    let builder = if let Some(proxy_url) = proxy {
+        let proxy = reqwest::Proxy::all(&proxy_url).map_err(|_| {
+            Error::new("invalid_web_proxy").explain(
+                format!("Invalid proxy URL: {proxy_url}"),
+                json!({"phase": "proxy_resolution"}),
+            )
+        })?;
+        // When routing through a proxy, let the proxy connect to the public domain
+        // (we already verified host DNS above); pinning resolve_to_addrs on a proxied
+        // client does not rewrite the CONNECT target and can break proxy-side DNS.
+        builder.proxy(proxy)
     } else {
-        builder
+        builder.resolve_to_addrs(host, &addresses)
     };
     let client = builder
-        .connect_timeout(Duration::from_secs(4))
+        .connect_timeout(Duration::from_secs(6))
         .redirect(reqwest::redirect::Policy::none())
-        .resolve_to_addrs(host, &addresses)
         .build()
         .map_err(|error| web::request_failure(error, "client"))?;
     let request = if let Some(query) = api_query {

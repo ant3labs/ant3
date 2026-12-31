@@ -381,13 +381,23 @@ impl Tool for BoardTool {
             }
         };
         let content = self.host.execute(command).map_err(|error| {
-            if error.code == "assist_not_available" {
-                error.explain(
-                    "Refresh ant3_list_tasks and take a currently available peer assist by gap_key. Only release a peer assist you hold.",
-                    Value::Null,
-                )
-            } else {
-                error
+            match error.code.as_str() {
+                "assist_not_available" => error
+                    .explain(
+                        "Refresh ant3_list_tasks and take a currently available peer assist by gap_key. Only release a peer assist you hold.",
+                        Value::Null,
+                    )
+                    .before_execution(ToolRetry::SafeAfterRefresh),
+                "swarm_already_active" => error
+                    .explain(
+                        "Swarm collaboration is already active on this task; no subtasks were created. Follow existing child tasks by task_id with ant3_read_task_result or ant3_list_tasks, and use ant3_manage_swarm (open / open_batch / recruit / assess / converge) for additional independent contributions.",
+                        Value::Null,
+                    )
+                    .before_execution(ToolRetry::DoNotRetry),
+                "board_claim_not_owned" | "board_depth_limit" => {
+                    error.before_execution(ToolRetry::DoNotRetry)
+                }
+                _ => error,
             }
         })?;
         let unchanged = matches!(content["status"].as_str(), Some("already_assigned" | "research_proposal"));

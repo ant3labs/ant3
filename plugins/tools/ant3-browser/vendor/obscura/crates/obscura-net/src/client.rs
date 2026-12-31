@@ -1514,7 +1514,41 @@ impl ObscuraHttpClient {
         let mut request_callback_fired = false;
 
         for _redirect_count in 0..=max_redirects {
+            validate_url(&current_url, self.allow_private_network)?;
             validate_request_mode(&request, &current_url)?;
+            #[cfg(target_os = "macos")]
+            if self.proxy_url.is_none()
+                && !["HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+                    .iter()
+                    .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+            {
+                let check_url = current_url.clone();
+                if let Ok(crate::macos_proxy::ProxyResolution::Error(reason)) =
+                    tokio::task::spawn_blocking(move || {
+                        crate::macos_proxy::resolve_proxy_for_url(&check_url)
+                    })
+                    .await
+                {
+                    return Err(ObscuraNetError::Network(format!(
+                        "System proxy (PAC) resolution failed: {reason}"
+                    )));
+                }
+            }
+            if !(self.allow_private_network || env_allows_private_network()) {
+                if let Some(url::Host::Domain(domain)) = current_url.host() {
+                    let port = current_url.port_or_known_default().unwrap_or(80);
+                    let addrs: Vec<SocketAddr> = tokio::net::lookup_host((domain, port))
+                        .await
+                        .map_err(|e| ObscuraNetError::Network(format!("DNS resolution failed for '{domain}': {e}")))?
+                        .collect();
+                    if let Some(bad) = addrs.iter().find(|sa| is_forbidden_ip(sa.ip())) {
+                        return Err(ObscuraNetError::Network(format!(
+                            "SSRF blocked: '{domain}' resolves to forbidden address {}",
+                            bad.ip()
+                        )));
+                    }
+                }
+            }
             let request_info = RequestInfo {
                 url: current_url.clone(),
                 method: method.to_string(),

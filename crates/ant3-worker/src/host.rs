@@ -156,6 +156,7 @@ pub struct ContributionPlan {
     pub requirements: Vec<(usize, Vec<String>)>,
 }
 
+#[derive(Clone, Copy)]
 pub struct CollaborationTools<'a> {
     pub audit: bool,
     pub board: bool,
