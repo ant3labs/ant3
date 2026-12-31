@@ -14,11 +14,160 @@ const SUMMARY_PREFIX: &str =
 
 // Single current projection. Only the model's copy changes; raw receipts stay immutable.
 pub(crate) fn project(input: &mut ModelInput) -> Result<()> {
+    prune_earlier_exchange_tool_receipts(input);
     compact_tool_history(input)?;
     lean_web_history(input);
     reuse_web_payloads(input)?;
     source_reference_projection(input);
     Ok(())
+}
+
+// Keep tool receipts verbatim for the two most recent user exchanges (current + previous).
+// For earlier exchanges, shrink bulky tool outputs into compact summaries while preserving
+// stable identifiers (task_id, path, url, exit_code, status, source_ref). Because the cutoff
+// only advances when a new user exchange starts, prefix bytes stay stable across tool rounds
+// within the same user turn and preserve prompt caching.
+fn prune_earlier_exchange_tool_receipts(input: &mut ModelInput) {
+    const KEEP_RECENT_EXCHANGES: usize = 2;
+    const PRUNE_MIN_BYTES: usize = 512;
+    const PREVIEW_BYTES: usize = 256;
+
+    let mut user_turn_indices = Vec::new();
+    for (idx, turn) in input.turns.iter().enumerate() {
+        if let Turn::User(text) = turn
+            && !text.starts_with("Conversation summary (historical context):")
+        {
+            user_turn_indices.push(idx);
+        }
+    }
+    // `input.text` holds the first turn (either a user turn or the compaction summary).
+    let first_is_summary = input
+        .text
+        .starts_with("Conversation summary (historical context):");
+    let total_exchanges = user_turn_indices.len() + usize::from(!first_is_summary);
+    if total_exchanges <= KEEP_RECENT_EXCHANGES {
+        return;
+    }
+    // Cutoff is the start index in `input.turns` of the oldest exchange we keep verbatim.
+    let kept_start = user_turn_indices[user_turn_indices.len() - KEEP_RECENT_EXCHANGES];
+
+    for turn in &mut input.turns[..kept_start] {
+        let Turn::Tools(items) = turn else { continue };
+        for item in items {
+            let name = item.call.name.as_str();
+            let content = &mut item.output.content;
+            if !content.is_object()
+                || content.get("error").is_some()
+                || content["image_type"].is_string()
+            {
+                continue;
+            }
+            if name == "workshop.background_task" {
+                if let Some(obj) = content.as_object_mut() {
+                    obj.remove("next_action");
+                }
+                continue;
+            }
+            if !matches!(
+                name,
+                "shell.run"
+                    | "file.read"
+                    | "file.grep"
+                    | "file.find"
+                    | "web.read"
+                    | "web.search"
+                    | "browser"
+                    | "workspace.file.read"
+                    | "workspace.artifact.read"
+                    | "document.read"
+            ) {
+                continue;
+            }
+            let Ok(encoded) = serde_json::to_vec(content) else {
+                continue;
+            };
+            if encoded.len() < PRUNE_MIN_BYTES {
+                continue;
+            }
+            let mut pruned = false;
+            match name {
+                "shell.run" | "file.read" => {
+                    for stream in ["stdout", "stderr"] {
+                        if let Some(text) = content[stream]["text"].as_str()
+                            && text.len() > PREVIEW_BYTES
+                        {
+                            let head = text.floor_char_boundary(PREVIEW_BYTES / 2);
+                            let tail = text.ceil_char_boundary(text.len() - PREVIEW_BYTES / 2);
+                            content[stream]["text"] =
+                                json!(format!("{}
+[... {} bytes omitted ...]
+{}", &text[..head], text.len() - head - (text.len() - tail), &text[tail..]));
+                            pruned = true;
+                        }
+                    }
+                    if let Some(text) = content["text"].as_str()
+                        && text.len() > PREVIEW_BYTES
+                    {
+                        let end = text.floor_char_boundary(PREVIEW_BYTES);
+                        content["text"] = json!(format!("{}… [{} bytes total]", &text[..end], text.len()));
+                        pruned = true;
+                    }
+                }
+                "file.grep" | "file.find" => {
+                    if let Some(matches) = content["matches"].as_array_mut()
+                        && matches.len() > 2
+                    {
+                        let total = matches.len();
+                        matches.truncate(2);
+                        content["returned_matches"] = json!(total);
+                        pruned = true;
+                    }
+                }
+                "web.read" | "workspace.file.read" | "workspace.artifact.read" | "document.read" => {
+                    for field in ["text", "content"] {
+                        if let Some(text) = content[field].as_str()
+                            && text.len() > PREVIEW_BYTES
+                        {
+                            let end = text.floor_char_boundary(PREVIEW_BYTES);
+                            content[field] = json!(format!("{}… [{} bytes total]", &text[..end], text.len()));
+                            pruned = true;
+                        }
+                    }
+                }
+                "web.search" => {
+                    if let Some(results) = content["results"].as_array_mut()
+                        && results.len() > 3
+                    {
+                        let total = results.len();
+                        results.truncate(3);
+                        content["returned_results"] = json!(total);
+                        pruned = true;
+                    }
+                }
+                "browser" => {
+                    if let Some(text) = content["text"].as_str()
+                        && text.len() > PREVIEW_BYTES
+                    {
+                        let end = text.floor_char_boundary(PREVIEW_BYTES);
+                        content["text"] = json!(format!("{}… [{} bytes total]", &text[..end], text.len()));
+                        pruned = true;
+                    }
+                    for field in ["elements", "links", "responses"] {
+                        if let Some(arr) = content[field].as_array_mut()
+                            && arr.len() > 3
+                        {
+                            arr.truncate(3);
+                            pruned = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            if pruned {
+                content["history_pruned"] = json!(true);
+            }
+        }
+    }
 }
 
 // Build forward so an extra read cannot move the cutoff on every request.
