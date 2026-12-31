@@ -9,6 +9,7 @@ use serde_json::Value;
 #[derive(Default)]
 pub(crate) struct Decoder {
     body: Value,
+    last_reasoning_part: Option<u64>,
 }
 impl StreamDecoder for Decoder {
     fn event(&mut self, v: &Value, live: &LiveOutput) -> Result<bool> {
@@ -22,6 +23,11 @@ impl StreamDecoder for Decoder {
                 live.record_fragment(v["delta"].as_str().unwrap_or_default());
             }
             Some("response.reasoning_summary_text.delta") => {
+                let part = v["summary_index"].as_u64().unwrap_or(0);
+                if self.last_reasoning_part.is_some_and(|prev| prev != part) {
+                    live.reasoning("\n\n");
+                }
+                self.last_reasoning_part = Some(part);
                 live.reasoning(v["delta"].as_str().unwrap_or_default());
             }
             Some("response.completed") => {
