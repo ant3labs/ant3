@@ -103,6 +103,14 @@ fn transfer(tx: &Transaction<'_>, command: &TransferAnsweredLookupCommand<'_>) -
             at: command.at,
         },
     )?;
+    let (_ant_id, _ant_number) = crate::repositories::ants::acquire_ant_for_instance_tx(
+        tx,
+        &agent,
+        command.preset_name,
+        command.preset_version,
+        command.at,
+        false,
+    )?;
     crate::repositories::fleets::insert_busy_instance(
         tx,
         &agent,

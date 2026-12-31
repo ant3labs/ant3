@@ -1,5 +1,6 @@
 //! Typed persistence repositories. Each domain owns its SQL in a separate module.
 
+pub mod ants;
 pub mod audit;
 pub mod board;
 pub mod backup;

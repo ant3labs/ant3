@@ -123,6 +123,10 @@ async fn localize(mut request: Request, next: Next) -> Response {
             "sharing_access_not_found" => "未找到要撤销的授权。",
             "invalid_acp_provider_checks" => "ACP 连接检查结果必须是 JSON 对象。",
             "imported_session_source_required" => "缺少会话来源参数。",
+            "ant_not_found" => "找不到该蚂蚁。",
+            "ant_already_dead" => "该蚂蚁已经退役。",
+            "ant_busy" => "该蚂蚁正在执行任务，无法退役。",
+            "ant_pool_busy" => "当前蚁种的存活蚂蚁都在执行任务，请等待空闲或孵化新蚂蚁。",
             _ => match status {
                 401 => "请先验证身份。",
                 403 => "这台设备没有执行该操作的权限。",

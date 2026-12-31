@@ -89,6 +89,14 @@ pub fn provision_in_tx(
     let fleet = new_id();
     let agent = new_id();
     let run = new_id();
+    let (_ant_id, _ant_number) = crate::repositories::ants::acquire_ant_for_instance_tx(
+        tx,
+        &agent,
+        command.preset_name,
+        command.preset_version,
+        command.at,
+        false,
+    )?;
     crate::repositories::fleets::insert_active_fleet(
         tx,
         crate::repositories::fleets::FleetInsert {

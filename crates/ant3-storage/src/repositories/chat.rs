@@ -369,6 +369,8 @@ pub struct ActivityRow {
     pub instance: Option<String>,
     pub run: Option<String>,
     pub preset: Option<String>,
+    pub ant_id: Option<String>,
+    pub ant_number: Option<i64>,
 }
 
 pub fn activity_rows(
@@ -409,8 +411,8 @@ pub fn activity_rows(
               AND e.kind IN ('workshop.activity','board.task_published','board.task_title_updated','board.task_claimed','board.task_split','board.swarm_wait','board.children_activated','board.peer_recruited','board.progress_updated','board.task_settled','board.task_reviewed','board.audit_settled','board.routing_deferred','execution.started','execution.model_started','execution.model_completed','execution.tool_started','execution.tool_progress','execution.tool_completed','execution.finished','execution.model_progress','execution.text_delta','execution.text_snapshot','execution.text_end','execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification','execution.acp_result','execution.acp_error','execution.acp_failed','execution.command_started','execution.command_completed','execution.plan_updated','execution.files_changed','run.started','run.waiting','run.paused','run.resumed','run.settled','run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired')
               AND (NOT ?4 OR e.kind IN ('workshop.activity','board.task_published','board.task_title_updated','board.task_claimed','board.task_split','board.swarm_wait','board.children_activated','board.peer_recruited','board.progress_updated','board.task_settled','board.task_reviewed','board.routing_deferred','execution.tool_started','execution.tool_progress','execution.tool_completed','execution.model_started','execution.model_progress','execution.command_started','execution.command_completed','execution.plan_updated','execution.files_changed','run.started','run.waiting','run.paused','run.resumed','run.settled','execution.acp_started','execution.acp_update','execution.acp_request','execution.acp_notification','execution.acp_result','execution.acp_error','execution.acp_failed','run.question','run.input_applied','task.input_received','board.task_scheduled','board.schedule_fired'))
             ORDER BY e.seq {direction} LIMIT ?5)
-        SELECT DISTINCT e.seq,e.kind,e.subject,e.body,e.at,coalesce(t.root_id,s.root_id) AS activity_root_id,coalesce(t.id,s.task_id),coalesce(s.instance_id,json_extract(e.body,'$.instance_id')),r.id,coalesce(a.preset_name,ta.preset_name)
-        FROM page JOIN events e ON e.seq=page.seq LEFT JOIN board_tasks t ON t.id=e.subject LEFT JOIN run_scope s ON s.run_id=e.subject LEFT JOIN runs r ON r.id=s.run_id LEFT JOIN instances a ON a.id=s.instance_id LEFT JOIN instances ta ON ta.id=json_extract(e.body,'$.instance_id')
+        SELECT DISTINCT e.seq,e.kind,e.subject,e.body,e.at,coalesce(t.root_id,s.root_id) AS activity_root_id,coalesce(t.id,s.task_id),coalesce(s.instance_id,json_extract(e.body,'$.instance_id')),r.id,coalesce(a.preset_name,ta.preset_name),ai.ant_id,ai.ant_number
+        FROM page JOIN events e ON e.seq=page.seq LEFT JOIN board_tasks t ON t.id=e.subject LEFT JOIN run_scope s ON s.run_id=e.subject LEFT JOIN runs r ON r.id=s.run_id LEFT JOIN instances a ON a.id=s.instance_id LEFT JOIN instances ta ON ta.id=json_extract(e.body,'$.instance_id') LEFT JOIN ant_instances ai ON ai.instance_id=coalesce(s.instance_id,json_extract(e.body,'$.instance_id'))
         WHERE coalesce(t.root_id,s.root_id) IS NOT NULL AND (?1 IS NULL OR coalesce(t.root_id,s.root_id)=?1)
         ORDER BY e.seq {direction},activity_root_id"
     );
@@ -428,6 +430,8 @@ pub fn activity_rows(
                 instance: row.get(7)?,
                 run: row.get(8)?,
                 preset: row.get(9)?,
+                ant_id: row.get(10)?,
+                ant_number: row.get(11)?,
             })
         })?
         .collect::<Result<Vec<_>, _>>()

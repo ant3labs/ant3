@@ -170,6 +170,8 @@ pub fn execution_status_rows(tx: &Transaction<'_>, root: &str) -> PResult<Vec<Va
     let mut statement = tx.prepare(
         "SELECT json_object(
           'run_id',r.id,'task_id',m.task_id,'state',r.state,'instance_id',r.instance_id,
+          'ant_id',(SELECT ant_id FROM ant_instances WHERE instance_id=r.instance_id),
+          'ant_number',(SELECT ant_number FROM ant_instances WHERE instance_id=r.instance_id),
           'queued_followups',(SELECT count(*) FROM run_followups f WHERE f.run_id=r.id AND f.delivered=0),
           'applied_through',(SELECT seq FROM run_input_cursors c WHERE c.run_id=r.id),
           'accepts_input',EXISTS(SELECT 1 FROM run_input_cursors c WHERE c.run_id=r.id AND c.closed=0 AND r.state IN ('queued','running','waiting') AND r.cancel_requested=0),

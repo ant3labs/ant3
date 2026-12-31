@@ -858,3 +858,24 @@ CREATE TABLE IF NOT EXISTS agent_imported_sessions (
     messages TEXT NOT NULL,
     PRIMARY KEY (provider_id, source, session_id)
 );
+
+CREATE TABLE IF NOT EXISTS ants(
+    id TEXT PRIMARY KEY,
+    number INTEGER NOT NULL UNIQUE,
+    preset_name TEXT NOT NULL,
+    preset_version TEXT NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('ready','busy','dead')),
+    created_at INTEGER NOT NULL,
+    died_at INTEGER,
+    current_instance_id TEXT,
+    tasks_completed INTEGER NOT NULL DEFAULT 0,
+    tasks_failed INTEGER NOT NULL DEFAULT 0,
+    FOREIGN KEY(preset_name,preset_version) REFERENCES presets(name,version)
+);
+CREATE INDEX IF NOT EXISTS ants_preset_status ON ants(preset_name, preset_version, status, number);
+CREATE TABLE IF NOT EXISTS ant_instances(
+    instance_id TEXT PRIMARY KEY,
+    ant_id TEXT NOT NULL REFERENCES ants(id) ON DELETE CASCADE,
+    ant_number INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ant_instances_ant ON ant_instances(ant_id);

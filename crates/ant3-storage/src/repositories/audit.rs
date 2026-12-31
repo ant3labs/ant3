@@ -258,6 +258,20 @@ pub fn dispatch_run(
     verification: &str,
     at: i64,
 ) -> PResult<()> {
+    if let Ok((preset_name, preset_version)) = tx.query_row(
+        "SELECT preset_name, preset_version FROM instances WHERE id=?1",
+        [instance],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    ) {
+        let _ = crate::repositories::ants::acquire_ant_for_instance_tx(
+            tx,
+            instance,
+            &preset_name,
+            &preset_version,
+            at,
+            true,
+        );
+    }
     tx.execute(
         "INSERT INTO runs(id,instance_id,state,input,created_at) VALUES(?,?,'queued',?,?)",
         params![run, instance, input, at],

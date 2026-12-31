@@ -217,7 +217,7 @@ impl Store {
                     threshold: candidate.threshold,
                 });
                 if let Err(error) = result
-                    && error.1 != "self_select_candidate_changed"
+                    && !matches!(error.1.as_str(), "self_select_candidate_changed" | "ant_pool_busy")
                 {
                     return Err(error);
                 }
@@ -341,7 +341,7 @@ impl Store {
                         break;
                     }
                     Err(e) if e.1 == "board_task_already_claimed" => break,
-                    Err(e) if e.1 == "self_select_candidate_changed" => continue,
+                    Err(e) if matches!(e.1.as_str(), "self_select_candidate_changed" | "ant_pool_busy") => continue,
                     Err(e) => return Err(e),
                 }
             }

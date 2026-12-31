@@ -45,7 +45,8 @@ fn settings_route(method: &Method, path: &str) -> bool {
 
     let parts: Vec<_> = path.split('/').collect();
     match (method, parts.as_slice()) {
-        (&Method::GET | &Method::HEAD, ["", "api", "v1", "settings"])
+        (&Method::GET | &Method::HEAD | &Method::POST, ["", "api", "v1", "ants"])
+        | (&Method::GET | &Method::HEAD, ["", "api", "v1", "settings"])
         | (&Method::GET | &Method::HEAD, ["", "api", "v1", "settings", "catalog"])
         | (&Method::POST, ["", "api", "v1", "settings" | "presets"])
         | (
@@ -86,6 +87,7 @@ fn settings_route(method: &Method, path: &str) -> bool {
             &Method::POST | &Method::PUT | &Method::DELETE,
             ["", "api", "v1", "settings", "model-services", id],
         )
+        | (&Method::POST, ["", "api", "v1", "ants", id, "retire"])
         | (&Method::DELETE, ["", "api", "v1", "colony", "environment", "folders", id])
         | (
             &Method::POST,

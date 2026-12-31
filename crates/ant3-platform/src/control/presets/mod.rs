@@ -295,8 +295,21 @@ fn refresh_default_role(definition: &mut Value) {
 
 impl Store {
     pub fn preset_catalog(&self, language: crate::language::Language) -> PResult<Vec<Value>> {
+        let _ = self.database().ensure_initial_colony(ant3_storage::now());
+        let ant_counts = self.database().preset_ant_counts()?;
         let mut presets = self.list("presets")?;
         for preset in &mut presets {
+            let key = (
+                preset["name"].as_str().unwrap_or_default().to_owned(),
+                preset["version"].as_str().unwrap_or_default().to_owned(),
+            );
+            let counts = ant_counts.get(&key).copied().unwrap_or_default();
+            preset["ants"] = json!({
+                "alive": counts.alive,
+                "ready": counts.ready,
+                "busy": counts.busy,
+                "dead": counts.dead,
+            });
             refresh_default_role(&mut preset["definition"]);
             config::refresh_organization_locks(&mut preset["definition"]);
             if let Some(skills) = preset
@@ -344,7 +357,28 @@ impl Store {
                 plugin: None,
             })?;
         }
+        self.database().ensure_initial_colony(ant3_storage::now())?;
         Ok(())
+    }
+
+    pub fn list_ants(&self) -> PResult<Vec<ant3_storage::repositories::ants::AntRecord>> {
+        self.database().ensure_initial_colony(ant3_storage::now())?;
+        self.database().list_ants()
+    }
+
+    pub fn hatch_ant(
+        &self,
+        preset_name: &str,
+        preset_version: Option<&str>,
+    ) -> PResult<ant3_storage::repositories::ants::AntRecord> {
+        self.database().hatch_ant(preset_name, preset_version, ant3_storage::now())
+    }
+
+    pub fn retire_ant(
+        &self,
+        ant_id: &str,
+    ) -> PResult<ant3_storage::repositories::ants::AntRecord> {
+        self.database().retire_ant(ant_id, ant3_storage::now())
     }
 
     pub fn publish_definition(&self, input: Value) -> PResult<Value> {

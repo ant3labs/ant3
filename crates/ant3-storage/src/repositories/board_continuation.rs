@@ -118,7 +118,7 @@ fn continue_task(tx: &Transaction<'_>, command: &ContinueBoardTaskCommand<'_>) -
         crate::repositories::conversation::save_context(tx, command.task, context)?;
     }
     if let Some(route) = &command.route {
-        crate::repositories::board_provision::provision_in_tx(
+        match crate::repositories::board_provision::provision_in_tx(
             tx,
             &crate::repositories::board_provision::ProvisionBoardTaskCommand {
                 task: command.task,
@@ -134,7 +134,18 @@ fn continue_task(tx: &Transaction<'_>, command: &ContinueBoardTaskCommand<'_>) -
                 at: command.at,
                 routing: None,
             },
-        )?;
+        ) {
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.1.as_str(),
+                    "ant_pool_busy"
+                        | "board_worker_capacity"
+                        | "board_root_worker_capacity"
+                        | "instance_quota_exceeded"
+                ) => {}
+            Err(error) => return Err(error),
+        }
     }
     let previous_input_seq = crate::repositories::board::previous_input_seq(tx, command.task)?;
     crate::repositories::events::append_tx(

@@ -436,7 +436,11 @@ impl Store {
             "routing_selection_not_allowed" => (detail, Some("preset_not_in_catalog")),
             _ => (detail, None),
         };
-        let delay = (5000_i64 * 2_i64.pow(attempt.number.saturating_sub(1).min(4))).min(60000);
+        let delay = if detail == "ant_pool_busy" {
+            2000
+        } else {
+            (5000_i64 * 2_i64.pow(attempt.number.saturating_sub(1).min(4))).min(60000)
+        };
         self.database()
             .defer_board_route(task, attempt, code, reason, delay, now())
     }

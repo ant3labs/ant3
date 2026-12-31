@@ -279,9 +279,9 @@ $deliverable = "交付要求"
             crate::limits::CHAT_EVENT_PAGE + 1,
         )?;
         let mut events = rows.into_iter().map(|row| {
-            let (seq,kind,subject,body,at,root,task,instance,run,preset) = (
+            let (seq,kind,subject,body,at,root,task,instance,run,preset,ant_id,ant_number) = (
                 row.seq, row.kind, row.subject, row.body, row.at, row.root,
-                row.task, row.instance, row.run, row.preset,
+                row.task, row.instance, row.run, row.preset, row.ant_id, row.ant_number,
             );
             let body: Value = serde_json::from_str(&body)?;
             if kind=="workshop.activity" {
@@ -299,7 +299,8 @@ $deliverable = "交付要求"
                 }
                 return Ok(json!({"seq":seq,"kind":kind,"subject":body["task_id"],"at":at,"root_id":root,
                     "task_id":body["task_id"],"instance_id":body["instance_id"],"run_id":body["run_id"],
-                    "preset_name":body["preset_name"],"source_device":body["source_device"],"data":data}));
+                    "preset_name":body["preset_name"],"ant_id":body["ant_id"],"ant_number":body["ant_number"],
+                    "source_device":body["source_device"],"data":data}));
             }
             let presentation = execution::project(&kind, &body, language);
             let mut data = match kind.as_str() {
@@ -335,7 +336,7 @@ $deliverable = "交付要求"
                 data["presentation"] = serde_json::to_value(presentation)?;
             }
             let root_id = (root != "__workshop__").then_some(root);
-            Ok(json!({"seq":seq,"kind":kind,"subject":subject,"at":at,"root_id":root_id,"task_id":task,"instance_id":instance,"run_id":run,"preset_name":preset,"data":data}))
+            Ok(json!({"seq":seq,"kind":kind,"subject":subject,"at":at,"root_id":root_id,"task_id":task,"instance_id":instance,"run_id":run,"preset_name":preset,"ant_id":ant_id,"ant_number":ant_number,"data":data}))
         }).collect::<PResult<Vec<_>>>()?;
         // A run may contribute to several roots. Keep every projection of the
         // boundary event together so a seq-only cursor cannot skip a root.

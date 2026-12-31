@@ -215,9 +215,9 @@ pub fn ready_snapshot(tx: &Transaction<'_>, agent: &str) -> PResult<Option<Strin
 
 pub fn swarm_pool(tx: &Transaction<'_>) -> PResult<Vec<Value>> {
     let mut statement = tx.prepare(
-        "SELECT json_object('instance_id',i.id,'agent_id',coalesce(a.agent_id,i.id),'epoch',coalesce(a.epoch,1),
+        "SELECT json_object('instance_id',i.id,'agent_id',coalesce(ai.ant_id,a.agent_id,i.id),'ant_id',ai.ant_id,'ant_number',ai.ant_number,'epoch',coalesce(a.epoch,1),
          'preset_name',i.preset_name,'preset_version',i.preset_version,'state',i.state)
-         FROM instances i LEFT JOIN swarm_incarnations a ON a.instance_id=i.id WHERE i.state IN ('ready','busy')
+         FROM instances i LEFT JOIN swarm_incarnations a ON a.instance_id=i.id LEFT JOIN ant_instances ai ON ai.instance_id=i.id WHERE i.state IN ('ready','busy')
          AND EXISTS(SELECT 1 FROM fleet_slots s JOIN fleets f ON f.id=s.fleet_id WHERE s.instance_id=i.id AND f.wandering=1)
          ORDER BY i.created_at",
     )?;
@@ -237,11 +237,14 @@ impl crate::Database {
                     reusable_agent(tx, &name, &version)?.unwrap_or_else(|| (instance.clone(), 1));
                 bind_instance(tx, &instance, &agent, epoch)?;
             }
+            crate::repositories::ants::ensure_initial_colony_tx(tx, at)?;
             for (agent, preset) in idle_wandering(tx)? {
+                let alive_cap = crate::repositories::ants::alive_count_for_preset_tx(tx, &preset)?;
                 let target = targets
                     .iter()
                     .find(|item| item.preset == preset)
-                    .map_or(0, |item| item.target);
+                    .map_or(0, |item| item.target)
+                    .min(alive_cap);
                 if standing_for_preset(tx, &preset, false)? > target {
                     crate::repositories::lifecycle::drain_tx(tx, &agent, false, at)?;
                     crate::repositories::events::append_tx(
@@ -268,8 +271,11 @@ impl crate::Database {
         self.transaction(|tx| {
             let mut quota = crate::repositories::fleets::quota_used(tx)?;
             let mut candidates = Vec::new();
+            crate::repositories::ants::ensure_initial_colony_tx(tx, crate::now())?;
             for (preset, target) in targets {
-                if quota >= max_instances || standing_for_preset(tx, preset, true)? >= *target {
+                let alive_cap = crate::repositories::ants::alive_count_for_preset_tx(tx, preset)?;
+                let effective_target = (*target).min(alive_cap);
+                if effective_target == 0 || quota >= max_instances || standing_for_preset(tx, preset, true)? >= effective_target {
                     continue;
                 }
                 let Some(version) = latest_preset_version(tx, preset)? else {
@@ -346,6 +352,14 @@ impl crate::Database {
             if ready_snapshot(tx, claim.agent)?.as_deref() != Some(claim.expected_snapshot) {
                 return Err(crate::fault(409, "self_select_candidate_changed"));
             }
+            crate::repositories::ants::acquire_ant_for_instance_tx(
+                tx,
+                claim.agent,
+                claim.preset,
+                claim.version,
+                claim.at,
+                false,
+            )?;
             crate::repositories::board_transitions::claim_self_selected(
                 tx,
                 crate::repositories::board_transitions::SelfSelection {

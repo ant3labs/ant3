@@ -80,6 +80,8 @@ pub fn router(app: App) -> Router {
         .route("/api/v1/messages/{id}/actions", post(message_action))
         .route("/api/v1/presets", post(publish))
         .route("/api/v1/presets/{name}/{version}", delete(preset_delete))
+        .route("/api/v1/ants", get(list_ants).post(hatch_ant))
+        .route("/api/v1/ants/{id}/retire", post(retire_ant))
         .route("/api/v1/agent-fleets", get(fleets).post(spawn))
         .route("/api/v1/agent-fleets/{id}", get(fleet))
         .route("/api/v1/agent-fleets/{id}/actions", post(fleet_action))

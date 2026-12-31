@@ -230,7 +230,7 @@ fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) ->
         crate::repositories::conversation::save_context(tx, command.id, context)?;
     }
     if let Some(route) = &command.route {
-        crate::repositories::board_provision::provision_in_tx(
+        match crate::repositories::board_provision::provision_in_tx(
             tx,
             &crate::repositories::board_provision::ProvisionBoardTaskCommand {
                 task: command.id,
@@ -246,7 +246,18 @@ fn publish(tx: &Transaction<'_>, command: &PublishSimpleBoardTaskCommand<'_>) ->
                 at: command.at,
                 routing: None,
             },
-        )?;
+        ) {
+            Ok(_) => {}
+            Err(error)
+                if matches!(
+                    error.1.as_str(),
+                    "ant_pool_busy"
+                        | "board_worker_capacity"
+                        | "board_root_worker_capacity"
+                        | "instance_quota_exceeded"
+                ) => {}
+            Err(error) => return Err(error),
+        }
     }
     crate::repositories::events::append_tx(
         tx,

@@ -1275,3 +1275,34 @@ pub(super) async fn download(
     )
         .into_response())
 }
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct HatchAntRequest {
+    preset_name: String,
+    #[serde(default)]
+    preset_version: Option<String>,
+}
+
+pub(super) async fn list_ants(State(app): State<App>) -> PResult<Json<Value>> {
+    let ants = app.store.list_ants()?;
+    Ok(Json(json!({ "ants": ants })))
+}
+
+pub(super) async fn hatch_ant(
+    State(app): State<App>,
+    Json(input): Json<HatchAntRequest>,
+) -> PResult<Json<Value>> {
+    let ant = app
+        .store
+        .hatch_ant(&input.preset_name, input.preset_version.as_deref())?;
+    Ok(Json(json!({ "ant": ant })))
+}
+
+pub(super) async fn retire_ant(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> PResult<Json<Value>> {
+    let ant = app.store.retire_ant(&id)?;
+    Ok(Json(json!({ "ant": ant })))
+}

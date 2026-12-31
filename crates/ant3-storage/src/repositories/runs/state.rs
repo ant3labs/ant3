@@ -366,6 +366,7 @@ pub fn settle_cleanup_tx(
         params![agent, run],
     )?;
     tx.execute("DELETE FROM board_probes WHERE offered_by=?", [run])?;
+    crate::repositories::ants::release_instance_tx(tx, agent, state)?;
     Ok(())
 }
 
