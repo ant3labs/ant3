@@ -1,17 +1,40 @@
-use crate::output::{Mode, Table};
+use crate::{
+    commands::Connection,
+    output::{Mode, Table},
+};
 use ant3_server::gateway::AccessStore;
 use ant3_server::link::Routes;
 use clap::{Args, Subcommand};
-use std::path::Path;
+use reqwest::Method;
+use serde_json::json;
+use std::{net::SocketAddr, path::Path};
 
 #[derive(Args)]
 pub(crate) struct ShareArgs {
+    #[command(flatten)]
+    connection: Connection,
     #[command(subcommand)]
     command: ShareCommand,
 }
 
 #[derive(Subcommand)]
 enum ShareCommand {
+    /// Show whether the daemon's sharing Gateway is running.
+    Status,
+    /// Start or reconfigure the daemon's sharing Gateway and save its settings.
+    Start {
+        /// Listener address. Repeat for multiple listeners.
+        #[arg(long, required = true, value_name = "IP:PORT")]
+        bind: Vec<SocketAddr>,
+        /// Advertise an origin to paired devices. Repeat for alternative routes.
+        #[arg(long, value_name = "ORIGIN")]
+        route: Vec<String>,
+        /// Maintain an SSH relay tunnel.
+        #[arg(long, value_name = "SSH_URL", default_value = "")]
+        relay: String,
+    },
+    /// Stop the Gateway and disable auto-start. Existing pairings are kept.
+    Stop,
     /// Create an invitation with ordered routes to the same host.
     Invite {
         /// Ordered origin for this host. Repeat for alternative routes.
@@ -44,7 +67,30 @@ enum ShareCommand {
     RevokeAll,
 }
 
-pub(crate) fn run(args: ShareArgs, data_dir: &Path, mode: Mode) -> ant3_server::ServerResult<()> {
+pub(crate) async fn run(
+    args: ShareArgs,
+    data_dir: &Path,
+    mode: Mode,
+) -> ant3_server::ServerResult<()> {
+    let request = match &args.command {
+        ShareCommand::Status => Some((Method::GET, "/sharing/status", None)),
+        ShareCommand::Start { bind, route, relay } => Some((
+            Method::POST,
+            "/sharing/start",
+            Some(json!({"addresses":bind,"advertised":route,"relay":relay})),
+        )),
+        ShareCommand::Stop => Some((Method::POST, "/sharing/stop", None)),
+        _ => None,
+    };
+    if let Some((method, path, body)) = request {
+        let status = args
+            .connection
+            .client(data_dir)?
+            .request(method, path, body, None)
+            .await?;
+        return mode.detail("Sharing Gateway", status);
+    }
+
     if !data_dir.join("ant3.db").is_file()
         && !data_dir.join("platform.sqlite").is_file()
         && !data_dir.join("sharing.sqlite").is_file()
@@ -98,6 +144,7 @@ pub(crate) fn run(args: ShareArgs, data_dir: &Path, mode: Mode) -> ant3_server::
                 serde_json::json!({"revoked":id,"device":device}),
             )?;
         }
+        ShareCommand::Status | ShareCommand::Start { .. } | ShareCommand::Stop => unreachable!(),
         ShareCommand::RevokeAll => {
             access.revoke_all()?;
             mode.detail(

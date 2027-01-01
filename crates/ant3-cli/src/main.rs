@@ -37,6 +37,12 @@ struct Cli {
 enum Command {
     /// Publish and inspect shared tasks; the control plane selects Presets dynamically.
     Board(cli::BoardArgs),
+    /// Talk to the persistent Workshop session and confirm collaboration plans.
+    Chat(cli::ChatArgs),
+    /// Manage the device-wide Ant roster.
+    Ants(cli::AntArgs),
+    /// Manage built-in plugins and their settings.
+    Plugins(cli::PluginArgs),
     /// Send and inspect durable messages for Agent instances.
     Messages(cli::MessageArgs),
     /// Manage pools of instances that share an Agent Preset.
@@ -194,6 +200,8 @@ enum WorkerCommand {
 }
 #[derive(Subcommand)]
 enum McpCommand {
+    /// Manage external MCP connections used by Ant³.
+    Connections(cli::McpConnectionArgs),
     /// Serve MCP requests on stdin and write JSON-RPC responses to stdout.
     Serve {
         #[command(flatten)]
@@ -349,6 +357,12 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
         Command::Debug(args) => debug::run(args, &data_dir, mode).await?,
         Command::Backup(args) => backup::run(args, &data_dir, mode).await?,
         Command::Board(args) => cli::board(args, &data_dir, mode).await?,
+        Command::Chat(args) => cli::chat(args, &data_dir, mode).await?,
+        Command::Ants(args) => cli::ants(args, &data_dir, mode).await?,
+        Command::Plugins(args) => cli::plugins(args, &data_dir, mode).await?,
+        Command::Mcp {
+            command: McpCommand::Connections(args),
+        } => cli::mcp_connections(args, &data_dir, mode).await?,
         Command::Messages(args) => cli::messages(args, &data_dir, mode).await?,
         Command::Fleets(args) => cli::fleets(args, &data_dir, mode).await?,
         Command::Instances(args) => cli::instances(args, &data_dir, mode).await?,
@@ -429,7 +443,7 @@ async fn run() -> ant3_cli::client::ClientResult<()> {
         Command::Update { from, sha256 } => install::update(mode, from.zip(sha256)).await?,
         Command::Uninstall { bin_dir } => install::uninstall(bin_dir.as_deref(), mode)?,
         Command::Install { bin_dir } => install::run(bin_dir.as_deref(), mode).await?,
-        Command::Share(args) => sharing::run(args, &data_dir, mode)?,
+        Command::Share(args) => sharing::run(args, &data_dir, mode).await?,
         Command::Workshop { leave } => {
             let data_dir = cli::data_dir(explicit_dir, false)?;
             let mut input = String::new();

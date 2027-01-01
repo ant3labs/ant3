@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "ant3-cli"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "ant3-mcp",
  "ant3-plugin-api",
@@ -532,7 +532,7 @@ dependencies = [
 
 [[package]]
 name = "ant3-server"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "ant3-models",
  "ant3-platform",

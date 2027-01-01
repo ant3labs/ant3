@@ -2,16 +2,16 @@ pub mod api;
 mod bootstrap;
 pub mod desktop_acp;
 #[cfg(target_os = "macos")]
-#[cfg(target_os = "macos")]
 mod desktop_power;
+#[cfg(target_os = "macos")]
 pub mod desktop_runtime;
 pub mod gateway;
 pub mod link;
 pub mod remote_worker;
 mod workspace_root;
 pub use bootstrap::{
-    Daemon, Options, Startup, start, up, up_with_sharing,
-    up_with_sharing_report, up_with_sharing_until,
+    Daemon, Options, Startup, start, up, up_with_sharing, up_with_sharing_report,
+    up_with_sharing_until,
 };
 pub use workspace_root::workspace_setting;
 

@@ -52,6 +52,7 @@ pub enum Command {
         id: String,
         text: String,
         question_id: Option<String>,
+        run_id: Option<String>,
         key: String,
     },
     BoardControl {
@@ -280,7 +281,7 @@ impl PlatformClient {
             token,
         })
     }
-    async fn request(
+    pub async fn request(
         &self,
         method: Method,
         path: &str,
@@ -357,7 +358,7 @@ impl PlatformClient {
         self.download(&endpoint, path).await
     }
 
-    async fn download(&self, endpoint: &str, path: &Path) -> ClientResult<Value> {
+    pub async fn download(&self, endpoint: &str, path: &Path) -> ClientResult<Value> {
         let request = self
             .http
             .get(format!("{}{endpoint}", self.base))
@@ -383,6 +384,24 @@ impl PlatformClient {
         key: &str,
         attachments: &[std::path::PathBuf],
     ) -> ClientResult<Value> {
+        self.upload_attachments(
+            "/board/tasks/with-attachments",
+            "task",
+            input,
+            key,
+            attachments,
+        )
+        .await
+    }
+
+    pub async fn upload_attachments(
+        &self,
+        endpoint: &str,
+        field: &str,
+        input: &impl serde::Serialize,
+        key: &str,
+        attachments: &[std::path::PathBuf],
+    ) -> ClientResult<Value> {
         use ant3_server::contracts::{TASK_ATTACHMENT_COUNT, TASK_ATTACHMENT_TOTAL_BYTES};
         use reqwest::multipart::Form;
 
@@ -395,7 +414,7 @@ impl PlatformClient {
         if task.len() > ant3_server::limits::TASK_MULTIPART_JSON_BYTES {
             return Err("Task JSON exceeds the attachment upload limit".into());
         }
-        let mut form = Form::new().text("task", task);
+        let mut form = Form::new().text(field.to_owned(), task);
         for path in attachments {
             let file = std::fs::metadata(path)
                 .map_err(|error| format!("Cannot read attachment {}: {error}", path.display()))?;
@@ -409,7 +428,7 @@ impl PlatformClient {
         }
         let request = self
             .http
-            .post(format!("{}/board/tasks/with-attachments", self.base))
+            .post(format!("{}{endpoint}", self.base))
             .bearer_auth(&self.token)
             .header("Idempotency-Key", key)
             .timeout(Duration::from_secs(180))
@@ -494,11 +513,12 @@ impl PlatformClient {
                 id,
                 text,
                 question_id,
+                run_id,
                 key,
             } => (
                 Method::POST,
                 object("board/tasks", &id, "/interaction")?,
-                Some(json!({"text":text,"question_id":question_id})),
+                Some(json!({"text":text,"question_id":question_id,"run_id":run_id})),
                 Some(key),
             ),
             BoardControl {
@@ -723,14 +743,14 @@ fn page(path: &str, before: Option<i64>) -> String {
     before.map_or_else(|| path.into(), |cursor| format!("{path}?before={cursor}"))
 }
 
-fn object(collection: &str, id: &str, suffix: &str) -> ClientResult<String> {
+pub fn object(collection: &str, id: &str, suffix: &str) -> ClientResult<String> {
     if !valid_name(id) || matches!(id, "." | "..") {
         return Err("invalid object ID".into());
     }
     Ok(format!("/{collection}/{id}{suffix}"))
 }
 
-fn segment(value: &str) -> ClientResult<&str> {
+pub fn segment(value: &str) -> ClientResult<&str> {
     if !valid_name(value) || matches!(value, "." | "..") {
         Err("invalid object ID, name, or version".into())
     } else {
