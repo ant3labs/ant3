@@ -19,7 +19,7 @@
   <rect x="441" y="334" width="204" height="68" rx="13" fill="#ffffff" stroke="#9fb4a7" />
   <text x="451" y="361" font-size="16" font-weight="700" fill="#263530">记忆与知识</text>
   <text x="451" y="385" font-size="14" font-weight="500" fill="#263530">召回与索引</text>
-  <rect x="648" y="334" width="204" height="68" rx="13" fill="#fff6df" stroke="#b08340" stroke-dasharray="5 4"/>
-  <text x="658" y="361" font-size="16" font-weight="700" fill="#263530">可选 Core</text>
+  <rect x="648" y="334" width="204" height="68" rx="13" fill="#fff6df" stroke="#b08340"/>
+  <text x="658" y="361" font-size="16" font-weight="700" fill="#263530">Core</text>
   <text x="658" y="385" font-size="14" font-weight="500" fill="#263530">蚁群编排与任务板</text>
 </svg>

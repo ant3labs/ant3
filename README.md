@@ -10,7 +10,7 @@
 
 [Plugin architecture](#architecture) · [Shared task board](docs/task-board.zh-CN.md) · [MIT license](LICENSE)
 
-**Ant³ (Ant3) is an open-source, local-first platform for multi-agent collaboration.** Its Rust kernel loads the native harness, model backends, tools, and swarm orchestration as plugins. The swarm orchestrator can be disabled independently. Keep working with one agent in a persistent Workshop conversation, or approve a proposal and let multiple agents divide the work, hand off findings, and deliver a result through a shared task board.
+**Ant³ (Ant3) is an open-source, local-first platform for multi-agent collaboration.** Its Rust kernel loads the native harness, model backends, tools, and swarm orchestration as plugins. Keep working with one agent in a persistent Workshop conversation, or approve a proposal and let a swarm of agents divide the work, share evidence, and deliver a result through a shared task board.
 
 [Download Ant³ Server](https://github.com/ant3labs/ant3/releases/latest) · [Try the offline example](#quick-start) · [Contribute](CONTRIBUTING.md)
 
@@ -45,9 +45,9 @@ The shared task board records tasks, evidence, and traces of prior work. Agents 
 
 ## Architecture
 
-<img src="docs/images/architecture.svg" alt="Ant³ plugin architecture. The runtime host owns execution and SQLite persistence. The Plugin Host authorizes the native harness, models, tools, and optional swarm orchestration per run." width="840">
+<img src="docs/images/architecture.svg" alt="Ant³ plugin architecture. The runtime host owns execution and SQLite persistence. The Plugin Host authorizes the native harness, models, tools, and Core swarm orchestration per run." width="840">
 
-The runtime host manages sessions, execution, and durable state. The Plugin Host assembles and authorizes capabilities per run. The native harness implements the single-agent loop, with plugins for models, tools, memory, and knowledge. The optional Core plugin provides swarm orchestration. Single-agent runs are available with Core disabled.
+The runtime host manages sessions, execution, and durable state. The Plugin Host assembles and authorizes capabilities per run. The native harness implements the single-agent loop, with plugins for models, tools, memory, and knowledge. The Core plugin powers swarm collaboration through the shared task board.
 
 [Plugin system](docs/plugins.zh-CN.md) · [Implemented capabilities](docs/capabilities.zh-CN.md) · [Architecture design](docs/plugin-architecture.zh-CN.md)
 
