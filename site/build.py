@@ -100,14 +100,14 @@ def render_page(slug, title, description, body, base):
 <meta property="og:description" content="{escape(description)}">
 <meta property="og:type" content="website">
 {metadata}
-<link rel="icon" href="assets/mark.svg" type="image/svg+xml">
+<link rel="icon" href="assets/github-avatar.png" type="image/png">
 <link rel="stylesheet" href="style.css">
 <script src="site.js" defer></script>
 </head>
 <body>
 <a class="skip" href="#main">跳至内容</a>
 <header class="site-header"><div class="container header-inner">
-<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/mark.svg" alt="" width="29" height="29">Ant³</a>
+<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="40" height="40">Ant³</a>
 <nav aria-label="主导航">{navigation}</nav>
 {link(REPO, "GitHub ↗", "github")}
 </div></header>
@@ -126,26 +126,35 @@ def actions(items):
 
 def home():
     pillars = [
-        ("swarm", "01 / SWARM", "共享任务板连接分工、证据、成果与验收。沿着协作痕迹接力，发挥群体协作的价值。"),
-        ("harness", "02 / HARNESS", "模型、工具和会话检查点由原生执行循环贯通。运行有进度，交付有记录，长期任务可恢复。"),
-        ("platform", "03 / PLATFORM", "Rust 内核通过统一契约装配编排、模型、工具、记忆、知识和观测能力，并按 Run 授权。"),
+        ("swarm", "Agent 在共享任务板上认领和拆分工作，用黑板交换证据，沿着其他 Agent 留下的痕迹接力。"),
+        ("harness", "原生执行器负责模型与工具循环。上下文、工具回执和检查点随会话保存，任务中断后可从已知状态恢复。"),
+        ("platform", "蚁群编排、模型、工具、记忆和知识由插件提供。Rust 内核装配能力，并按每次运行授权。"),
     ]
-    feature_cards = "".join(
-        f'<a class="pillar" href="{slug}.html"><span class="kicker">{kicker}</span><h3>{NAV[slug]} <span aria-hidden="true">↗</span></h3><p>{text}</p></a>'
-        for slug, kicker, text in pillars
+    features = "".join(
+        f'<li><a href="{slug}.html"><h3>{NAV[slug]}</h3><p>{text}</p><span aria-hidden="true">↗</span></a></li>'
+        for slug, text in pillars
     )
     questions = "".join(f'<details><summary>{q}</summary><p>{a}</p></details>' for q, a in FAQ)
     return f"""
 <section class="hero container">
 <div class="hero-copy">
-<p class="kicker"><span class="signal"></span> OPEN SOURCE · LOCAL FIRST</p>
-<h1>办一件事，<br><em>用一支蚁群。</em></h1>
-<p class="lede">Ant³ 是{TAGLINE}。<br>从工作坊的一次对话开始，让 Agent 分工、接力，再把结果交给你验收。</p>
-{actions([("start.html", "开始使用"), (REPO, "查看源码 ↗")])}
-<div class="hero-facts"><span>MIT 开源</span><span>Rust 插件化内核</span><span>本地运行</span></div>
+<h1>个体专注，<br>群体协作。</h1>
+<p class="hero-category">开源、本地优先的多 Agent 协作平台</p>
+<p class="lede">在工作坊把事情说清楚，确认提案后交给蚁群。Agent 各自认领工作、共享证据，把结果汇到一起，由你验收。</p>
+{actions([("start.html", "开始使用"), ("swarm.html", "了解蚁群协作")])}
 </div>
+<figure class="hero-illustration">
+<div class="brand-crop"><img src="assets/banner.zh-CN.svg" width="1600" height="640" alt="三只蚂蚁沿信息素痕迹围绕共享任务节点协作"></div>
+</figure>
+</section>
+<section class="container home-section feature-section" aria-labelledby="features-heading">
+<h2 id="features-heading">Ant³ 怎样工作</h2>
+<ul class="feature-index">{features}</ul>
+</section>
+<section class="container home-section split-section">
+<div><h2>一项任务怎样分给蚁群</h2><p>以整理发布方案为例，一个 Agent 收集资料，一个 Agent 拟定方案。它们把发现和出处写进同一块黑板，汇总结果后交给独立 Agent 按验收标准检查。</p>{link("swarm.html", "了解蚁群协作 ↗", "source-link")}</div>
 <section class="console" aria-labelledby="demo-heading" data-demo>
-<div class="console-top"><span class="signal"></span><h2 id="demo-heading">共享任务板</h2><span class="demo-label">协作演示</span></div>
+<div class="console-top"><h3 id="demo-heading">共享任务板</h3><span class="demo-label">协作示意</span></div>
 <div class="console-content">
 <div class="task-card root-task"><span>根任务</span><strong>整理产品发布方案</strong></div>
 <div class="trail" aria-hidden="true"></div>
@@ -165,12 +174,8 @@ def home():
 </div>
 </section>
 </section>
-<section class="container home-section">
-<h2>从协作机制到执行内核</h2>
-<div class="pillar-grid">{feature_cards}</div>
-</section>
 <section class="container home-section split-section">
-<div><h2>在你掌控的设备上运行</h2><p>任务、会话、回执和工作区由运行时宿主管理。你可以从 Server 和 CLI 起步，也可以通过 macOS、iPhone 或 iPad 工作坊访问已配对的环境。</p>{actions([("start.html", "查看各端使用方式"), ("architecture.html", "了解系统边界")])}</div>
+<div><h2>安装和连接</h2><p>在 Linux、macOS 或 Windows 上运行 Ant³ Server。任务、会话和交付物保存在宿主设备。通过 CLI 操作，或使用正在开发的 macOS、iPhone 和 iPad 工作坊连接已配对的环境。</p>{actions([("start.html", "查看各端使用方式"), ("architecture.html", "查看内核架构")])}</div>
 <div class="faq">{questions}</div>
 </section>
 """
@@ -356,7 +361,7 @@ def build(output, base):
         (output / filename).write_text(html, encoding="utf-8")
     assets = output / "assets"
     assets.mkdir(exist_ok=True)
-    for name in ["mark.svg", "social-preview.png"]:
+    for name in ["mark.svg", "github-avatar.png", "banner.zh-CN.svg", "social-preview.png"]:
         shutil.copyfile(ROOT / "docs" / "brand" / name, assets / name)
     shutil.copyfile(ROOT / "LICENSE", output / "LICENSE")
     for name in ["style.css", "site.js"]:
