@@ -4,11 +4,13 @@
 
 <h1 align="center">Ant³</h1>
 
-<p align="center"><strong>从持续对话到多人协作交付，本地优先的 AI Agent 平台。</strong></p>
+<p align="center"><strong>插件化内核，本地优先的 AI Agent 运行时。</strong></p>
 
 [English](README.md) · [快速开始](#快速开始) · [文档](docs/README.md)
 
-**Ant³（Ant3）是用 Rust 构建的开源、本地优先 AI Agent 运行时。** 你可以在工作坊里持续和一个 Agent 对话，或确认协作提案，让多个 Agent 在共享任务板上分工、交接并汇总成果。
+[插件化内核](#架构) · [共享任务板](docs/task-board.zh-CN.md) · [MIT 许可证](LICENSE)
+
+**Ant³（Ant3）是用 Rust 构建的开源、本地优先 AI Agent 运行时。** 原生 Harness、模型后端、工具与蚁群编排均通过插件接入，协作核心可独立停用。你可以在工作坊里持续和一个 Agent 对话，或确认协作提案，让多个 Agent 在共享任务板上分工、交接并汇总成果。
 
 [下载 Ant³ Server](https://github.com/ant3labs/ant3/releases/latest) · [离线体验](#快速开始) · [参与贡献](CONTRIBUTING.md)
 
@@ -43,11 +45,11 @@ Windows 在 PowerShell 中运行 `.\ant3.exe install`，再打开新终端执行
 
 ## 架构
 
-<p align="center">
-  <img src="docs/images/architecture.zh-CN.svg" alt="Ant³ 架构。访问层接入控制面，由控制面供应对等 Agent。对等 Agent 通过共享环境交换任务、成果和痕迹，SQLite 保存协作记录。" width="400">
-</p>
+<img src="docs/images/architecture.zh-CN.svg" alt="Ant³ 插件化内核。宿主管理运行与 SQLite 持久化，Plugin Host 按次授权 Harness、模型、工具和可选的蚁群编排。" width="840">
 
-每个 Agent 有独立的会话和权限；同一宿主的获权 Agent 共享设备工作区。对等 Agent 使用同一协议，可随任务进展承担不同角色。[架构设计](docs/managed-agents.zh-CN.md)
+宿主管理会话、执行和持久状态。Plugin Host 按每次运行装配和授权能力。原生 Harness 执行单 Agent 循环，模型、工具、记忆与知识通过插件提供。蚁群编排由可停用的 Core 插件提供，关闭后仍可直接运行单 Agent。
+
+[插件机制](docs/plugins.zh-CN.md) · [现有能力](docs/capabilities.zh-CN.md) · [架构设计](docs/plugin-architecture.zh-CN.md)
 
 ## 项目状态
 

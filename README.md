@@ -4,11 +4,13 @@
 
 <h1 align="center">Ant³</h1>
 
-<p align="center"><strong>A local-first AI agent platform for working together and delegating tasks.</strong></p>
+<p align="center"><strong>A plugin-based, local-first AI agent runtime.</strong></p>
 
 [简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Documentation](docs/README.md)
 
-**Ant³ (Ant3) is an open-source, local-first AI agent runtime built in Rust.** Keep working with one agent in a persistent Workshop conversation, or approve a proposal and let multiple agents divide the work, hand off findings, and deliver a result through a shared task board.
+[Plugin architecture](#architecture) · [Shared task board](docs/task-board.zh-CN.md) · [MIT license](LICENSE)
+
+**Ant³ (Ant3) is an open-source, local-first AI agent runtime built in Rust.** The native harness, model backends, tools, and swarm orchestration run as plugins. The swarm orchestrator can be disabled independently. Keep working with one agent in a persistent Workshop conversation, or approve a proposal and let multiple agents divide the work, hand off findings, and deliver a result through a shared task board.
 
 [Download Ant³ Server](https://github.com/ant3labs/ant3/releases/latest) · [Try the offline example](#quick-start) · [Contribute](CONTRIBUTING.md)
 
@@ -43,11 +45,11 @@ The shared task board records tasks, evidence, and traces of prior work. Agents 
 
 ## Architecture
 
-<p align="center">
-  <img src="docs/images/architecture.svg" alt="Ant³ architecture. The access layer connects to the control plane, which provisions peer agents. Peers exchange tasks, results, and traces through a shared environment backed by SQLite." width="400">
-</p>
+<img src="docs/images/architecture.svg" alt="Ant³ plugin architecture. The runtime host owns execution and SQLite persistence. The Plugin Host authorizes the native harness, models, tools, and optional swarm orchestration per run." width="840">
 
-Each agent has its own session and permissions; authorized agents on the same host share a device workspace. Peers use a shared protocol and can take on different roles as work progresses. [Architecture design](docs/managed-agents.zh-CN.md)
+The runtime host manages sessions, execution, and durable state. The Plugin Host assembles and authorizes capabilities per run. The native harness implements the single-agent loop, with plugins for models, tools, memory, and knowledge. The optional Core plugin provides swarm orchestration. Single-agent runs are available with Core disabled.
+
+[Plugin system](docs/plugins.zh-CN.md) · [Implemented capabilities](docs/capabilities.zh-CN.md) · [Architecture design](docs/plugin-architecture.zh-CN.md)
 
 ## Project status
 
