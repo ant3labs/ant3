@@ -45,7 +45,7 @@ impl ContextTools {
     ) -> Self {
         Self::available(
             store,
-            board && !audit && allows(ant3_knowledge::TOOL_NAME),
+            !audit && allows(ant3_knowledge::TOOL_NAME),
             (target || (external && board))
                 && !audit
                 && allows(ant3_memory::TOOL_NAME),

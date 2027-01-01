@@ -160,5 +160,4 @@ default-features = false
 [dev-dependencies.tiny-skia]
 version = "0.11.2"
 
-[profile.test]
-opt-level = 1
+
