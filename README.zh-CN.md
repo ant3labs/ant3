@@ -4,13 +4,13 @@
 
 <h1 align="center">Ant³</h1>
 
-<p align="center"><strong>插件化内核，本地优先的 AI Agent 运行时。</strong></p>
+<p align="center"><strong>开源、本地优先的多 Agent 协作平台。</strong></p>
 
 [English](README.md) · [快速开始](#快速开始) · [文档](docs/README.md)
 
 [插件化内核](#架构) · [共享任务板](docs/task-board.zh-CN.md) · [MIT 许可证](LICENSE)
 
-**Ant³（Ant3）是用 Rust 构建的开源、本地优先 AI Agent 运行时。** 原生 Harness、模型后端、工具与蚁群编排均通过插件接入，协作核心可独立停用。你可以在工作坊里持续和一个 Agent 对话，或确认协作提案，让多个 Agent 在共享任务板上分工、交接并汇总成果。
+**Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。** Rust 内核通过插件装配原生 Harness、模型后端、工具与蚁群编排，协作核心可独立停用。你可以在工作坊里持续和一个 Agent 对话，或确认协作提案，让多个 Agent 在共享任务板上分工、交接并汇总成果。
 
 [下载 Ant³ Server](https://github.com/ant3labs/ant3/releases/latest) · [离线体验](#快速开始) · [参与贡献](CONTRIBUTING.md)
 

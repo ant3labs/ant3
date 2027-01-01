@@ -4,13 +4,13 @@
 
 <h1 align="center">Ant³</h1>
 
-<p align="center"><strong>A plugin-based, local-first AI agent runtime.</strong></p>
+<p align="center"><strong>An open-source, local-first platform for multi-agent collaboration.</strong></p>
 
 [简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Documentation](docs/README.md)
 
 [Plugin architecture](#architecture) · [Shared task board](docs/task-board.zh-CN.md) · [MIT license](LICENSE)
 
-**Ant³ (Ant3) is an open-source, local-first AI agent runtime built in Rust.** The native harness, model backends, tools, and swarm orchestration run as plugins. The swarm orchestrator can be disabled independently. Keep working with one agent in a persistent Workshop conversation, or approve a proposal and let multiple agents divide the work, hand off findings, and deliver a result through a shared task board.
+**Ant³ (Ant3) is an open-source, local-first platform for multi-agent collaboration.** Its Rust kernel loads the native harness, model backends, tools, and swarm orchestration as plugins. The swarm orchestrator can be disabled independently. Keep working with one agent in a persistent Workshop conversation, or approve a proposal and let multiple agents divide the work, hand off findings, and deliver a result through a shared task board.
 
 [Download Ant³ Server](https://github.com/ant3labs/ant3/releases/latest) · [Try the offline example](#quick-start) · [Contribute](CONTRIBUTING.md)
 
