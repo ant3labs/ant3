@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ant³（Ant3）｜开源、本地优先的多 Agent 协作平台</title>
+<meta name="description" content="Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。蚁群通过共享任务板协作，由内置 Harness 和 Rust 插件化内核驱动。">
+<meta property="og:title" content="Ant³（Ant3）｜开源、本地优先的多 Agent 协作平台">
+<meta property="og:description" content="Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。蚁群通过共享任务板协作，由内置 Harness 和 Rust 插件化内核驱动。">
+<meta property="og:type" content="website">
+<link rel="canonical" href="https://ant3labs.github.io/ant3/"><meta property="og:url" content="https://ant3labs.github.io/ant3/"><meta property="og:image" content="https://ant3labs.github.io/ant3/assets/social-preview.png"><meta name="twitter:card" content="summary_large_image"><script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Ant³", "alternateName": "Ant3", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Windows", "description": "Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。蚁群通过共享任务板协作，由内置 Harness 和 Rust 插件化内核驱动。", "license": "https://github.com/ant3labs/ant3/blob/main/LICENSE", "sameAs": ["https://github.com/ant3labs/ant3"], "downloadUrl": "https://github.com/ant3labs/ant3/releases/latest", "featureList": ["蚁群协作", "内置 Harness", "插件化平台"], "publisher": {"@type": "Organization", "name": "Ant³ Labs", "sameAs": ["https://github.com/ant3labs"]}, "url": "https://ant3labs.github.io/ant3/"}</script>
+<link rel="icon" href="assets/github-avatar.png" type="image/png">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">跳至内容</a>
+<header class="site-header"><div class="container header-inner">
+<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="40" height="40">Ant³</a>
+<nav aria-label="主导航"><a href="swarm.html">蚁群协作</a><a href="harness.html">内置 Harness</a><a href="platform.html">插件化平台</a><a href="plugins.html">插件目录</a><a href="architecture.html">内核架构</a><a href="start.html">各端使用</a></nav>
+<a class="github" href="https://github.com/ant3labs/ant3">GitHub ↗</a>
+</div></header>
+<main id="main">
+<section class="hero container">
+<div class="hero-copy">
+<h1>个体专注，<br>群体协作。</h1>
+<p class="hero-category">开源、本地优先的多 Agent 协作平台</p>
+<p class="lede">在工作坊把事情说清楚，确认提案后交给蚁群。Agent 各自认领工作、共享证据，把结果汇到一起，由你验收。</p>
+<div class="actions"><a class="button" href="start.html">开始使用</a><a class="button secondary" href="swarm.html">了解蚁群协作</a></div>
+</div>
+<figure class="hero-illustration">
+<div class="brand-crop"><img src="assets/banner.zh-CN.svg" width="1600" height="640" alt="三只蚂蚁沿信息素痕迹围绕共享任务节点协作"></div>
+</figure>
+</section>
+<section class="container home-section feature-section" aria-labelledby="features-heading">
+<h2 id="features-heading">Ant³ 怎样工作</h2>
+<ul class="feature-index"><li><a href="swarm.html"><h3>蚁群协作</h3><p>Agent 在共享任务板上认领和拆分工作，用黑板交换证据，沿着其他 Agent 留下的痕迹接力。</p><span aria-hidden="true">↗</span></a></li><li><a href="harness.html"><h3>内置 Harness</h3><p>原生执行器负责模型与工具循环。上下文、工具回执和检查点随会话保存，任务中断后可从已知状态恢复。</p><span aria-hidden="true">↗</span></a></li><li><a href="platform.html"><h3>插件化平台</h3><p>蚁群编排、模型、工具、记忆和知识由插件提供。Rust 内核装配能力，并按每次运行授权。</p><span aria-hidden="true">↗</span></a></li></ul>
+</section>
+<section class="container home-section split-section">
+<div><h2>一项任务怎样分给蚁群</h2><p>以整理发布方案为例，一个 Agent 收集资料，一个 Agent 拟定方案。它们把发现和出处写进同一块黑板，汇总结果后交给独立 Agent 按验收标准检查。</p><a class="source-link" href="swarm.html">了解蚁群协作 ↗</a></div>
+<section class="console" aria-labelledby="demo-heading" data-demo>
+<div class="console-top"><h3 id="demo-heading">共享任务板</h3><span class="demo-label">协作示意</span></div>
+<div class="console-content">
+<div class="task-card root-task"><span>根任务</span><strong>整理产品发布方案</strong></div>
+<div class="trail" aria-hidden="true"></div>
+<div class="workers">
+<div class="task-card"><img src="assets/mark.svg" width="26" height="26" alt=""><strong>资料 Agent</strong><span data-worker>待认领</span></div>
+<div class="task-card"><img src="assets/mark.svg" width="26" height="26" alt=""><strong>方案 Agent</strong><span data-worker>待认领</span></div>
+<div class="task-card"><img src="assets/mark.svg" width="26" height="26" alt=""><strong>审查 Agent</strong><span data-worker>等待结果</span></div>
+</div>
+<div class="trail reverse" aria-hidden="true"></div>
+<div class="task-card evidence"><span>根任务黑板</span><strong data-evidence aria-live="polite">等待 Agent 写入发现和交付物</strong></div>
+</div>
+<div class="demo-controls" aria-label="切换协作步骤" hidden>
+<button type="button" data-step="0" aria-pressed="true">发布</button>
+<button type="button" data-step="1" aria-pressed="false">分工</button>
+<button type="button" data-step="2" aria-pressed="false">汇总</button>
+<button type="button" data-step="3" aria-pressed="false">验收</button>
+</div>
+</section>
+</section>
+<section class="container home-section split-section">
+<div><h2>安装和连接</h2><p>在 Linux、macOS 或 Windows 上运行 Ant³ Server。任务、会话和交付物保存在宿主设备。通过 CLI 操作，或使用正在开发的 macOS、iPhone 和 iPad 工作坊连接已配对的环境。</p><div class="actions"><a class="button" href="start.html">查看各端使用方式</a><a class="button secondary" href="architecture.html">查看内核架构</a></div></div>
+<div class="faq"><details><summary>Ant³ 是什么？</summary><p>Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。蚁群通过共享任务板分工和接力，内置 Harness 负责单个 Agent 的执行，Rust 插件化内核装配工具、模型和编排能力。</p></details><details><summary>Ant³ 的蚁群怎样协作？</summary><p>Agent 认领和拆分任务，通过黑板交换带证据的发现，通过协作痕迹复用成果，并汇总交付。用户可确认协作提案和审查结果。</p></details><details><summary>本地优先意味着什么？</summary><p>任务、会话及回执保存在运行时宿主。模型推理和外部工具访问取决于配置，使用远端服务时，相应请求会发往该服务。</p></details><details><summary>从哪里开始？</summary><p>下载与系统和处理器匹配的 Ant³ Server，启动服务并配置模型，或从源码运行离线示例。官网描述开发主线，发行包所含命令以该版本的发布说明和 --help 为准。</p></details></div>
+</section>
+</main>
+<footer class="site-footer"><div class="container footer-inner">
+<div><a class="brand" href="index.html">Ant³ Labs</a><p>开源、本地优先的多 Agent 协作平台</p></div>
+<div><a href="https://github.com/ant3labs/ant3">GitHub</a> <a href="https://github.com/ant3labs/ant3/blob/main/docs/README.md">文档</a> <a href="https://github.com/ant3labs/ant3/blob/main/LICENSE">MIT 许可</a> <a href="https://github.com/ant3labs/ant3/blob/main/CONTRIBUTING.md">贡献指南</a></div>
+</div></footer>
+</body></html>

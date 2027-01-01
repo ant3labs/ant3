@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>内置 Harness — Ant³</title>
+<meta name="description" content="原生 Rust Agent Harness，包含工具循环、模型协议、会话检查点、恢复与运行诊断。">
+<meta property="og:title" content="内置 Harness — Ant³">
+<meta property="og:description" content="原生 Rust Agent Harness，包含工具循环、模型协议、会话检查点、恢复与运行诊断。">
+<meta property="og:type" content="website">
+<link rel="canonical" href="https://ant3labs.github.io/ant3/harness.html"><meta property="og:url" content="https://ant3labs.github.io/ant3/harness.html"><meta property="og:image" content="https://ant3labs.github.io/ant3/assets/social-preview.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/github-avatar.png" type="image/png">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">跳至内容</a>
+<header class="site-header"><div class="container header-inner">
+<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="40" height="40">Ant³</a>
+<nav aria-label="主导航"><a href="swarm.html">蚁群协作</a><a href="harness.html" aria-current="page">内置 Harness</a><a href="platform.html">插件化平台</a><a href="plugins.html">插件目录</a><a href="architecture.html">内核架构</a><a href="start.html">各端使用</a></nav>
+<a class="github" href="https://github.com/ant3labs/ant3">GitHub ↗</a>
+</div></header>
+<main id="main"><div class="container article"><header class="article-title"><h1>内置 Harness</h1><p class="lede">一个 Agent 怎么调用工具、记住上下文，以及在长时间执行、额度等待或中断后继续工作。</p></header>
+<div class="article-layout"><nav class="contents" aria-label="本页目录"><span>本页内容</span><a href="#section-1">一次 Run 如何执行</a><a href="#section-2">长期会话与恢复</a></nav>
+<div class="article-body"><section class="chapter" id="section-1"><h2>一次 Run 如何执行</h2><p class="section-summary">原生 Harness 自带完整的模型、工具、会话与回执循环，也可作为 Rust 库嵌入。</p><dl class="feature-list"><div><dt>模型驱动循环</dt><dd>模型读取会话及授权能力，工具适配器执行结构化调用，回执进入下一轮，最终形成可审查结果。</dd></div><div><dt>三类模型协议</dt><dd>适配 Chat Completions、Responses 和 Anthropic 工具循环与流式输出。实际兼容性取决于模型服务配置。</dd></div><div><dt>流式运行动态</dt><dd>模型正文可流式显示，等待中的模型与长工具上报进度。动作结束后留下权威回执。</dd></div><div><dt>渐进工具加载</dt><dd>每个 Run 先获得一组基础工具，再通过 tool_load 获取获授权工具的 schema；加载本身不会执行工具。</dd></div><div><dt>渐进技能加载</dt><dd>skill_load 读取工作流和按需引用资料，并加载技能声明且已授权的工具。资源读取消耗有上限。</dd></div><div><dt>受控并行</dt><dd>显式声明并行安全的相邻只读调用可小批并发，写入和加载能力构成顺序边界。</dd></div><div><dt>策略与拦截</dt><dd>Policy 可在契约内改写或拒绝请求，保留原始调用及实际派发。观察器接收按序事件。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/runtime.md">阅读技术文档 ↗</a></section><section class="chapter" id="section-2"><h2>长期会话与恢复</h2><p class="section-summary">检查点、租约与回执使历史可重放，任务可在安全边界继续。</p><dl class="feature-list"><div><dt>上下文预算</dt><dd>结合模型窗口、输出预留和保留轮次计算预算。语义压缩影响后续上下文，原始事件仍可追溯。</dd></div><div><dt>增量检查点</dt><dd>追加密封事件而非重写整个会话。按修订原子提交消息、模型请求、工具派发和回执。</dd></div><div><dt>回放与派生</dt><dd>回放事件不会执行工具；可从已结算的会话边界派生新会话。</dd></div><div><dt>租约与幂等投递</dt><dd>同一会话互斥执行。相同投递 ID 复用已知回执，避免把重试当作新操作。</dd></div><div><dt>有副作用的操作</dt><dd>保留已知回执，将没有确定结果的操作标为未知，恢复时不自动重复执行。</dd></div><div><dt>等待与续跑</dt><dd>定时等待和模型容量等待可保存检查点并释放 Worker 槽，随后继续同一 Run。</dd></div><div><dt>取消与超时</dt><dd>取消信号传给模型与工具；处理已开始的操作并保留已观察到的输出，再提交终态。</dd></div><div><dt>模型限流恢复</dt><dd>按服务组排队，响应限流时降低准入并依退避恢复。容量等待可以持久挂起。</dd></div><div><dt>配置与诊断</dt><dd>记录 Run 配置快照、漂移、排队时间、模型尝试和工具事件。可按 Run 查询开发追踪。</dd></div><div><dt>预算和停滞</dt><dd>单 Run、根任务和设备级模型预算覆盖不同范围。停滞看门狗和诊断暴露卡住的工作。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/runtime-guide.zh-CN.md">阅读技术文档 ↗</a></section></div></div></div></main>
+<footer class="site-footer"><div class="container footer-inner">
+<div><a class="brand" href="index.html">Ant³ Labs</a><p>开源、本地优先的多 Agent 协作平台</p></div>
+<div><a href="https://github.com/ant3labs/ant3">GitHub</a> <a href="https://github.com/ant3labs/ant3/blob/main/docs/README.md">文档</a> <a href="https://github.com/ant3labs/ant3/blob/main/LICENSE">MIT 许可</a> <a href="https://github.com/ant3labs/ant3/blob/main/CONTRIBUTING.md">贡献指南</a></div>
+</div></footer>
+</body></html>

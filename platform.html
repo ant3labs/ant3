@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>插件化平台 — Ant³</title>
+<meta name="description" content="了解 Ant³ 的 Plugin API、Plugin Host、通用 Contribution 和本地优先架构。">
+<meta property="og:title" content="插件化平台 — Ant³">
+<meta property="og:description" content="了解 Ant³ 的 Plugin API、Plugin Host、通用 Contribution 和本地优先架构。">
+<meta property="og:type" content="website">
+<link rel="canonical" href="https://ant3labs.github.io/ant3/platform.html"><meta property="og:url" content="https://ant3labs.github.io/ant3/platform.html"><meta property="og:image" content="https://ant3labs.github.io/ant3/assets/social-preview.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/github-avatar.png" type="image/png">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">跳至内容</a>
+<header class="site-header"><div class="container header-inner">
+<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="40" height="40">Ant³</a>
+<nav aria-label="主导航"><a href="swarm.html">蚁群协作</a><a href="harness.html">内置 Harness</a><a href="platform.html" aria-current="page">插件化平台</a><a href="plugins.html">插件目录</a><a href="architecture.html">内核架构</a><a href="start.html">各端使用</a></nav>
+<a class="github" href="https://github.com/ant3labs/ant3">GitHub ↗</a>
+</div></header>
+<main id="main"><div class="container article"><header class="article-title"><h1>插件化平台</h1><p class="lede">模型、工具、自动化、记忆和蚁群编排通过插件提供，宿主负责运行、授权和持久状态。</p></header>
+<div class="article-layout"><nav class="contents" aria-label="本页目录"><span>本页内容</span><a href="#section-1">Rust 插件化平台</a><a href="#section-2">本地优先与跨设备</a></nav>
+<div class="article-body"><section class="chapter" id="section-1"><h2>Rust 插件化平台</h2><p class="section-summary">宿主负责运行、权限和持久化，插件提供蚁群策略、执行能力和面向用户的扩展。</p><dl class="feature-list"><div><dt>Plugin API</dt><dd>Manifest 描述版本、能力、配置与权限，类型化契约覆盖 Harness、模型、编排器、工具、传输和宿主端口。</dd></div><div><dt>Plugin Host</dt><dd>统一注册、冲突校验、按 Run 授权、调用与生命周期。停用会撤回相关能力并清理后台任务，保留持久状态。</dd></div><div><dt>Contribution</dt><dd>工具、配置、Action、Job 和领域事件由通用运行时消费。作业支持间隔、日历、文件、事件和 daemon 启动触发。</dd></div><div><dt>插件设置</dt><dd>字段 schema、默认值和校验从 Manifest 进入设置 API。现行通用设置支持设备级作用域。</dd></div><div><dt>Storage Domain</dt><dd>插件声明记录字段、索引与 schema 版本；Storage 管理建表、迁移、命名空间、CRUD、配额、事务与批准视图。</dd></div><div><dt>编排策略</dt><dd>Core 通过类型化运行接口参与设备和 Preset 选择、执行申请与回执结算，协作工具同样按 Run 授权。</dd></div><div><dt>MCP 双向接入</dt><dd>可发现外部 Streamable HTTP 或 stdio 服务的工具，并通过 Plugin Host 授权；内置的 Bridge 对会话提供已授权的只读能力。</dd></div><div><dt>ACP 状态</dt><dd>外部 ACP Harness 已有 stdio 适配和活动投影，当前处于开发状态，产品入口强制停用。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/plugins.zh-CN.md">阅读技术文档 ↗</a></section><section class="chapter" id="section-2"><h2>本地优先与跨设备</h2><p class="section-summary">宿主设备持有运行与数据，终端可通过配对访问同一个工作坊。</p><dl class="feature-list"><div><dt>SQLite 持久化</dt><dd>会话、任务、回执、设备授权和插件状态由宿主维护。工作区文件和数据库按备份边界一起管理。</dd></div><div><dt>模型与外部工具</dt><dd>配置的模型服务和外部工具按各自用途收到请求。授权工具按宿主用户权限和 Run 作用域运行，平台面向可信环境。</dd></div><div><dt>设备配对</dt><dd>共享 Gateway 管理配对、凭据和撤销，按环境候选地址重连。可按配置使用局域网、Tailnet、HTTPS 或 SSH。</dd></div><div><dt>远程 Worker</dt><dd>获授权客户端可执行符合可移植条件的纯文本叶子任务，结果回源工作坊。依赖本机附件或工具的任务留在本机。</dd></div><div><dt>备份和恢复</dt><dd>CLI 提供在线一致备份与停机恢复。备份含运行数据库和关联文件快照，恢复保留可确认的历史。</dd></div><div><dt>观测与运营</dt><dd>CLI 或 HTTP 按任务、Run、宿主、能量和插件查看状态；活动流支持游标和历史补读，遥测由观察插件管理。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/remote-access.zh-CN.md">阅读技术文档 ↗</a></section></div></div></div></main>
+<footer class="site-footer"><div class="container footer-inner">
+<div><a class="brand" href="index.html">Ant³ Labs</a><p>开源、本地优先的多 Agent 协作平台</p></div>
+<div><a href="https://github.com/ant3labs/ant3">GitHub</a> <a href="https://github.com/ant3labs/ant3/blob/main/docs/README.md">文档</a> <a href="https://github.com/ant3labs/ant3/blob/main/LICENSE">MIT 许可</a> <a href="https://github.com/ant3labs/ant3/blob/main/CONTRIBUTING.md">贡献指南</a></div>
+</div></footer>
+</body></html>

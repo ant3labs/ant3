@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>各端使用 — Ant³</title>
+<meta name="description" content="Ant³ Server、CLI、macOS、iOS、iPadOS、HTTP、MCP 和 Rust 嵌入的使用方式。">
+<meta property="og:title" content="各端使用 — Ant³">
+<meta property="og:description" content="Ant³ Server、CLI、macOS、iOS、iPadOS、HTTP、MCP 和 Rust 嵌入的使用方式。">
+<meta property="og:type" content="website">
+<link rel="canonical" href="https://ant3labs.github.io/ant3/start.html"><meta property="og:url" content="https://ant3labs.github.io/ant3/start.html"><meta property="og:image" content="https://ant3labs.github.io/ant3/assets/social-preview.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/github-avatar.png" type="image/png">
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">跳至内容</a>
+<header class="site-header"><div class="container header-inner">
+<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="40" height="40">Ant³</a>
+<nav aria-label="主导航"><a href="swarm.html">蚁群协作</a><a href="harness.html">内置 Harness</a><a href="platform.html">插件化平台</a><a href="plugins.html">插件目录</a><a href="architecture.html">内核架构</a><a href="start.html" aria-current="page">各端使用</a></nav>
+<a class="github" href="https://github.com/ant3labs/ant3">GitHub ↗</a>
+</div></header>
+<main id="main"><div class="container article"><header class="article-title"><h1>各端使用</h1><p class="lede">从宿主部署到移动配对，选择适合你的使用方式。这里以开发主线为准。</p></header>
+<div class="article-layout"><nav class="contents" aria-label="本页目录"><span>本页内容</span><a href="#section-1">Server 与 CLI</a><a href="#section-2">macOS 原生工作坊</a><a href="#section-3">iPhone 与 iPad</a><a href="#section-4">HTTP、MCP 和 Rust 集成</a></nav>
+<div class="article-body"><div class="install"><div class="actions"><a class="button" href="https://github.com/ant3labs/ant3/releases/latest">下载最新版 Server ↗</a><a class="button secondary" href="https://github.com/ant3labs/ant3/blob/main/docs/getting-started.zh-CN.md">阅读完整入门指南 ↗</a></div><details><summary>Linux / macOS · 安装与启动</summary>
+<pre><code>./ant3 install
+~/.local/bin/ant3 up</code></pre></details>
+<details><summary>Windows · PowerShell</summary>
+<pre><code>.\ant3.exe install
+&amp; "$HOME\.local\bin\ant3.exe" up</code></pre></details>
+<details><summary>从源码离线体验内置 Harness</summary>
+<pre><code>cargo run --locked --example quickstart</code></pre></details>
+<details><summary>主线 CLI · 从对话到确认协作</summary>
+<pre><code>ant3 chat send "请拟定发布计划" --key release-plan-1
+ant3 chat history
+ant3 runs show RUN_ID
+ant3 chat confirm RUN_ID --file PLAN.md
+ant3 board list</code></pre>
+<p>将 RUN_ID 替换为实际的工作坊轮次 Run，并先把要确认的协作提案保存为 PLAN.md。用各子命令的 --help 查看参数。</p></details>
+</div><section class="chapter" id="section-1"><h2>Server 与 CLI</h2><p class="section-summary">Linux、macOS、Windows 支持独立 Server 与 CLI。选择与处理器匹配的资产，核对 SHA-256。</p><dl class="feature-list"><div><dt>安装并启动</dt><dd>在 macOS 或 Linux 运行 ./ant3 install，再运行 ~/.local/bin/ant3 up。Windows 在 PowerShell 运行 .\ant3.exe install，在新终端运行 ant3 up。</dd></div><div><dt>配置模型</dt><dd>为内置 Harness 配置模型服务和模型，再提交真实任务。源码可用 cargo run --locked --example quickstart 离线体验执行循环。</dd></div><div><dt>工作坊和蚂蚁名册</dt><dd>主线的 ant3 chat 支持消息、历史、附件和协作提案确认。ant3 ants 管理名册，ant3 runs 可直接发起和跟进 Run。</dd></div><div><dt>任务与协作</dt><dd>使用 ant3 board 查看和处置任务。主线提供定向输入、追问、回复与审批。对可重试的写操作沿用相同请求键。</dd></div><div><dt>系统差异</dt><dd>独立 Server 是包含内置 Harness、SQLite 与浏览器运行时的单一可执行文件；原生 Mac 桌面控制由桌面构建提供。Windows 原生包当前为预览。</dd></div><div><dt>运维和自动化</dt><dd>使用 ant3 debug 查看诊断，ant3 backup 管理备份。主线提供 ant3 share、ant3 plugins 和 ant3 mcp connections 管理入口；按 --help 确认可用命令，JSON 输出供脚本使用。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/server-install.md">阅读技术文档 ↗</a></section><section class="chapter" id="section-2"><h2>macOS 原生工作坊</h2><p class="section-summary">SwiftUI 客户端内置本机运行时，可连接其他已配对设备。客户端处于开发中。</p><dl class="feature-list"><div><dt>工作坊</dt><dd>在输入区持续对话，发送附件并审阅对话内的协作提案。确认后进入独立任务跟进，工作坊本身继续保留。</dd></div><div><dt>任务和交付物</dt><dd>在任务详情查看执行时间线、分工和产物，根据结果验收或退回；成果库集中查看已完成工作和已发布文件。</dd></div><div><dt>内核与插件设置</dt><dd>按设备配置模型服务、Preset、插件、MCP、个人记忆、蚁群知识和定时任务。插件状态与运行时配置由宿主管理。</dd></div><div><dt>本机与共享环境</dt><dd>Mac App 启动并连接随包提供的 ant3-kernel，支持与其他设备配对和切换环境。运行时保留业务状态，客户端独立保存界面偏好。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/chat.zh-CN.md">阅读技术文档 ↗</a></section><section class="chapter" id="section-3"><h2>iPhone 与 iPad</h2><p class="section-summary">iOS / iPadOS 客户端连接 Mac 或 Server 上的运行时，继续同一个工作坊。客户端处于开发中。</p><dl class="feature-list"><div><dt>连接环境</dt><dd>从头像进入「我 → 添加环境」，扫描宿主配对码或粘贴配对链接。可添加、重命名和切换多个环境。</dd></div><div><dt>随时跟进</dt><dd>持续对话、查看协作提案、任务时间线、分工、产物和待验收列表，手机切到后台后宿主继续执行。</dd></div><div><dt>移动能力</dt><dd>提供离线环境缓存、待发送队列与失败重试。已授权环境可检查任务更新并通知，后台刷新时机由系统调度。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/remote-access.zh-CN.md">阅读技术文档 ↗</a></section><section class="chapter" id="section-4"><h2>HTTP、MCP 和 Rust 集成</h2><p class="section-summary">按集成深度选择稳定的入口与作用域。</p><dl class="feature-list"><div><dt>HTTP API</dt><dd>运行器、客户端和 CLI 复用服务端业务状态。按设备授权访问任务、会话、执行、插件和产物，活动可按 SSE 游标续读。</dd></div><div><dt>MCP 客户端与服务端</dt><dd>接入外部工具可管理 MCP 连接；其他应用可经 ant3 mcp serve 访问当前导出的已授权只读工具。</dd></div><div><dt>Rust 嵌入</dt><dd>从 ant3-harness 的离线示例开始，注册 Model、Tool、Source、Policy 或 Observer，按需提供自有 SessionStore 与执行入口。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/workspace.zh-CN.md">阅读技术文档 ↗</a></section></div></div></div></main>
+<footer class="site-footer"><div class="container footer-inner">
+<div><a class="brand" href="index.html">Ant³ Labs</a><p>开源、本地优先的多 Agent 协作平台</p></div>
+<div><a href="https://github.com/ant3labs/ant3">GitHub</a> <a href="https://github.com/ant3labs/ant3/blob/main/docs/README.md">文档</a> <a href="https://github.com/ant3labs/ant3/blob/main/LICENSE">MIT 许可</a> <a href="https://github.com/ant3labs/ant3/blob/main/CONTRIBUTING.md">贡献指南</a></div>
+</div></footer>
+</body></html>
