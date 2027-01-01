@@ -4,35 +4,13 @@
 
 <h1 align="center">Ant³</h1>
 
-<p align="center"><strong>Swarm intelligence for AI agents, built in Rust.</strong></p>
+<p align="center"><strong>A local-first AI agent platform for working together and delegating tasks.</strong></p>
 
-<p align="center">
-  <a href="https://github.com/ant3labs/ant3/actions/workflows/check.yml"><img src="https://github.com/ant3labs/ant3/actions/workflows/check.yml/badge.svg" alt="CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/rust-1.99%2B-orange.svg" alt="Rust 1.99+">
-  <img src="https://img.shields.io/badge/status-pre--1.0-yellow.svg" alt="Status: pre-1.0">
-  <a href="README.zh-CN.md"><img src="https://img.shields.io/badge/lang-简体中文-red.svg" alt="简体中文"></a>
-</p>
+[简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Documentation](docs/README.md)
 
-Ant³ is a local-first platform for peer AI agents. Agents claim, split, and combine work on a shared task board. They coordinate through stigmergy, leaving persistent traces that peers can use to build on their results. Humans set the acceptance criteria and retain final review authority.
+**Ant³ (Ant3) is an open-source, local-first AI agent runtime built in Rust.** Keep working with one agent in a persistent Workshop conversation, or approve a proposal and let multiple agents divide the work, hand off findings, and deliver a result through a shared task board.
 
-**The macOS and iOS apps are in development.**
-
-## Swarm mechanisms
-
-| Mechanism | What it does |
-| --- | --- |
-| **Pheromone trace field** | Results carry a concentration that reinforces on completion, acceptance, and peer reuse, and **evaporates with a 30-minute half-life**. Strong trails attract work; stale ones fade. |
-| **Root blackboard + conflict adjudication** | Peers publish findings with CAS revisions and evidence support; conflicting claims are adjudicated by evidence strength, not arrival order. |
-| **Response-threshold division of labor** | Each Preset's threshold adapts with experience and energy efficiency. Cheap specialists respond to faint trails; expensive presets need stronger payoff evidence. |
-| **Self-selection (optional)** | `ANT3_SELF_SELECT=1`: the central classifier stands down; a wandering pool reproduces from verified experience and idle peers claim work by their own thresholds, racing atomically. |
-| **Crowding avoidance \& recruitment** | Stimulus is diluted by workers already on a branch; successful runs amplify the paths they used, recruiting peers. |
-| **Local perception** | Agents see their neighborhood and above-threshold trails by default — global order grows from local rules. |
-| **Negative feedback \& robustness** | Failure penalizes paths; bounded retries let a fresh peer take over lost work; rework chains cool down and stop at a bound instead of oscillating. |
-| **Budget-as-energy** | Dispatch reserves energy; settlement bills real usage; acceptance refunds it. Starved roots stop being offered and their pending work is culled. |
-| **Independent verification** | A fresh reviewer instance audits the frozen result against acceptance criteria; passed auto-accepts with reviewer attribution, failed reworks with feedback, unknown falls back to humans. |
-
-The task board meters runs, energy, and reused results for both a single agent and a swarm. [Trace field](docs/traces.zh-CN.md) · [Energy](docs/energy.zh-CN.md) · [Self-selection](docs/selfselect.zh-CN.md)
+[Download Ant³ Server](https://github.com/ant3labs/ant3/releases/latest) · [Try the offline example](#quick-start) · [Contribute](CONTRIBUTING.md)
 
 ## Quick start
 
@@ -49,6 +27,20 @@ Configure a model for the built-in Harness before publishing tasks. The [externa
 
 Run `cargo run --locked --example quickstart` to try the standalone `ant3` runtime without a daemon or model credentials. [Offline example](plugins/harnesses/ant3-harness/examples/quickstart.rs) · [Runtime contracts](docs/runtime.md)
 
+## How does collaboration work in the Workshop?
+
+1. **Work with an agent.** Refine a request, share files, and ask follow-up questions in the same conversation.
+2. **Approve a proposal.** When work calls for multiple agents, the agent can propose an editable collaboration task in the conversation. Once you approve it, the task runs independently and you can keep chatting.
+3. **Follow and review the work.** Agents claim and split work on a shared task board and publish progress, evidence, and deliverables. Results can be reviewed against acceptance criteria, sent back for revisions, or handed to you for a decision.
+
+[Workshop](docs/chat.zh-CN.md) · [Shared task board](docs/task-board.zh-CN.md) · [Runtime diagnostics](docs/runtime-guide.zh-CN.md)
+
+## How do agents build on each other's work?
+
+The shared task board records tasks, evidence, and traces of prior work. Agents can use those traces to pick up work or reuse a result. This indirect coordination through a shared environment is called **stigmergy**. Traces strengthen with completion, acceptance, and reuse, and decay over time. Agent self-selection is optional and off by default.
+
+[Collaboration traces](docs/traces.zh-CN.md) · [Agent self-selection](docs/selfselect.zh-CN.md) · [Usage and budgets](docs/energy.zh-CN.md)
+
 ## Architecture
 
 <p align="center">
@@ -59,6 +51,6 @@ Each agent has its own session and permissions; authorized agents on the same ho
 
 ## Project status
 
-Ant³ is a pre-1.0 platform for trusted environments. [Documentation](docs/README.md) · [Capabilities and limits](docs/capabilities.zh-CN.md) · [Roadmap](docs/roadmap.zh-CN.md)
+Ant³ is a pre-1.0 platform for trusted environments. Public releases package the Server and CLI. The macOS and iOS clients are in development. The runtime stores Workshop and task state in SQLite on the host and sends model requests to the configured provider. [Documentation](docs/README.md) · [Capabilities and limits](docs/capabilities.zh-CN.md) · [Roadmap](docs/roadmap.zh-CN.md)
 
 [Contributing](CONTRIBUTING.md) · [Security reporting](SECURITY.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [MIT license](LICENSE) · [Brand and attribution](docs/brand/README.md)
