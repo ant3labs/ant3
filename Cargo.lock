@@ -565,6 +565,7 @@ version = "0.1.0"
 dependencies = [
  "ant3-plugin-api",
  "async-trait",
+ "base64 0.23.1",
  "libc",
  "serde_json",
  "tokio",
