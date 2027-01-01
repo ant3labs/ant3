@@ -321,7 +321,7 @@ def home(plugin_count, domain_counts):
         ("Server 与 CLI", "v0.2.0 已发布", "ready", "Linux / macOS / Windows（x86_64 & ARM64）单文件发行，内置 Harness、SQLite 与浏览器能力。"),
         ("HTTP API 与 MCP", "已就绪", "ready", "Bearer 认证 REST + SSE 游标事件流；支持连接外部 MCP Server 及 ant3 mcp serve 只读桥接。"),
         ("Rust 嵌入式 SDK", "已就绪", "ready", "直接引入 ant3-harness，自定义 Model、Tool、Policy 与 Observer，或离线运行 quickstart 示例。"),
-        ("macOS / iOS / iPadOS", "开发中", "dev", "SwiftUI 原生工作坊与移动端配对跟进持续推进，共享同一运行时 API 与配对网关。"),
+        ("macOS / iOS / iPadOS", "开发中", "dev", "原生桌面与移动客户端（独立闭源产品），支持本地启动或扫码配对接入，与开源内核共享同一工作坊与任务板。"),
     ]
     matrix_html = "".join(
         f"""<div class="matrix-row">
@@ -659,9 +659,9 @@ def architecture(paths):
         )
 
     client_modules = [
-        ("macOS 客户端", "SwiftUI 原生工作坊，内嵌 ant3-kernel。涵盖连接状态、会话提案、任务详情与时间线、成果库、设备配对及内核设置；UI 偏好与环境清单独立保存在 desktop.db。"),
-        ("iOS / iPadOS 客户端", "移动工作坊、任务列表与验收、附件与 Markdown 预览、系统分享入口、通知、扫码配对与离线队列。按环境 ID 隔离缓存在 ios.db，设备凭据存入系统钥匙串。"),
-        ("共享网关与服务契约", "所有端共用同一套任务、消息、执行与产物 HTTP API。内置 Gateway 管理设备授权、候选路由发现与断线重连，真实执行仍留在宿主设备。"),
+        ("macOS 客户端（闭源 · 开发中）", "面向桌面端的原生工作坊应用，开箱支持本地环境管理与多设备切换，通过开源运行时标准接口交互工作坊对话、任务时间线与成果交付。"),
+        ("iOS / iPadOS 客户端（闭源 · 开发中）", "面向移动端的伴侣应用，配对连接 Mac 或服务器宿主后即可续聊工作坊、预览产物与完成验收，切入后台后任务仍由宿主持续运行。"),
+        ("开源运行时与共享网关", "开源平台通过统一 HTTP API、SSE 事件流与内置 Gateway 为 CLI、MCP 及各端客户端提供设备配对、授权与路由重连，执行与数据始终留在宿主设备。"),
     ]
     clients = "".join(
         f'<div class="client-card"><h3>{escape(name)}</h3><p>{escape(about)}</p></div>'
@@ -687,12 +687,12 @@ def architecture(paths):
         ("runtime", "请求流转", diagram),
         ("host", f"宿主 Crate（{len(HOSTS)}）", f'<section class="chapter" id="host"><h2>宿主 Crate（{len(HOSTS)}）</h2><p class="section-summary">展开每个 Crate 查看职责边界与仓库内对应的 Rust / SQL 源码。</p>{"".join(host_entries)}</section>'),
         ("modules", f"插件内部模块（{len(plugin_entries)}）", f'<section class="chapter" id="modules"><h2>插件内部模块（{len(plugin_entries)}）</h2><p class="section-summary">列出仓库内所有插件包的源码目录结构，点击文件名可直达 GitHub 对应源文件。</p>{"".join(plugin_entries)}</section>'),
-        ("apps", "客户端模块", f'<section class="chapter" id="apps"><h2>客户端与共享网关</h2><div class="client-grid">{clients}</div></section>'),
+        ("apps", "多端接入", f'<section class="chapter" id="apps"><h2>多端接入与共享网关</h2><div class="client-grid">{clients}</div></section>'),
         ("status", "主线实现状态", f'<section class="chapter" id="status"><h2>主线能力实现索引</h2><p class="section-summary">数据同步自 <code>docs/implementation-status.json</code>（与 <code>ant3 debug capabilities</code> 同源）。</p>{status_cards}{link(doc("capabilities.zh-CN.md"), "查看完整能力矩阵与源码索引 ↗", "source-link")}</section>'),
     ]
     return article(
         "内核架构",
-        "从请求接入到 SQLite 落盘，逐层拆解宿主 Crate、插件边界、客户端隔离与各模块实现状态。",
+        "从请求接入到 SQLite 落盘，逐层拆解宿主 Crate、插件边界、多端接入方式与各模块实现状态。",
         [link(f"#{slug}", title) for slug, title, _ in sections],
         "".join(body for _, _, body in sections),
     )
@@ -788,7 +788,7 @@ def build(output, base):
             ),
         ),
         ("plugins", NAV["plugins"], f"Ant³ 主线内置的 {len(records)} 个插件、工具、技能与宿主装配连接器完整目录。", plugin_page(paths)),
-        ("architecture", NAV["architecture"], "Ant³ 请求链路、8 个宿主 Crate、28 个插件内部模块、客户端隔离与实现状态。", architecture(paths)),
+        ("architecture", NAV["architecture"], "Ant³ 请求链路、8 个宿主 Crate、28 个插件内部模块、多端接入与实现状态。", architecture(paths)),
         (
             "start",
             NAV["start"],
