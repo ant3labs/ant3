@@ -89,8 +89,11 @@ impl Provider {
         let mut result = Vec::new();
         for model in models {
             // OpenCode's catalog also contains embeddings and decision models.
+            // Anthropic and some OpenAI-compatible gateways set `"type": "model"`.
             // Model services here only serve chat protocols.
-            if model["type"].as_str().is_some_and(|kind| kind != "chat")
+            if model["type"]
+                .as_str()
+                .is_some_and(|kind| !matches!(kind, "chat" | "model"))
                 || (!opencode_gateway
                     && model["id"].as_str().is_some_and(non_chat_id))
             {
@@ -110,6 +113,7 @@ impl Provider {
                 id: id.to_owned(),
                 name: model["name"]
                     .as_str()
+                    .or_else(|| model["display_name"].as_str())
                     .filter(|name| !name.is_empty())
                     .map(str::to_owned),
                 free,
@@ -218,5 +222,54 @@ impl Provider {
             return Err(fault(502, "invalid_model_response"));
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn catalog_entries_accepts_model_type_and_display_name() {
+        let provider = Provider::new(
+            Protocol::OpenaiCompatible,
+            "gpt-5.4".into(),
+            "https://neo-ai.wansu.tech/v1".into(),
+            String::new(),
+        )
+        .expect("provider");
+
+        let entries = provider.catalog_entries(vec![
+            json!({
+                "id": "gpt-5.4",
+                "object": "model",
+                "type": "model",
+                "display_name": "GPT-5.4"
+            }),
+            json!({
+                "id": "chat-model",
+                "type": "chat",
+                "name": "Chat Model"
+            }),
+            json!({
+                "id": "embed-model",
+                "type": "embedding"
+            }),
+            json!({
+                "id": "decision-model",
+                "type": "decision"
+            }),
+            json!({
+                "id": "text-embedding-3-large",
+                "type": "model"
+            }),
+        ]);
+
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].id, "gpt-5.4");
+        assert_eq!(entries[0].name.as_deref(), Some("GPT-5.4"));
+        assert_eq!(entries[1].id, "chat-model");
+        assert_eq!(entries[1].name.as_deref(), Some("Chat Model"));
     }
 }
