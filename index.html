@@ -4,68 +4,283 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ant³（Ant3）｜开源、本地优先的多 Agent 协作平台</title>
-<meta name="description" content="Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。蚁群通过共享任务板协作，由内置 Harness 和 Rust 插件化内核驱动。">
+<meta name="description" content="Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。以共享任务板、黑板与信息素机制组织蚁群协作，以内置 Rust Harness 驱动专注执行，并通过插件化内核统一装配模型、工具、记忆与知识。">
 <meta property="og:title" content="Ant³（Ant3）｜开源、本地优先的多 Agent 协作平台">
-<meta property="og:description" content="Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。蚁群通过共享任务板协作，由内置 Harness 和 Rust 插件化内核驱动。">
+<meta property="og:description" content="Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。以共享任务板、黑板与信息素机制组织蚁群协作，以内置 Rust Harness 驱动专注执行，并通过插件化内核统一装配模型、工具、记忆与知识。">
 <meta property="og:type" content="website">
-<link rel="canonical" href="https://ant3labs.github.io/ant3/"><meta property="og:url" content="https://ant3labs.github.io/ant3/"><meta property="og:image" content="https://ant3labs.github.io/ant3/assets/social-preview.png"><meta name="twitter:card" content="summary_large_image"><script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Ant³", "alternateName": "Ant3", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Windows", "description": "Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。蚁群通过共享任务板协作，由内置 Harness 和 Rust 插件化内核驱动。", "license": "https://github.com/ant3labs/ant3/blob/main/LICENSE", "sameAs": ["https://github.com/ant3labs/ant3"], "downloadUrl": "https://github.com/ant3labs/ant3/releases/latest", "featureList": ["蚁群协作", "内置 Harness", "插件化平台"], "publisher": {"@type": "Organization", "name": "Ant³ Labs", "sameAs": ["https://github.com/ant3labs"]}, "url": "https://ant3labs.github.io/ant3/"}</script>
+<link rel="canonical" href="https://ant3labs.github.io/ant3/"><meta property="og:url" content="https://ant3labs.github.io/ant3/"><meta property="og:image" content="https://ant3labs.github.io/ant3/assets/social-preview.png"><meta name="twitter:card" content="summary_large_image"><script type="application/ld+json">{"@context": "https://schema.org", "@type": "SoftwareApplication", "name": "Ant³", "alternateName": "Ant3", "applicationCategory": "DeveloperApplication", "operatingSystem": "Linux, macOS, Windows", "softwareVersion": "v0.2.0", "description": "Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。以共享任务板、黑板与信息素机制组织蚁群协作，以内置 Rust Harness 驱动专注执行，并通过插件化内核统一装配模型、工具、记忆与知识。", "license": "https://github.com/ant3labs/ant3/blob/main/LICENSE", "sameAs": ["https://github.com/ant3labs/ant3"], "downloadUrl": "https://github.com/ant3labs/ant3/releases/latest", "featureList": ["Swarm Collaboration & Shared Task Board", "Stigmergy Pheromone Traces & Root Blackboard", "Built-in Rust Agent Harness", "Pluginized Kernel with Storage Domains & MCP Bridge"], "publisher": {"@type": "Organization", "name": "Ant³ Labs", "sameAs": ["https://github.com/ant3labs"]}, "url": "https://ant3labs.github.io/ant3/"}</script>
 <link rel="icon" href="assets/github-avatar.png" type="image/png">
 <link rel="stylesheet" href="style.css">
 <script src="site.js" defer></script>
 </head>
 <body>
-<a class="skip" href="#main">跳至内容</a>
+<a class="skip" href="#main">跳至正文</a>
 <header class="site-header"><div class="container header-inner">
-<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="40" height="40">Ant³</a>
+<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="36" height="36"><span>Ant<sup class="brand-sup">3</sup></span></a>
 <nav aria-label="主导航"><a href="swarm.html">蚁群协作</a><a href="harness.html">内置 Harness</a><a href="platform.html">插件化平台</a><a href="plugins.html">插件目录</a><a href="architecture.html">内核架构</a><a href="start.html">各端使用</a></nav>
+<div class="header-actions">
+<a class="release-pill" href="https://github.com/ant3labs/ant3/releases/latest">v0.2.0</a>
 <a class="github" href="https://github.com/ant3labs/ant3">GitHub ↗</a>
+</div>
 </div></header>
 <main id="main">
 <section class="hero container">
 <div class="hero-copy">
+<p class="eyebrow"><span class="eyebrow-bar" aria-hidden="true"></span>开源 · 本地优先 · 多 Agent 协作平台</p>
 <h1>个体专注，<br>群体协作。</h1>
-<p class="hero-category">开源、本地优先的多 Agent 协作平台</p>
-<p class="lede">在工作坊把事情说清楚，确认提案后交给蚁群。Agent 各自认领工作、共享证据，把结果汇到一起，由你验收。</p>
-<div class="actions"><a class="button" href="start.html">开始使用</a><a class="button secondary" href="swarm.html">了解蚁群协作</a></div>
+<p class="lede">在工作坊里与一个 Agent 持续对话；需要群体协作时确认提案，让蚁群在共享任务板上认领、交换证据并收敛交付。原生 Rust Harness 驱动每次执行，能力由插件化内核按需装配。</p>
+<div class="hero-pillars" aria-label="三大核心特性">
+<a href="swarm.html">蚁群协作</a>
+<a href="harness.html">内置 Harness</a>
+<a href="platform.html">插件化平台</a>
+</div>
+<div class="actions"><a class="button" href="start.html">安装与各端使用</a><a class="button secondary" href="plugins.html">浏览 28 个内置插件</a></div>
+<p class="hero-note">Server v0.2.0 已发布（Linux / macOS / Windows），原生桌面与移动客户端持续开发中。</p>
 </div>
 <figure class="hero-illustration">
-<div class="brand-crop"><img src="assets/banner.zh-CN.svg" width="1600" height="640" alt="三只蚂蚁沿信息素痕迹围绕共享任务节点协作"></div>
+<svg class="brand-swarm-svg" viewBox="0 0 760 560" width="760" height="560" role="img" aria-labelledby="hero-svg-title hero-svg-desc">
+<title id="hero-svg-title">Ant³ 蚁群协作图示</title>
+<desc id="hero-svg-desc">三只蚂蚁沿信息素轨迹围绕共享任务节点协作：01 认领，02 贡献，03 接力。</desc>
+<defs>
+  <pattern id="hero-dots" width="24" height="24" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#D5CFC2"/></pattern>
+  <g id="hero-ant">
+    <g fill="none" stroke="#22251F" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M105 66 88 42H70m81 24 17-24h18M108 114 76 96 48 108m58 28H70l-22 26m60-6-24 28-28 8m92-78 32-18 28 12m-58 28h36l22 26m-60-6 24 28 28 8"/>
+    </g>
+    <g fill="#22251F">
+      <ellipse cx="128" cy="85" rx="29" ry="27"/>
+      <ellipse cx="128" cy="130" rx="20" ry="21"/>
+      <ellipse cx="128" cy="192" rx="34" ry="43"/>
+    </g>
+  </g>
+</defs>
+<rect x="0" y="0" width="760" height="560" rx="20" fill="#FAF7F0" stroke="#D9D4C8"/>
+<rect x="16" y="16" width="728" height="528" rx="14" fill="url(#hero-dots)"/>
+<g fill="none" stroke-linecap="round">
+  <path d="M148 176C254 96 502 120 622 268S518 504 352 460 88 328 148 176Z" stroke="#E4DFD3" stroke-width="46"/>
+  <path d="M148 176C254 96 502 120 622 268S518 504 352 460 88 328 148 176Z" stroke="#EF7543" stroke-width="3.2" stroke-dasharray="3 12"/>
+  <path d="M174 198 380 296 572 284m-192 12-20 132" stroke="#ABAFA1" stroke-width="2" stroke-dasharray="4 9"/>
+</g>
+<g fill="#D8572B">
+  <circle cx="212" cy="143" r="5.5" opacity=".92"/><circle cx="322" cy="118" r="4.5" opacity=".68"/><circle cx="456" cy="128" r="4" opacity=".48"/><circle cx="570" cy="184" r="3.5" opacity=".32"/>
+  <circle cx="622" cy="342" r="4.5" opacity=".58"/><circle cx="540" cy="452" r="4" opacity=".42"/><circle cx="416" cy="474" r="3.5" opacity=".3"/>
+  <circle cx="252" cy="414" r="4.5" opacity=".52"/><circle cx="132" cy="312" r="4" opacity=".4"/><circle cx="122" cy="232" r="3.5" opacity=".28"/>
+</g>
+<g transform="translate(380 296)">
+  <rect x="-56" y="-56" width="112" height="112" rx="26" fill="#22251F"/>
+  <g fill="none" stroke="#F5F1E8" stroke-width="4.5" stroke-linecap="round">
+    <path d="M-20-20h40m-40 20h40m-40 20h26"/>
+  </g>
+</g>
+<use href="#hero-ant" transform="translate(148 176) rotate(58) scale(.49) translate(-128 -128)"/>
+<use href="#hero-ant" transform="translate(622 268) rotate(166) scale(.49) translate(-128 -128)"/>
+<use href="#hero-ant" transform="translate(352 460) rotate(-72) scale(.49) translate(-128 -128)"/>
+<g font-family="'Geist', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', system-ui, sans-serif">
+  <rect x="218" y="64" width="144" height="32" rx="16" fill="#F5F1E8" stroke="#E4DFD3"/>
+  <text x="290" y="85" text-anchor="middle" fill="#D8572B" font-size="14" font-weight="650" letter-spacing="2">信息素痕迹</text>
+  <rect x="50" y="96" width="112" height="30" rx="6" fill="#FAF7F0" stroke="#D9D4C8"/>
+  <text x="106" y="116" text-anchor="middle" fill="#22251F" font-size="14" font-weight="650">01 / 认领</text>
+  <rect x="546" y="388" width="112" height="30" rx="6" fill="#FAF7F0" stroke="#D9D4C8"/>
+  <text x="602" y="408" text-anchor="middle" fill="#22251F" font-size="14" font-weight="650">02 / 贡献</text>
+  <rect x="88" y="446" width="112" height="30" rx="6" fill="#FAF7F0" stroke="#D9D4C8"/>
+  <text x="144" y="466" text-anchor="middle" fill="#22251F" font-size="14" font-weight="650">03 / 接力</text>
+  <text x="380" y="378" text-anchor="middle" fill="#52564A" font-size="13" font-weight="600">共享任务节点</text>
+</g>
+<circle cx="694" cy="502" r="6" fill="#D8572B"/>
+</svg>
 </figure>
 </section>
-<section class="container home-section feature-section" aria-labelledby="features-heading">
-<h2 id="features-heading">Ant³ 怎样工作</h2>
-<ul class="feature-index"><li><a href="swarm.html"><h3>蚁群协作</h3><p>Agent 在共享任务板上认领和拆分工作，用黑板交换证据，沿着其他 Agent 留下的痕迹接力。</p><span aria-hidden="true">↗</span></a></li><li><a href="harness.html"><h3>内置 Harness</h3><p>原生执行器负责模型与工具循环。上下文、工具回执和检查点随会话保存，任务中断后可从已知状态恢复。</p><span aria-hidden="true">↗</span></a></li><li><a href="platform.html"><h3>插件化平台</h3><p>蚁群编排、模型、工具、记忆和知识由插件提供。Rust 内核装配能力，并按每次运行授权。</p><span aria-hidden="true">↗</span></a></li></ul>
+
+<section class="container home-section" aria-labelledby="pillars-heading">
+<div class="section-head">
+<div>
+<p class="section-kicker">核心能力</p>
+<h2 id="pillars-heading">三层架构协同工作</h2>
+</div>
+<p class="section-intro">从单 Agent 的稳健长程执行，到多 Agent 基于共享环境的间接协作，再到面向扩展的 Rust 插件内核。</p>
+</div>
+<div class="pillar-grid"><article class="pillar-card">
+<div class="pillar-meta"><span class="pillar-index">01</span><span class="pillar-tag">Shared Task Board · Stigmergy</span></div>
+<h3>蚁群协作</h3>
+<p>Agent 在共享任务板上原子认领与拆分工作，通过根任务黑板交换带证据的发现，并沿着信息素痕迹跨轮接力，最后由独立实例或人工按标准验收。</p>
+<ul class="pillar-points"><li>工作坊内提案确认</li><li>30 分钟半衰期痕迹场</li><li>根任务能量账本</li></ul>
+<a class="pillar-link" href="swarm.html">深入蚁群协作 ↗</a>
+</article><article class="pillar-card">
+<div class="pillar-meta"><span class="pillar-index">02</span><span class="pillar-tag">ant3-harness · Rust Native</span></div>
+<h3>内置 Harness</h3>
+<p>原生 Rust 执行循环，适配三大主流模型协议。支持按需渐进加载工具与技能、读写分离并发、追加式增量检查点与幂等恢复，也可脱离平台作为库嵌入。</p>
+<ul class="pillar-points"><li>Chat / Responses / Anthropic</li><li>tool_load / skill_load</li><li>独占租约与断点续跑</li></ul>
+<a class="pillar-link" href="harness.html">深入内置 Harness ↗</a>
+</article><article class="pillar-card">
+<div class="pillar-meta"><span class="pillar-index">03</span><span class="pillar-tag">Plugin Host · Storage Domains</span></div>
+<h3>插件化平台</h3>
+<p>宿主只维护运行、授权与 SQLite 持久化边界。编排、模型、工具、记忆、知识与 MCP 全部以插件装配，按每次 Run 最小授权，停用即撤回能力。</p>
+<ul class="pillar-points"><li>8 宿主 Crate · 28 内置能力</li><li>通用 Contribution 调度</li><li>跨设备共享网关</li></ul>
+<a class="pillar-link" href="platform.html">深入插件化平台 ↗</a>
+</article></div>
 </section>
-<section class="container home-section split-section">
-<div><h2>一项任务怎样分给蚁群</h2><p>以整理发布方案为例，一个 Agent 收集资料，一个 Agent 拟定方案。它们把发现和出处写进同一块黑板，汇总结果后交给独立 Agent 按验收标准检查。</p><a class="source-link" href="swarm.html">了解蚁群协作 ↗</a></div>
+
+<section class="container home-section split-section" aria-labelledby="walkthrough-heading">
+<div class="walkthrough-copy">
+<p class="section-kicker">工作流演示</p>
+<h2 id="walkthrough-heading">一项任务如何在蚁群中流转</h2>
+<p>不同于把 Agent 绑定成脆弱的固定流水线，Ant³ 让工作坊提案直接进入共享任务板。以「整理产品发布方案」为例：</p>
+<ol class="step-notes">
+<li><strong>提案确认</strong>：在工作坊确认协作边界后，发布根任务并初始化共享黑板与能量账本。</li>
+<li><strong>原子认领与拆分</strong>：控制面选型供应对等 Agent，分别认领资料采集与方案起草，按需拆分。</li>
+<li><strong>黑板汇合与痕迹接力</strong>：双方将带出处的结构化发现写入根任务黑板，CAS 校验防冲突，成功路径强化信息素痕迹。</li>
+<li><strong>冻结快照与独立验收</strong>：产物冻结为不可变快照，由独立审查 Agent 或人类依据验收标准核验后归档。</li>
+</ol>
+<a class="source-link" href="swarm.html">查看完整的蚁群协作机制 ↗</a>
+</div>
+
 <section class="console" aria-labelledby="demo-heading" data-demo>
-<div class="console-top"><h3 id="demo-heading">共享任务板</h3><span class="demo-label">协作示意</span></div>
+<div class="console-top">
+<div>
+<h3 id="demo-heading">共享任务板</h3>
+<span class="console-sub">根任务：整理产品发布方案</span>
+</div>
+<span class="badge badge-ready" data-stage-badge>01 · 已发布</span>
+</div>
 <div class="console-content">
-<div class="task-card root-task"><span>根任务</span><strong>整理产品发布方案</strong></div>
-<div class="trail" aria-hidden="true"></div>
+<div class="task-card root-task">
+<span class="card-kicker">Root Task · 能量账本 100M</span>
+<strong>整理产品发布方案</strong>
+<em data-root-status>等待控制面选型与实例认领</em>
+</div>
+
+<svg class="board-connector" viewBox="0 0 480 44" preserveAspectRatio="none" aria-hidden="true">
+<path d="M240 0 V20 M80 20 H400 M80 20 V44 M240 20 V44 M400 20 V44" fill="none" stroke="#B47B53" stroke-width="1.6" stroke-dasharray="4 4"/>
+</svg>
+
 <div class="workers">
-<div class="task-card"><img src="assets/mark.svg" width="26" height="26" alt=""><strong>资料 Agent</strong><span data-worker>待认领</span></div>
-<div class="task-card"><img src="assets/mark.svg" width="26" height="26" alt=""><strong>方案 Agent</strong><span data-worker>待认领</span></div>
-<div class="task-card"><img src="assets/mark.svg" width="26" height="26" alt=""><strong>审查 Agent</strong><span data-worker>等待结果</span></div>
+<div class="task-card worker-card">
+<img src="assets/mark.svg" width="24" height="24" alt="">
+<strong>资料 Agent</strong>
+<span data-worker>待认领</span>
 </div>
-<div class="trail reverse" aria-hidden="true"></div>
-<div class="task-card evidence"><span>根任务黑板</span><strong data-evidence aria-live="polite">等待 Agent 写入发现和交付物</strong></div>
+<div class="task-card worker-card">
+<img src="assets/mark.svg" width="24" height="24" alt="">
+<strong>方案 Agent</strong>
+<span data-worker>待认领</span>
 </div>
-<div class="demo-controls" aria-label="切换协作步骤" hidden>
-<button type="button" data-step="0" aria-pressed="true">发布</button>
-<button type="button" data-step="1" aria-pressed="false">分工</button>
-<button type="button" data-step="2" aria-pressed="false">汇总</button>
-<button type="button" data-step="3" aria-pressed="false">验收</button>
+<div class="task-card worker-card">
+<img src="assets/mark.svg" width="24" height="24" alt="">
+<strong>审查 Agent</strong>
+<span data-worker>待命等待</span>
+</div>
+</div>
+
+<svg class="board-connector" viewBox="0 0 480 44" preserveAspectRatio="none" aria-hidden="true">
+<path d="M80 0 V24 M240 0 V24 M400 0 V24 M80 24 H400 M240 24 V44" fill="none" stroke="#465536" stroke-width="1.6" stroke-dasharray="4 4"/>
+</svg>
+
+<div class="task-card evidence">
+<span class="card-kicker">根任务黑板 · Blackboard</span>
+<strong data-evidence aria-live="polite">等待 Agent 写入带证据的结构化发现</strong>
+<em data-trace-note>信息素痕迹：初始浓度 0 · 半衰期 30 分钟</em>
+</div>
+</div>
+<div class="demo-controls" aria-label="切换协作阶段" hidden>
+<button type="button" data-step="0" aria-pressed="true">01 发布</button>
+<button type="button" data-step="1" aria-pressed="false">02 分工</button>
+<button type="button" data-step="2" aria-pressed="false">03 汇合</button>
+<button type="button" data-step="3" aria-pressed="false">04 验收</button>
 </div>
 </section>
 </section>
-<section class="container home-section split-section">
-<div><h2>安装和连接</h2><p>在 Linux、macOS 或 Windows 上运行 Ant³ Server。任务、会话和交付物保存在宿主设备。通过 CLI 操作，或使用正在开发的 macOS、iPhone 和 iPad 工作坊连接已配对的环境。</p><div class="actions"><a class="button" href="start.html">查看各端使用方式</a><a class="button secondary" href="architecture.html">查看内核架构</a></div></div>
-<div class="faq"><details><summary>Ant³ 是什么？</summary><p>Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。蚁群通过共享任务板分工和接力，内置 Harness 负责单个 Agent 的执行，Rust 插件化内核装配工具、模型和编排能力。</p></details><details><summary>Ant³ 的蚁群怎样协作？</summary><p>Agent 认领和拆分任务，通过黑板交换带证据的发现，通过协作痕迹复用成果，并汇总交付。用户可确认协作提案和审查结果。</p></details><details><summary>本地优先意味着什么？</summary><p>任务、会话及回执保存在运行时宿主。模型推理和外部工具访问取决于配置，使用远端服务时，相应请求会发往该服务。</p></details><details><summary>从哪里开始？</summary><p>下载与系统和处理器匹配的 Ant³ Server，启动服务并配置模型，或从源码运行离线示例。官网描述开发主线，发行包所含命令以该版本的发布说明和 --help 为准。</p></details></div>
+
+<section class="container home-section kernel-band" aria-labelledby="kernel-heading">
+<div class="section-head">
+<div>
+<p class="section-kicker">插件化内核</p>
+<h2 id="kernel-heading">8 个宿主 Crate · 28 个内置插件与连接器</h2>
+</div>
+<p class="section-intro">宿主保持极简且强类型，所有高层能力均通过统一 Manifest 与 Contribution 接口装配，停用任意非锁定插件不影响核心稳定。</p>
+</div>
+<div class="stack-diagram" aria-label="平台分层架构">
+<div class="stack-row"><span>访问层</span><p>CLI（<code>ant3</code>）· HTTP / SSE · MCP（<code>ant3 mcp serve</code>）· macOS / iOS 原生工作坊（开发中）</p></div>
+<div class="stack-row"><span>宿主控制与运行</span><p><code>ant3-server</code> · <code>ant3-platform</code> · <code>ant3-worker</code> · <code>ant3-plugin-host</code> · <code>ant3-plugin-api</code></p></div>
+<div class="stack-row highlight"><span>插件生态（10 大能力域）</span><div class="domain-chips"><a class="domain-chip" href="plugins.html#orchestrators"><strong>编排</strong><span>1</span></a><a class="domain-chip" href="plugins.html#harnesses"><strong>执行</strong><span>2</span></a><a class="domain-chip" href="plugins.html#models"><strong>模型</strong><span>1</span></a><a class="domain-chip" href="plugins.html#tools"><strong>工具</strong><span>13</span></a><a class="domain-chip" href="plugins.html#skills"><strong>技能</strong><span>6</span></a><a class="domain-chip" href="plugins.html#integrations"><strong>集成</strong><span>1</span></a><a class="domain-chip" href="plugins.html#connectors"><strong>设备传输</strong><span>1</span></a><a class="domain-chip" href="plugins.html#memory"><strong>记忆</strong><span>1</span></a><a class="domain-chip" href="plugins.html#knowledge"><strong>知识</strong><span>1</span></a><a class="domain-chip" href="plugins.html#observers"><strong>观测</strong><span>1</span></a></div></div>
+<div class="stack-row"><span>权威持久化</span><p><code>ant3-storage</code>（SQLite 事务、增量检查点、租约锁、插件 Storage Domain 与一致备份）</p></div>
+</div>
+<div class="section-foot"><a class="source-link" href="plugins.html">检索全部 28 个插件与工具 ↗</a> <a class="source-link" href="architecture.html">浏览全部 Crate 与源码模块 ↗</a></div>
+</section>
+
+<section class="container home-section split-section" aria-labelledby="start-heading">
+<div>
+<p class="section-kicker">快速开始</p>
+<h2 id="start-heading">下载 Server 或从源码离线体验</h2>
+<p>Ant³ Server（v0.2.0）将内置 Harness、SQLite 与浏览器能力打入单个可执行文件。解压安装即可启动本地守护进程，也可直接用 Cargo 离线运行单机执行循环。</p>
+
+<div class="quick-tabs" data-tabs>
+<div class="tab-bar" role="tablist" aria-label="选择运行方式">
+<button type="button" role="tab" aria-selected="true" data-tab="unix">Linux / macOS</button>
+<button type="button" role="tab" aria-selected="false" data-tab="win">Windows</button>
+<button type="button" role="tab" aria-selected="false" data-tab="src">Rust 离线示例</button>
+</div>
+<div class="tab-panel" data-panel="unix">
+<pre><code>./ant3 install
+~/.local/bin/ant3 up
+ant3 doctor</code></pre>
+</div>
+<div class="tab-panel" data-panel="win" hidden>
+<pre><code>.\ant3.exe install
+&amp; "$HOME\.local\bin\ant3.exe" up
+ant3 doctor</code></pre>
+</div>
+<div class="tab-panel" data-panel="src" hidden>
+<pre><code>cargo run --locked --example quickstart
+# 或在未配置模型凭证时自检内置 Harness：
+cargo run --locked -p ant3-cli -- doctor --harness</code></pre>
+</div>
+</div>
+<div class="actions"><a class="button" href="https://github.com/ant3labs/ant3/releases/latest">下载 Server v0.2.0 ↗</a><a class="button secondary" href="start.html">查看完整各端指南</a></div>
+</div>
+
+<div class="matrix-panel">
+<h3>各端交付与集成现状</h3>
+<div class="matrix-list"><div class="matrix-row">
+<div class="matrix-head"><strong>Server 与 CLI</strong><span class="badge badge-ready">v0.2.0 已发布</span></div>
+<p>Linux / macOS / Windows（x86_64 &amp; ARM64）单文件发行，内置 Harness、SQLite 与浏览器能力。</p>
+</div><div class="matrix-row">
+<div class="matrix-head"><strong>HTTP API 与 MCP</strong><span class="badge badge-ready">已就绪</span></div>
+<p>Bearer 认证 REST + SSE 游标事件流；支持连接外部 MCP Server 及 ant3 mcp serve 只读桥接。</p>
+</div><div class="matrix-row">
+<div class="matrix-head"><strong>Rust 嵌入式 SDK</strong><span class="badge badge-ready">已就绪</span></div>
+<p>直接引入 ant3-harness，自定义 Model、Tool、Policy 与 Observer，或离线运行 quickstart 示例。</p>
+</div><div class="matrix-row">
+<div class="matrix-head"><strong>macOS / iOS / iPadOS</strong><span class="badge badge-dev">开发中</span></div>
+<p>SwiftUI 原生工作坊与移动端配对跟进持续推进，共享同一运行时 API 与配对网关。</p>
+</div></div>
+</div>
+</section>
+
+<section class="container home-section faq-section" aria-labelledby="faq-heading">
+<div class="section-head">
+<div>
+<p class="section-kicker">关键问题</p>
+<h2 id="faq-heading">常见问题与设计边界</h2>
+</div>
+<p class="section-intro">关于 Ant³ 的架构定位、数据去向与当前版本的实际能力范围。</p>
+</div>
+<div class="faq-grid"><details open><summary>Ant³（Ant3）是什么？</summary><p>Ant³ 是开源、本地优先的多 Agent 协作平台。它以原生 Rust Harness 驱动单个 Agent 的专注执行，通过共享任务板、黑板与信息素机制组织多 Agent 蚁群协作，并用插件化内核统一装配模型、工具、记忆与知识能力。</p></details><details><summary>Ant³ 的蚁群是如何协作的？</summary><p>不同于写死流程的编排脚本，Ant³ 借鉴蚁群的间接协作（Stigmergy）：Agent 从共享任务板原子认领工作、按需拆分出子任务、在根任务黑板写入带证据的发现、沿信息素痕迹复用前序成果并汇总交付，最终由独立验收 Agent 或人工按标准验收。</p></details><details><summary>内置 Harness 相比普通 Agent 循环有什么优势？</summary><p>ant3-harness 使用 Rust 原生实现，适配三大主流模型协议，支持渐进式工具/技能加载以降低上下文开销，并提供增量检查点、独占租约、幂等投递与副作用边界保护，确保长任务在限流、挂起或进程中断后能从安全位置续跑。</p></details><details><summary>如果只运行单 Agent，不用蚁群功能可以吗？</summary><p>可以。平台设计将宿主、执行器与蚁群编排解耦：你可以在工作坊直接与单个 Agent 持续对话；即便停用 ant3-core 编排插件，内置 Harness、工具、记忆与知识插件依然可以正常执行直接会话任务。</p></details><details><summary>「本地优先」意味着数据完全不出本机吗？</summary><p>任务状态、对话历史、工具回执、设备授权与插件存储域全部保存在你的运行时宿主 SQLite 中，不依赖第三方托管后端。模型推理与外部网页检索/MCP 服务仅在你显式配置并触发时向对应接口发起请求。</p></details><details><summary>目前哪些能力可以直接下载，哪些仍在开发中？</summary><p>Ant³ Server 与 CLI（v0.2.0）已提供 Linux、macOS 与 Windows（x86_64 / ARM64）公开发行包；macOS、iPhone 与 iPad 客户端以及外部 ACP 适配器（ant3-acp）、遥测插件（ant3-telemetry）、分布式契约（ant3-distributed）正在持续开发中，页面已逐项标明状态。</p></details></div>
 </section>
 </main>
 <footer class="site-footer"><div class="container footer-inner">
-<div><a class="brand" href="index.html">Ant³ Labs</a><p>开源、本地优先的多 Agent 协作平台</p></div>
-<div><a href="https://github.com/ant3labs/ant3">GitHub</a> <a href="https://github.com/ant3labs/ant3/blob/main/docs/README.md">文档</a> <a href="https://github.com/ant3labs/ant3/blob/main/LICENSE">MIT 许可</a> <a href="https://github.com/ant3labs/ant3/blob/main/CONTRIBUTING.md">贡献指南</a></div>
+<div>
+<a class="brand" href="index.html"><img src="assets/github-avatar.png" alt="" width="30" height="30"><span>Ant<sup class="brand-sup">3</sup> Labs</span></a>
+<p>开源、本地优先的多 Agent 协作平台 · Pre-1.0 开源项目（MIT 许可）</p>
+</div>
+<div class="footer-links">
+<a href="swarm.html">蚁群协作</a>
+<a href="harness.html">内置 Harness</a>
+<a href="plugins.html">插件目录</a>
+<a href="architecture.html">内核架构</a>
+<a href="https://github.com/ant3labs/ant3/blob/main/docs/README.md">文档导航 ↗</a>
+<a href="https://github.com/ant3labs/ant3">GitHub ↗</a>
+<a href="https://github.com/ant3labs/ant3/blob/main/LICENSE">MIT 许可</a>
+<a href="https://github.com/ant3labs/ant3/blob/main/CONTRIBUTING.md">贡献指南</a>
+</div>
 </div></footer>
 </body></html>

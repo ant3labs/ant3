@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>插件目录 — Ant³</title>
-<meta name="description" content="Ant³ 主线内置插件、工具、技能及设备连接器目录。">
+<meta name="description" content="Ant³ 主线内置的 28 个插件、工具、技能与宿主装配连接器完整目录。">
 <meta property="og:title" content="插件目录 — Ant³">
-<meta property="og:description" content="Ant³ 主线内置插件、工具、技能及设备连接器目录。">
+<meta property="og:description" content="Ant³ 主线内置的 28 个插件、工具、技能与宿主装配连接器完整目录。">
 <meta property="og:type" content="website">
 <link rel="canonical" href="https://ant3labs.github.io/ant3/plugins.html"><meta property="og:url" content="https://ant3labs.github.io/ant3/plugins.html"><meta property="og:image" content="https://ant3labs.github.io/ant3/assets/social-preview.png"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/github-avatar.png" type="image/png">
@@ -14,125 +14,179 @@
 <script src="site.js" defer></script>
 </head>
 <body>
-<a class="skip" href="#main">跳至内容</a>
+<a class="skip" href="#main">跳至正文</a>
 <header class="site-header"><div class="container header-inner">
-<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="40" height="40">Ant³</a>
+<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="36" height="36"><span>Ant<sup class="brand-sup">3</sup></span></a>
 <nav aria-label="主导航"><a href="swarm.html">蚁群协作</a><a href="harness.html">内置 Harness</a><a href="platform.html">插件化平台</a><a href="plugins.html" aria-current="page">插件目录</a><a href="architecture.html">内核架构</a><a href="start.html">各端使用</a></nav>
+<div class="header-actions">
+<a class="release-pill" href="https://github.com/ant3labs/ant3/releases/latest">v0.2.0</a>
 <a class="github" href="https://github.com/ant3labs/ant3">GitHub ↗</a>
+</div>
 </div></header>
-<main id="main"><div class="container article"><header class="article-title"><h1>插件目录</h1><p class="lede">按编排、执行、模型、工具和技能等类别查看内置插件。能力和开发状态取自仓库 Manifest 或注册源码。</p></header>
-<div class="article-layout"><nav class="contents" aria-label="本页目录"><span>本页内容</span><a href="#orchestrators">编排</a><a href="#harnesses">执行</a><a href="#models">模型</a><a href="#tools">工具</a><a href="#skills">技能</a><a href="#integrations">集成</a><a href="#connectors">设备传输</a><a href="#memory">记忆</a><a href="#knowledge">知识</a><a href="#observers">观测</a></nav>
-<div class="article-body"><div class="catalog-search" hidden><label for="filter">查找插件、工具或技能</label><input id="filter" type="search" placeholder="例如 Harness、browser、知识"><p data-filter-status role="status"></p></div><section class="chapter" id="orchestrators" data-catalog-group><h2>编排</h2><div class="catalog-grid"><article class="catalog-card" data-entry>
-<h3>蚁群编排</h3><code>ant3-core</code> <span class="tag">默认停用</span>
-<p>共享任务板、黑板、信息素、协作消息、验收规则、Preset 选型与执行结算。由宿主通过类型化接口注册。</p><dl class="signatures"><div><dt>工具</dt><dd><code>ant3.audit.read</code> <code>ant3.audit.submit</code> <code>ant3.board.claim</code> <code>ant3.board.list</code> <code>ant3.board.progress</code> <code>ant3.board.result</code> <code>ant3.board.split</code> <code>ant3.delivery.submit</code> <code>ant3.message.send</code> <code>ant3.note.list</code> <code>ant3.note.save</code> <code>ant3.swarm.manage</code> <code>ant3.trace.add</code> <code>ant3.trace.list</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/orchestrators/ant3-core/src/lib.rs">注册源码 ↗</a> <a href="architecture.html#orchestrators-ant3-core">内部模块</a></div>
-</article></div></section><section class="chapter" id="harnesses" data-catalog-group><h2>执行</h2><div class="catalog-grid"><article class="catalog-card" data-entry>
-<h3>外部智能体 · ACP</h3><code>ant3-acp</code> <span class="tag">开发中 · 强制停用</span>
+<main id="main"><div class="container article"><header class="article-title"><h1>插件目录</h1><p class="lede">涵盖 10 个能力域、共 28 个内置插件与宿主装配连接器。工具签名与状态均直接提取自仓库 Manifest 与注册源码。</p></header>
+<div class="article-layout"><nav class="contents" aria-label="本页目录"><span>本页目录</span><a href="#orchestrators">编排 (1)</a><a href="#harnesses">执行 (2)</a><a href="#models">模型 (1)</a><a href="#tools">工具 (13)</a><a href="#skills">技能 (6)</a><a href="#integrations">集成 (1)</a><a href="#connectors">设备传输 (1)</a><a href="#memory">记忆 (1)</a><a href="#knowledge">知识 (1)</a><a href="#observers">观测 (1)</a></nav>
+<div class="article-body"><div class="catalog-controls" hidden>
+<div class="catalog-search">
+<label for="filter">检索 28 个插件、工具 ID 或技能文档</label>
+<input id="filter" type="search" placeholder="输入关键词，例如 browser、memory、ant3.board、MCP">
+</div>
+<div class="filter-chips" role="group" aria-label="按能力域筛选"><button type="button" class="filter-chip" data-domain="all" aria-pressed="true">全部 (28)</button><button type="button" class="filter-chip" data-domain="orchestrators" aria-pressed="false">编排 (1)</button><button type="button" class="filter-chip" data-domain="harnesses" aria-pressed="false">执行 (2)</button><button type="button" class="filter-chip" data-domain="models" aria-pressed="false">模型 (1)</button><button type="button" class="filter-chip" data-domain="tools" aria-pressed="false">工具 (13)</button><button type="button" class="filter-chip" data-domain="skills" aria-pressed="false">技能 (6)</button><button type="button" class="filter-chip" data-domain="integrations" aria-pressed="false">集成 (1)</button><button type="button" class="filter-chip" data-domain="connectors" aria-pressed="false">设备传输 (1)</button><button type="button" class="filter-chip" data-domain="memory" aria-pressed="false">记忆 (1)</button><button type="button" class="filter-chip" data-domain="knowledge" aria-pressed="false">知识 (1)</button><button type="button" class="filter-chip" data-domain="observers" aria-pressed="false">观测 (1)</button></div>
+<p class="filter-status" data-filter-status role="status"></p>
+</div><section class="chapter" id="orchestrators" data-catalog-group data-domain="orchestrators"><div class="chapter-head"><h2>编排</h2><span class="chapter-count">1 项</span></div><div class="catalog-grid"><article class="catalog-card" data-entry data-domain="orchestrators">
+<div class="catalog-card-top"><h3>蚁群编排</h3><span class="badge badge-ready">宿主装配 · 默认启用</span></div>
+<code class="plugin-id">ant3-core</code>
+<p>定义共享任务板协议、根任务黑板、信息素痕迹、同根协作消息、独立验收规则、Preset 选型路由与回执结算。</p><dl class="signatures"><div><dt>工具</dt><dd><code>ant3.audit.read</code> <code>ant3.audit.submit</code> <code>ant3.board.claim</code> <code>ant3.board.list</code> <code>ant3.board.progress</code> <code>ant3.board.result</code> <code>ant3.board.split</code> <code>ant3.delivery.submit</code> <code>ant3.message.send</code> <code>ant3.note.list</code> <code>ant3.note.save</code> <code>ant3.swarm.manage</code> <code>ant3.trace.add</code> <code>ant3.trace.list</code></dd></div></dl>
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/orchestrators/ant3-core/src/lib.rs">注册源码 ↗</a> <a href="architecture.html#orchestrators-ant3-core">内部源码模块</a></div>
+</article></div></section><section class="chapter" id="harnesses" data-catalog-group data-domain="harnesses"><div class="chapter-head"><h2>执行</h2><span class="chapter-count">2 项</span></div><div class="catalog-grid"><article class="catalog-card" data-entry data-domain="harnesses">
+<div class="catalog-card-top"><h3>外部智能体 · ACP</h3><span class="badge badge-dev">开发中 · 强制停用</span></div>
+<code class="plugin-id">ant3-acp</code>
 <p>用于接入外部智能体的 ACP 适配器。当前处于开发状态，不可启用。</p>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/harnesses/ant3-acp/plugin.json">Manifest ↗</a> <a href="architecture.html#harnesses-ant3-acp">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>内置 Harness</h3><code>ant3-harness</code> <span class="tag">内置 · 锁定启用</span>
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/harnesses/ant3-acp/plugin.json">Manifest ↗</a> <a href="architecture.html#harnesses-ant3-acp">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="harnesses">
+<div class="catalog-card-top"><h3>内置 Harness</h3><span class="badge badge-locked">内置 · 锁定启用</span></div>
+<code class="plugin-id">ant3-harness</code>
 <p>Ant³ 原生单 Agent 执行循环，默认启用且不可由用户关闭；启用 ACP 时自动停用。</p>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/harnesses/ant3-harness/plugin.json">Manifest ↗</a> <a href="architecture.html#harnesses-ant3-harness">内部模块</a></div>
-</article></div></section><section class="chapter" id="models" data-catalog-group><h2>模型</h2><div class="catalog-grid"></div></section><section class="chapter" id="tools" data-catalog-group><h2>工具</h2><div class="catalog-grid"><article class="catalog-card" data-entry>
-<h3>数据分析</h3><code>ant3-analysis</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/harnesses/ant3-harness/plugin.json">Manifest ↗</a> <a href="architecture.html#harnesses-ant3-harness">内部源码模块</a></div>
+</article></div></section><section class="chapter" id="models" data-catalog-group data-domain="models"><div class="chapter-head"><h2>模型</h2><span class="chapter-count">1 项</span></div><div class="catalog-grid"><article class="catalog-card" data-entry data-domain="models">
+<div class="catalog-card-top"><h3>模型服务后端</h3><span class="badge badge-ready">宿主装配 · 默认启用</span></div>
+<code class="plugin-id">ant3-models</code>
+<p>统一适配 OpenAI Chat Completions、OpenAI Responses 与 Anthropic Messages 协议，支持流式输出、服务发现、OpenCode Go 网关及按服务组并发控制。</p>
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/models/ant3-models/src/plugin.rs">注册源码 ↗</a> <a href="architecture.html#models-ant3-models">内部源码模块</a></div>
+</article></div></section><section class="chapter" id="tools" data-catalog-group data-domain="tools"><div class="chapter-head"><h2>工具</h2><span class="chapter-count">13 项</span></div><div class="catalog-grid"><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>数据分析</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-analysis</code>
 <p>数据分析与图表工具。</p><dl class="signatures"><div><dt>工具</dt><dd><code>data.analyze</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-analysis/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-analysis">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>自动化</h3><code>ant3-automation</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-analysis/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-analysis">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>自动化</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-automation</code>
 <p>日程、提醒和事件触发。</p><dl class="signatures"><div><dt>工具</dt><dd><code>schedule.list</code> <code>schedule.change</code></dd></div><div><dt>动作</dt><dd><code>schedule.tick</code> <code>schedule.parse_message</code></dd></div><div><dt>作业</dt><dd><code>automation.scheduler</code></dd></div><div><dt>配置</dt><dd><code>automation.schedule</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-automation/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-automation">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>浏览器</h3><code>ant3-browser</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-automation/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-automation">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>浏览器</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-browser</code>
 <p>页面打开、阅读、交互与渲染工具。</p><dl class="signatures"><div><dt>工具</dt><dd><code>browser</code> <code>web.read</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-browser/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-browser">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>电脑操作</h3><code>ant3-computer-use</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-browser/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-browser">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>电脑操作</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-computer-use</code>
 <p>macOS 桌面观察与交互工具。</p><dl class="signatures"><div><dt>工具</dt><dd><code>computer_use</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-computer-use/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-computer-use">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>文档</h3><code>ant3-documents</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-computer-use/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-computer-use">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>文档</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-documents</code>
 <p>文档提取、预览与导出工具。</p><dl class="signatures"><div><dt>工具</dt><dd><code>document.read</code> <code>document.preview</code> <code>document.export</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-documents/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-documents">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>文件系统</h3><code>ant3-filesystem</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-documents/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-documents">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>文件系统</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-filesystem</code>
 <p>工作区文件读写、编辑与检索工具。</p><dl class="signatures"><div><dt>工具</dt><dd><code>file.read</code> <code>file.write</code> <code>file.edit</code> <code>file.find</code> <code>file.grep</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-filesystem/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-filesystem">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>图像</h3><code>ant3-image</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-filesystem/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-filesystem">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>图像</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-image</code>
 <p>图像检查、OCR、生成与编辑工具。</p><dl class="signatures"><div><dt>工具</dt><dd><code>image.inspect</code> <code>image.create</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-image/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-image">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>媒体</h3><code>ant3-media</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-image/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-image">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>媒体</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-media</code>
 <p>媒体检查与转码工具。</p><dl class="signatures"><div><dt>工具</dt><dd><code>media.inspect</code> <code>media.export</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-media/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-media">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>网页检索</h3><code>ant3-search</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-media/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-media">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>网页检索</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-search</code>
 <p>联网搜索、来源目录与网页读取工具。</p><dl class="signatures"><div><dt>工具</dt><dd><code>web.search</code> <code>source.catalog</code> <code>source.manage</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-search/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-search">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>终端</h3><code>ant3-shell</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-search/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-search">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>终端</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-shell</code>
 <p>命令执行、后台进程与输入输出工具。</p><dl class="signatures"><div><dt>工具</dt><dd><code>shell.run</code> <code>shell.output</code> <code>shell.input</code> <code>shell.stop</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-shell/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-shell">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>技能管理</h3><code>ant3-skill-management</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-shell/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-shell">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>技能管理</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-skill-management</code>
 <p>查询和保存用户自定义技能。</p><dl class="signatures"><div><dt>工具</dt><dd><code>skill.list</code> <code>skill.save</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-skill-management/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-skill-management">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>工作坊片段</h3><code>ant3-snippets</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-skill-management/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-skill-management">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>工作坊片段</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-snippets</code>
 <p>在工作坊中保存和检索文本片段；使用插件自有 Storage Domain。</p><dl class="signatures"><div><dt>动作</dt><dd><code>snippet.create</code> <code>snippet.update</code> <code>snippet.delete</code> <code>snippet.query</code> <code>snippet.import</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-snippets/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-snippets">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>工作区</h3><code>ant3-workspace</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-snippets/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-snippets">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="tools">
+<div class="catalog-card-top"><h3>工作区</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-workspace</code>
 <p>工作区文件、产物与临时交付工具。</p><dl class="signatures"><div><dt>工具</dt><dd><code>workspace.file.list</code> <code>workspace.file.read</code> <code>workspace.file.write</code> <code>workspace.artifact.import</code> <code>workspace.artifact.publish</code> <code>workspace.artifact.list</code> <code>workspace.artifact.read</code> <code>workspace.temporary.publish</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-workspace/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-workspace">内部模块</a></div>
-</article></div></section><section class="chapter" id="skills" data-catalog-group><h2>技能</h2><div class="catalog-grid"><article class="catalog-card" data-entry>
-<h3>自动化技能包</h3><code>ant3-skill-automation</code> 
-<p>内置定时任务与技能创建技能。</p><dl class="signatures"><div><dt>技能及参考</dt><dd><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-automation/assets/skills/skill_creator.md">skills/skill_creator.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-automation/assets/skills/task_scheduling.md">skills/task_scheduling.md</a></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-automation/plugin.json">Manifest ↗</a> <a href="architecture.html#skills-ant3-automation">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>协作技能包</h3><code>ant3-skill-collaboration</code> 
-<p>内置任务协作与独立审查技能。</p><dl class="signatures"><div><dt>技能及参考</dt><dd><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-collaboration/assets/guides/coordination.md">guides/coordination.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-collaboration/assets/guides/verdict.md">guides/verdict.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-collaboration/assets/skills/collaboration.md">skills/collaboration.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-collaboration/assets/skills/review.md">skills/review.md</a></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-collaboration/plugin.json">Manifest ↗</a> <a href="architecture.html#skills-ant3-collaboration">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>开发技能包</h3><code>ant3-skill-development</code> 
-<p>内置编程开发、文件管理与质量验证技能。</p><dl class="signatures"><div><dt>技能及参考</dt><dd><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/guides/acceptance.md">guides/acceptance.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/guides/inventory.md">guides/inventory.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/guides/processes.md">guides/processes.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/guides/repair.md">guides/repair.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/guides/shipment.md">guides/shipment.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/skills/file_management.md">skills/file_management.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/skills/programming.md">skills/programming.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/skills/verification.md">skills/verification.md</a></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/plugin.json">Manifest ↗</a> <a href="architecture.html#skills-ant3-development">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>文档技能包</h3><code>ant3-skill-documents</code> 
-<p>内置文档制作与数据分析技能。</p><dl class="signatures"><div><dt>技能及参考</dt><dd><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/guides/metrics.md">guides/metrics.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/guides/pdf.md">guides/pdf.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/guides/sheets.md">guides/sheets.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/guides/slides.md">guides/slides.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/guides/word.md">guides/word.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/skills/data_analysis.md">skills/data_analysis.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/skills/documents.md">skills/documents.md</a></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/plugin.json">Manifest ↗</a> <a href="architecture.html#skills-ant3-documents">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>研究技能包</h3><code>ant3-skill-research</code> 
-<p>内置深度研究与浏览器操作技能。</p><dl class="signatures"><div><dt>技能及参考</dt><dd><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-research/assets/guides/evidence.md">guides/evidence.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-research/assets/guides/transfers.md">guides/transfers.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-research/assets/skills/browser_operation.md">skills/browser_operation.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-research/assets/skills/deep_research.md">skills/deep_research.md</a></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-research/plugin.json">Manifest ↗</a> <a href="architecture.html#skills-ant3-research">内部模块</a></div>
-</article><article class="catalog-card" data-entry>
-<h3>视觉技能包</h3><code>ant3-skill-visual</code> 
-<p>内置电脑操作、视觉设计与动画制作技能。</p><dl class="signatures"><div><dt>技能及参考</dt><dd><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/guides/frames.md">guides/frames.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/guides/inspection.md">guides/inspection.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/guides/layout.md">guides/layout.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/guides/motion.md">guides/motion.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/guides/windows.md">guides/windows.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/skills/animation.md">skills/animation.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/skills/desktop_operation.md">skills/desktop_operation.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/skills/visual_design.md">skills/visual_design.md</a></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/plugin.json">Manifest ↗</a> <a href="architecture.html#skills-ant3-visual">内部模块</a></div>
-</article></div></section><section class="chapter" id="integrations" data-catalog-group><h2>集成</h2><div class="catalog-grid"><article class="catalog-card" data-entry>
-<h3>外部 MCP 集成</h3><code>ant3-mcp</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/tools/ant3-workspace/plugin.json">Manifest ↗</a> <a href="architecture.html#tools-ant3-workspace">内部源码模块</a></div>
+</article></div></section><section class="chapter" id="skills" data-catalog-group data-domain="skills"><div class="chapter-head"><h2>技能</h2><span class="chapter-count">6 项</span></div><div class="catalog-grid"><article class="catalog-card" data-entry data-domain="skills">
+<div class="catalog-card-top"><h3>自动化技能包</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-skill-automation</code>
+<p>内置定时任务与技能创建技能。</p><dl class="signatures"><div><dt>技能与指南</dt><dd><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-automation/assets/skills/skill_creator.md">skills/skill_creator.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-automation/assets/skills/task_scheduling.md">skills/task_scheduling.md</a></dd></div></dl>
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-automation/plugin.json">Manifest ↗</a> <a href="architecture.html#skills-ant3-automation">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="skills">
+<div class="catalog-card-top"><h3>协作技能包</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-skill-collaboration</code>
+<p>内置任务协作与独立审查技能。</p><dl class="signatures"><div><dt>技能与指南</dt><dd><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-collaboration/assets/guides/coordination.md">guides/coordination.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-collaboration/assets/guides/verdict.md">guides/verdict.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-collaboration/assets/skills/collaboration.md">skills/collaboration.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-collaboration/assets/skills/review.md">skills/review.md</a></dd></div></dl>
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-collaboration/plugin.json">Manifest ↗</a> <a href="architecture.html#skills-ant3-collaboration">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="skills">
+<div class="catalog-card-top"><h3>开发技能包</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-skill-development</code>
+<p>内置编程开发、文件管理与质量验证技能。</p><dl class="signatures"><div><dt>技能与指南</dt><dd><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/guides/acceptance.md">guides/acceptance.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/guides/inventory.md">guides/inventory.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/guides/processes.md">guides/processes.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/guides/repair.md">guides/repair.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/guides/shipment.md">guides/shipment.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/skills/file_management.md">skills/file_management.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/skills/programming.md">skills/programming.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/assets/skills/verification.md">skills/verification.md</a></dd></div></dl>
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-development/plugin.json">Manifest ↗</a> <a href="architecture.html#skills-ant3-development">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="skills">
+<div class="catalog-card-top"><h3>文档技能包</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-skill-documents</code>
+<p>内置文档制作与数据分析技能。</p><dl class="signatures"><div><dt>技能与指南</dt><dd><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/guides/metrics.md">guides/metrics.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/guides/pdf.md">guides/pdf.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/guides/sheets.md">guides/sheets.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/guides/slides.md">guides/slides.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/guides/word.md">guides/word.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/skills/data_analysis.md">skills/data_analysis.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/assets/skills/documents.md">skills/documents.md</a></dd></div></dl>
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-documents/plugin.json">Manifest ↗</a> <a href="architecture.html#skills-ant3-documents">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="skills">
+<div class="catalog-card-top"><h3>研究技能包</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-skill-research</code>
+<p>内置深度研究与浏览器操作技能。</p><dl class="signatures"><div><dt>技能与指南</dt><dd><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-research/assets/guides/evidence.md">guides/evidence.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-research/assets/guides/transfers.md">guides/transfers.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-research/assets/skills/browser_operation.md">skills/browser_operation.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-research/assets/skills/deep_research.md">skills/deep_research.md</a></dd></div></dl>
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-research/plugin.json">Manifest ↗</a> <a href="architecture.html#skills-ant3-research">内部源码模块</a></div>
+</article><article class="catalog-card" data-entry data-domain="skills">
+<div class="catalog-card-top"><h3>视觉技能包</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-skill-visual</code>
+<p>内置电脑操作、视觉设计与动画制作技能。</p><dl class="signatures"><div><dt>技能与指南</dt><dd><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/guides/frames.md">guides/frames.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/guides/inspection.md">guides/inspection.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/guides/layout.md">guides/layout.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/guides/motion.md">guides/motion.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/guides/windows.md">guides/windows.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/skills/animation.md">skills/animation.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/skills/desktop_operation.md">skills/desktop_operation.md</a> · <a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/assets/skills/visual_design.md">skills/visual_design.md</a></dd></div></dl>
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/skills/ant3-visual/plugin.json">Manifest ↗</a> <a href="architecture.html#skills-ant3-visual">内部源码模块</a></div>
+</article></div></section><section class="chapter" id="integrations" data-catalog-group data-domain="integrations"><div class="chapter-head"><h2>集成</h2><span class="chapter-count">1 项</span></div><div class="catalog-grid"><article class="catalog-card" data-entry data-domain="integrations">
+<div class="catalog-card-top"><h3>外部 MCP 集成</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-mcp</code>
 <p>管理外部 MCP Server 连接，把远端工具导入执行环境。</p>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/integrations/ant3-mcp/plugin.json">Manifest ↗</a> <a href="architecture.html#integrations-ant3-mcp">内部模块</a></div>
-</article></div></section><section class="chapter" id="connectors" data-catalog-group><h2>设备传输</h2><div class="catalog-grid"><article class="catalog-card" data-entry>
-<h3>SSH 设备连接器</h3><code>ant3-ssh</code> <span class="tag">默认停用</span>
-<p>由 Server 注册的传输插件。通过 OpenSSH 隧道为配对设备提供可配置的连接路径。</p>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/crates/ant3-server/src/link/transport/ssh/tunnel.rs">注册源码 ↗</a> <a href="architecture.html#ant3-server">内部模块</a></div>
-</article></div></section><section class="chapter" id="memory" data-catalog-group><h2>记忆</h2><div class="catalog-grid"><article class="catalog-card" data-entry>
-<h3>记忆召回</h3><code>ant3-memory</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/integrations/ant3-mcp/plugin.json">Manifest ↗</a> <a href="architecture.html#integrations-ant3-mcp">内部源码模块</a></div>
+</article></div></section><section class="chapter" id="connectors" data-catalog-group data-domain="connectors"><div class="chapter-head"><h2>设备传输</h2><span class="chapter-count">1 项</span></div><div class="catalog-grid"><article class="catalog-card" data-entry data-domain="connectors">
+<div class="catalog-card-top"><h3>SSH 设备连接器</h3><span class="badge badge-ready">宿主装配 · 默认启用</span></div>
+<code class="plugin-id">ant3-ssh</code>
+<p>由 Server 装配的传输插件，基于 OpenSSH 正向隧道与反向中继为跨设备配对环境提供加密连接路径。</p>
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/crates/ant3-server/src/link/transport/ssh/tunnel.rs">注册源码 ↗</a> <a href="architecture.html#ant3-server">内部源码模块</a></div>
+</article></div></section><section class="chapter" id="memory" data-catalog-group data-domain="memory"><div class="chapter-head"><h2>记忆</h2><span class="chapter-count">1 项</span></div><div class="catalog-grid"><article class="catalog-card" data-entry data-domain="memory">
+<div class="catalog-card-top"><h3>记忆召回</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-memory</code>
 <p>查询导入的 Agent 历史、设备记忆与工作坊记忆。</p><dl class="signatures"><div><dt>工具</dt><dd><code>history.lookup</code></dd></div><div><dt>动作</dt><dd><code>memory.recall</code> <code>memory.learn</code> <code>memory.documents.write</code></dd></div><div><dt>作业</dt><dd><code>memory.learning</code></dd></div><div><dt>配置</dt><dd><code>memory.recall</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/memory/ant3-memory/plugin.json">Manifest ↗</a> <a href="architecture.html#memory-ant3-memory">内部模块</a></div>
-</article></div></section><section class="chapter" id="knowledge" data-catalog-group><h2>知识</h2><div class="catalog-grid"><article class="catalog-card" data-entry>
-<h3>知识检索</h3><code>ant3-knowledge</code> 
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/memory/ant3-memory/plugin.json">Manifest ↗</a> <a href="architecture.html#memory-ant3-memory">内部源码模块</a></div>
+</article></div></section><section class="chapter" id="knowledge" data-catalog-group data-domain="knowledge"><div class="chapter-head"><h2>知识</h2><span class="chapter-count">1 项</span></div><div class="catalog-grid"><article class="catalog-card" data-entry data-domain="knowledge">
+<div class="catalog-card-top"><h3>知识检索</h3><span class="badge badge-ready">默认启用</span></div>
+<code class="plugin-id">ant3-knowledge</code>
 <p>搜索已授权的工作区索引与工作坊知识。</p><dl class="signatures"><div><dt>工具</dt><dd><code>knowledge.search</code></dd></div><div><dt>动作</dt><dd><code>knowledge.read</code> <code>knowledge.recall</code> <code>knowledge.write</code> <code>knowledge.harvest</code> <code>knowledge.harvest_event</code> <code>knowledge.environment_search</code> <code>knowledge.index_scan</code></dd></div><div><dt>作业</dt><dd><code>knowledge.indexer</code></dd></div><div><dt>配置</dt><dd><code>knowledge.search</code></dd></div><div><dt>事件</dt><dd><code>audit_passed</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/knowledge/ant3-knowledge/plugin.json">Manifest ↗</a> <a href="architecture.html#knowledge-ant3-knowledge">内部模块</a></div>
-</article></div></section><section class="chapter" id="observers" data-catalog-group><h2>观测</h2><div class="catalog-grid"><article class="catalog-card" data-entry>
-<h3>OpenTelemetry 遥测</h3><code>ant3-telemetry</code> <span class="tag">开发中 · 强制停用</span>
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/knowledge/ant3-knowledge/plugin.json">Manifest ↗</a> <a href="architecture.html#knowledge-ant3-knowledge">内部源码模块</a></div>
+</article></div></section><section class="chapter" id="observers" data-catalog-group data-domain="observers"><div class="chapter-head"><h2>观测</h2><span class="chapter-count">1 项</span></div><div class="catalog-grid"><article class="catalog-card" data-entry data-domain="observers">
+<div class="catalog-card-top"><h3>OpenTelemetry 遥测</h3><span class="badge badge-dev">开发中 · 强制停用</span></div>
+<code class="plugin-id">ant3-telemetry</code>
 <p>按 OpenObserve 配置上报新任务的执行 Trace。</p><dl class="signatures"><div><dt>动作</dt><dd><code>telemetry.export</code></dd></div><div><dt>作业</dt><dd><code>telemetry.exporter</code></dd></div></dl>
-<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/observers/ant3-telemetry/plugin.json">Manifest ↗</a> <a href="architecture.html#observers-ant3-telemetry">内部模块</a></div>
+<div class="record-links"><a href="https://github.com/ant3labs/ant3/blob/main/plugins/observers/ant3-telemetry/plugin.json">Manifest ↗</a> <a href="architecture.html#observers-ant3-telemetry">内部源码模块</a></div>
 </article></div></section></div></div></div></main>
 <footer class="site-footer"><div class="container footer-inner">
-<div><a class="brand" href="index.html">Ant³ Labs</a><p>开源、本地优先的多 Agent 协作平台</p></div>
-<div><a href="https://github.com/ant3labs/ant3">GitHub</a> <a href="https://github.com/ant3labs/ant3/blob/main/docs/README.md">文档</a> <a href="https://github.com/ant3labs/ant3/blob/main/LICENSE">MIT 许可</a> <a href="https://github.com/ant3labs/ant3/blob/main/CONTRIBUTING.md">贡献指南</a></div>
+<div>
+<a class="brand" href="index.html"><img src="assets/github-avatar.png" alt="" width="30" height="30"><span>Ant<sup class="brand-sup">3</sup> Labs</span></a>
+<p>开源、本地优先的多 Agent 协作平台 · Pre-1.0 开源项目（MIT 许可）</p>
+</div>
+<div class="footer-links">
+<a href="swarm.html">蚁群协作</a>
+<a href="harness.html">内置 Harness</a>
+<a href="plugins.html">插件目录</a>
+<a href="architecture.html">内核架构</a>
+<a href="https://github.com/ant3labs/ant3/blob/main/docs/README.md">文档导航 ↗</a>
+<a href="https://github.com/ant3labs/ant3">GitHub ↗</a>
+<a href="https://github.com/ant3labs/ant3/blob/main/LICENSE">MIT 许可</a>
+<a href="https://github.com/ant3labs/ant3/blob/main/CONTRIBUTING.md">贡献指南</a>
+</div>
 </div></footer>
 </body></html>

@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>各端使用 — Ant³</title>
-<meta name="description" content="Ant³ Server、CLI、macOS、iOS、iPadOS、HTTP、MCP 和 Rust 嵌入的使用方式。">
+<meta name="description" content="Ant³ Server v0.2.0、CLI、macOS、iOS/iPadOS、HTTP API、MCP 与 Rust 嵌入式 SDK 使用指南。">
 <meta property="og:title" content="各端使用 — Ant³">
-<meta property="og:description" content="Ant³ Server、CLI、macOS、iOS、iPadOS、HTTP、MCP 和 Rust 嵌入的使用方式。">
+<meta property="og:description" content="Ant³ Server v0.2.0、CLI、macOS、iOS/iPadOS、HTTP API、MCP 与 Rust 嵌入式 SDK 使用指南。">
 <meta property="og:type" content="website">
 <link rel="canonical" href="https://ant3labs.github.io/ant3/start.html"><meta property="og:url" content="https://ant3labs.github.io/ant3/start.html"><meta property="og:image" content="https://ant3labs.github.io/ant3/assets/social-preview.png"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/github-avatar.png" type="image/png">
@@ -14,32 +14,62 @@
 <script src="site.js" defer></script>
 </head>
 <body>
-<a class="skip" href="#main">跳至内容</a>
+<a class="skip" href="#main">跳至正文</a>
 <header class="site-header"><div class="container header-inner">
-<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="40" height="40">Ant³</a>
+<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="36" height="36"><span>Ant<sup class="brand-sup">3</sup></span></a>
 <nav aria-label="主导航"><a href="swarm.html">蚁群协作</a><a href="harness.html">内置 Harness</a><a href="platform.html">插件化平台</a><a href="plugins.html">插件目录</a><a href="architecture.html">内核架构</a><a href="start.html" aria-current="page">各端使用</a></nav>
+<div class="header-actions">
+<a class="release-pill" href="https://github.com/ant3labs/ant3/releases/latest">v0.2.0</a>
 <a class="github" href="https://github.com/ant3labs/ant3">GitHub ↗</a>
+</div>
 </div></header>
-<main id="main"><div class="container article"><header class="article-title"><h1>各端使用</h1><p class="lede">从宿主部署到移动配对，选择适合你的使用方式。这里以开发主线为准。</p></header>
-<div class="article-layout"><nav class="contents" aria-label="本页目录"><span>本页内容</span><a href="#section-1">Server 与 CLI</a><a href="#section-2">macOS 原生工作坊</a><a href="#section-3">iPhone 与 iPad</a><a href="#section-4">HTTP、MCP 和 Rust 集成</a></nav>
-<div class="article-body"><div class="install"><div class="actions"><a class="button" href="https://github.com/ant3labs/ant3/releases/latest">下载最新版 Server ↗</a><a class="button secondary" href="https://github.com/ant3labs/ant3/blob/main/docs/getting-started.zh-CN.md">阅读完整入门指南 ↗</a></div><details><summary>Linux / macOS · 安装与启动</summary>
-<pre><code>./ant3 install
-~/.local/bin/ant3 up</code></pre></details>
-<details><summary>Windows · PowerShell</summary>
-<pre><code>.\ant3.exe install
-&amp; "$HOME\.local\bin\ant3.exe" up</code></pre></details>
-<details><summary>从源码离线体验内置 Harness</summary>
-<pre><code>cargo run --locked --example quickstart</code></pre></details>
-<details><summary>主线 CLI · 从对话到确认协作</summary>
+<main id="main"><div class="container article"><header class="article-title"><h1>各端使用</h1><p class="lede">从开箱即用的单文件 Server 到多端配对工作坊，再到 Rust 库与 MCP 集成，所有说明均对齐最新主线。</p></header>
+<div class="article-layout"><nav class="contents" aria-label="本页目录"><span>本页目录</span><a href="#section-1">Server 与 CLI（v0.2.0 已发布）</a><a href="#section-2">macOS 原生工作坊（开发中）</a><a href="#section-3">iPhone 与 iPad（开发中）</a><a href="#section-4">HTTP、MCP 与 Rust 嵌入</a></nav>
+<div class="article-body"><div class="install">
+<div class="actions"><a class="button" href="https://github.com/ant3labs/ant3/releases/latest">下载 Ant³ Server v0.2.0 ↗</a><a class="button secondary" href="https://github.com/ant3labs/ant3/blob/main/docs/getting-started.zh-CN.md">阅读完整使用指南 ↗</a></div>
+<p class="callout-note">公开发行包包含 Linux（x86_64 / ARM64）、macOS（Apple Silicon / Intel）与 Windows（x86_64 / ARM64）单文件二进制及 <code>SHA256SUMS</code>。无需安装 Rust 工具链即可运行。</p>
+<details open><summary>1. 安装并启动 Server（Linux / macOS / Windows）</summary>
+<pre><code># Linux / macOS
+./ant3 install
+~/.local/bin/ant3 up --data-dir "$HOME/.ant3"
+
+# Windows PowerShell（随后打开新终端运行 ant3 up）
+.\ant3.exe install
+ant3 up</code></pre></details>
+<details><summary>2. 配置模型服务（环境变量或 OpenCode Go）</summary>
+<pre><code>export ANT3_OPENAI_RESPONSES_BASE_URL=https://api.openai.com/v1
+export ANT3_OPENAI_RESPONSES_MODEL=gpt-6-luna
+export ANT3_OPENAI_RESPONSES_API_KEY="your-key"
+ant3 up --data-dir "$HOME/.ant3"
+
+# 或离线验证内置 Harness（无需模型凭证）
+ant3 doctor --harness</code></pre></details>
+<details><summary>3. 从工作坊对话到确认协作提案</summary>
 <pre><code>ant3 chat send "请拟定发布计划" --key release-plan-1
 ant3 chat history
 ant3 runs show RUN_ID
 ant3 chat confirm RUN_ID --file PLAN.md
 ant3 board list</code></pre>
-<p>将 RUN_ID 替换为实际的工作坊轮次 Run，并先把要确认的协作提案保存为 PLAN.md。用各子命令的 --help 查看参数。</p></details>
-</div><section class="chapter" id="section-1"><h2>Server 与 CLI</h2><p class="section-summary">Linux、macOS、Windows 支持独立 Server 与 CLI。选择与处理器匹配的资产，核对 SHA-256。</p><dl class="feature-list"><div><dt>安装并启动</dt><dd>在 macOS 或 Linux 运行 ./ant3 install，再运行 ~/.local/bin/ant3 up。Windows 在 PowerShell 运行 .\ant3.exe install，在新终端运行 ant3 up。</dd></div><div><dt>配置模型</dt><dd>为内置 Harness 配置模型服务和模型，再提交真实任务。源码可用 cargo run --locked --example quickstart 离线体验执行循环。</dd></div><div><dt>工作坊和蚂蚁名册</dt><dd>主线的 ant3 chat 支持消息、历史、附件和协作提案确认。ant3 ants 管理名册，ant3 runs 可直接发起和跟进 Run。</dd></div><div><dt>任务与协作</dt><dd>使用 ant3 board 查看和处置任务。主线提供定向输入、追问、回复与审批。对可重试的写操作沿用相同请求键。</dd></div><div><dt>系统差异</dt><dd>独立 Server 是包含内置 Harness、SQLite 与浏览器运行时的单一可执行文件；原生 Mac 桌面控制由桌面构建提供。Windows 原生包当前为预览。</dd></div><div><dt>运维和自动化</dt><dd>使用 ant3 debug 查看诊断，ant3 backup 管理备份。主线提供 ant3 share、ant3 plugins 和 ant3 mcp connections 管理入口；按 --help 确认可用命令，JSON 输出供脚本使用。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/server-install.md">阅读技术文档 ↗</a></section><section class="chapter" id="section-2"><h2>macOS 原生工作坊</h2><p class="section-summary">SwiftUI 客户端内置本机运行时，可连接其他已配对设备。客户端处于开发中。</p><dl class="feature-list"><div><dt>工作坊</dt><dd>在输入区持续对话，发送附件并审阅对话内的协作提案。确认后进入独立任务跟进，工作坊本身继续保留。</dd></div><div><dt>任务和交付物</dt><dd>在任务详情查看执行时间线、分工和产物，根据结果验收或退回；成果库集中查看已完成工作和已发布文件。</dd></div><div><dt>内核与插件设置</dt><dd>按设备配置模型服务、Preset、插件、MCP、个人记忆、蚁群知识和定时任务。插件状态与运行时配置由宿主管理。</dd></div><div><dt>本机与共享环境</dt><dd>Mac App 启动并连接随包提供的 ant3-kernel，支持与其他设备配对和切换环境。运行时保留业务状态，客户端独立保存界面偏好。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/chat.zh-CN.md">阅读技术文档 ↗</a></section><section class="chapter" id="section-3"><h2>iPhone 与 iPad</h2><p class="section-summary">iOS / iPadOS 客户端连接 Mac 或 Server 上的运行时，继续同一个工作坊。客户端处于开发中。</p><dl class="feature-list"><div><dt>连接环境</dt><dd>从头像进入「我 → 添加环境」，扫描宿主配对码或粘贴配对链接。可添加、重命名和切换多个环境。</dd></div><div><dt>随时跟进</dt><dd>持续对话、查看协作提案、任务时间线、分工、产物和待验收列表，手机切到后台后宿主继续执行。</dd></div><div><dt>移动能力</dt><dd>提供离线环境缓存、待发送队列与失败重试。已授权环境可检查任务更新并通知，后台刷新时机由系统调度。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/remote-access.zh-CN.md">阅读技术文档 ↗</a></section><section class="chapter" id="section-4"><h2>HTTP、MCP 和 Rust 集成</h2><p class="section-summary">按集成深度选择稳定的入口与作用域。</p><dl class="feature-list"><div><dt>HTTP API</dt><dd>运行器、客户端和 CLI 复用服务端业务状态。按设备授权访问任务、会话、执行、插件和产物，活动可按 SSE 游标续读。</dd></div><div><dt>MCP 客户端与服务端</dt><dd>接入外部工具可管理 MCP 连接；其他应用可经 ant3 mcp serve 访问当前导出的已授权只读工具。</dd></div><div><dt>Rust 嵌入</dt><dd>从 ant3-harness 的离线示例开始，注册 Model、Tool、Source、Policy 或 Observer，按需提供自有 SessionStore 与执行入口。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/workspace.zh-CN.md">阅读技术文档 ↗</a></section></div></div></div></main>
+<p>将 <code>RUN_ID</code> 替换为实际工作坊轮次 ID，确认前将目标提案内容保存为 <code>PLAN.md</code>。各子命令参数以 <code>--help</code> 为准。</p></details>
+<details><summary>4. 从源码编译或离线运行 Harness 示例</summary>
+<pre><code># 需要 Rust 1.99+
+cargo run --locked --example quickstart
+cargo run --locked -p ant3-cli -- doctor --harness</code></pre></details>
+</div><section class="chapter" id="section-1"><h2>Server 与 CLI（v0.2.0 已发布）</h2><p class="section-summary">为 Linux、macOS 与 Windows 提供开箱即用的单文件 Server 与 CLI（支持 x86_64 与 ARM64，附 SHA256SUMS 校验）。</p><dl class="feature-list"><div class="feature-card"><dt>一行命令安装并启动</dt><dd>内置 Harness、SQLite 与浏览器运行时，无需提前安装 Rust。macOS / Linux 运行 ./ant3 install &amp;&amp; ~/.local/bin/ant3 up；Windows 在 PowerShell 执行 .\ant3.exe install 后运行 ant3 up。</dd></div><div class="feature-card"><dt>多协议模型配置与发现</dt><dd>支持通过 ANT3_* 环境变量、models save 或 Codex 配置读取模型服务；支持 OpenCode Go 网关自动路径补全与 /v1/models 目录拉取（含上下文窗口与 Free 标记）。</dd></div><div class="feature-card"><dt>工作坊、名册与直接 Run</dt><dd>主线提供 ant3 chat（消息、历史、附件与提案确认）、ant3 ants（蚂蚁名册）与 ant3 runs（直接发起与追踪 Run）。</dd></div><div class="feature-card"><dt>任务板与幂等写控制</dt><dd>使用 ant3 board 发布、列表、查看与审批任务；支持定向补充输入、回答提问与暂停/恢复。可重试写操作遵循 Idempotency-Key 幂等契约。</dd></div><div class="feature-card"><dt>系统平台差异说明</dt><dd>独立 Server 包含跨平台浏览器与文档能力；macOS 原生桌面窗口控制由桌面构建提供；Windows 原生打包当前处于预览阶段。</dd></div><div class="feature-card"><dt>运维诊断与自动化脚本</dt><dd>ant3 doctor 自检健康状态（--harness 可离线验证内核）；ant3 debug 深度排查执行现场；ant3 backup / plugins / mcp 满足脚本运维，加 --json 输出结构化结果。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/server-install.md">阅读对应技术文档 ↗</a></section><section class="chapter" id="section-2"><h2>macOS 原生工作坊（开发中）</h2><p class="section-summary">基于 SwiftUI 打造的原生桌面客户端，随包集成 ant3-kernel，兼顾本地专注体验与跨设备协作。</p><dl class="feature-list"><div class="feature-card"><dt>原生工作坊交互</dt><dd>支持持续长对话、拖拽图片与文件附件，并在对话流内直接审阅、编辑与确认 OpenUI 协作提案；确认后任务独立运转，工作坊保持畅通。</dd></div><div class="feature-card"><dt>任务时间线与成果库</dt><dd>实时查看蚁群分工、子任务树、进展与产物快照，按标准一键验收或退回返工；成果库集中归档所有已完成任务与发布文件。</dd></div><div class="feature-card"><dt>全量设备与插件配置台</dt><dd>在图形界面按设备管理模型服务、Preset 模板、内置插件开关、MCP 连接、个人记忆、蚁群知识与定时自动化规则。</dd></div><div class="feature-card"><dt>双库隔离与共享环境</dt><dd>客户端 UI 偏好与配对环境独立存储在 desktop.db，业务状态由内置 ant3-kernel 写入 ant3.db，并支持随时切换或配对其他远端宿主。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/chat.zh-CN.md">阅读对应技术文档 ↗</a></section><section class="chapter" id="section-3"><h2>iPhone 与 iPad（开发中）</h2><p class="section-summary">通过配对连接 Mac 或服务器上的 Ant³ 运行时，随时随地接续同一个工作坊与任务板。</p><dl class="feature-list"><div class="feature-card"><dt>扫码配对与多环境切换</dt><dd>在「我 → 添加环境」扫描宿主配对二维码或粘贴链接即可完成授权，支持保存、重命名与无缝切换多台 Mac 或服务器环境。</dd></div><div class="feature-card"><dt>移动端全流程跟进与验收</dt><dd>完整支持工作坊续聊、提案确认、任务时间线、附件与 Markdown 预览及验收操作；手机切入后台后，宿主端任务仍持续运行。</dd></div><div class="feature-card"><dt>离线缓存与可靠队列</dt><dd>内置环境级离线缓存（ios.db）、待发送队列与失败重试，凭据存入系统钥匙串，并可在授权后接收任务进展通知。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/remote-access.zh-CN.md">阅读对应技术文档 ↗</a></section><section class="chapter" id="section-4"><h2>HTTP、MCP 与 Rust 嵌入</h2><p class="section-summary">针对外部系统集成与二次开发，提供稳定的协议层与 Rust SDK 入口。</p><dl class="feature-list"><div class="feature-card"><dt>HTTP API 与 SSE 游标流</dt><dd>桌面端、移动端与 CLI 均基于同一套 Bearer 认证 HTTP 接口运行；活动事件流支持 SSE 游标断点续读与历史分页检索。</dd></div><div class="feature-card"><dt>MCP 双向连接与服务</dt><dd>通过 ant3 mcp connections 管理外部工具接入；运行 ant3 mcp serve 可将当前获授权的只读工具以标准 MCP stdio 协议暴露给外部应用。</dd></div><div class="feature-card"><dt>Rust 嵌入式 SDK</dt><dd>可直接引入 ant3-harness 作为独立单 Agent 执行库，注册自定义 Model、Tool、Source、Policy 与 Observer，或参考 cargo run --locked --example quickstart。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/workspace.zh-CN.md">阅读对应技术文档 ↗</a></section></div></div></div></main>
 <footer class="site-footer"><div class="container footer-inner">
-<div><a class="brand" href="index.html">Ant³ Labs</a><p>开源、本地优先的多 Agent 协作平台</p></div>
-<div><a href="https://github.com/ant3labs/ant3">GitHub</a> <a href="https://github.com/ant3labs/ant3/blob/main/docs/README.md">文档</a> <a href="https://github.com/ant3labs/ant3/blob/main/LICENSE">MIT 许可</a> <a href="https://github.com/ant3labs/ant3/blob/main/CONTRIBUTING.md">贡献指南</a></div>
+<div>
+<a class="brand" href="index.html"><img src="assets/github-avatar.png" alt="" width="30" height="30"><span>Ant<sup class="brand-sup">3</sup> Labs</span></a>
+<p>开源、本地优先的多 Agent 协作平台 · Pre-1.0 开源项目（MIT 许可）</p>
+</div>
+<div class="footer-links">
+<a href="swarm.html">蚁群协作</a>
+<a href="harness.html">内置 Harness</a>
+<a href="plugins.html">插件目录</a>
+<a href="architecture.html">内核架构</a>
+<a href="https://github.com/ant3labs/ant3/blob/main/docs/README.md">文档导航 ↗</a>
+<a href="https://github.com/ant3labs/ant3">GitHub ↗</a>
+<a href="https://github.com/ant3labs/ant3/blob/main/LICENSE">MIT 许可</a>
+<a href="https://github.com/ant3labs/ant3/blob/main/CONTRIBUTING.md">贡献指南</a>
+</div>
 </div></footer>
 </body></html>

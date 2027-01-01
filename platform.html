@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>插件化平台 — Ant³</title>
-<meta name="description" content="了解 Ant³ 的 Plugin API、Plugin Host、通用 Contribution 和本地优先架构。">
+<meta name="description" content="了解 Ant³ 的 Plugin API、Plugin Host 按次授权、通用 Contribution 运行时、Storage Domain 与跨设备配对。">
 <meta property="og:title" content="插件化平台 — Ant³">
-<meta property="og:description" content="了解 Ant³ 的 Plugin API、Plugin Host、通用 Contribution 和本地优先架构。">
+<meta property="og:description" content="了解 Ant³ 的 Plugin API、Plugin Host 按次授权、通用 Contribution 运行时、Storage Domain 与跨设备配对。">
 <meta property="og:type" content="website">
 <link rel="canonical" href="https://ant3labs.github.io/ant3/platform.html"><meta property="og:url" content="https://ant3labs.github.io/ant3/platform.html"><meta property="og:image" content="https://ant3labs.github.io/ant3/assets/social-preview.png"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="assets/github-avatar.png" type="image/png">
@@ -14,17 +14,32 @@
 <script src="site.js" defer></script>
 </head>
 <body>
-<a class="skip" href="#main">跳至内容</a>
+<a class="skip" href="#main">跳至正文</a>
 <header class="site-header"><div class="container header-inner">
-<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="40" height="40">Ant³</a>
+<a class="brand" href="index.html" aria-label="Ant³ 首页"><img src="assets/github-avatar.png" alt="" width="36" height="36"><span>Ant<sup class="brand-sup">3</sup></span></a>
 <nav aria-label="主导航"><a href="swarm.html">蚁群协作</a><a href="harness.html">内置 Harness</a><a href="platform.html" aria-current="page">插件化平台</a><a href="plugins.html">插件目录</a><a href="architecture.html">内核架构</a><a href="start.html">各端使用</a></nav>
+<div class="header-actions">
+<a class="release-pill" href="https://github.com/ant3labs/ant3/releases/latest">v0.2.0</a>
 <a class="github" href="https://github.com/ant3labs/ant3">GitHub ↗</a>
+</div>
 </div></header>
-<main id="main"><div class="container article"><header class="article-title"><h1>插件化平台</h1><p class="lede">模型、工具、自动化、记忆和蚁群编排通过插件提供，宿主负责运行、授权和持久状态。</p></header>
-<div class="article-layout"><nav class="contents" aria-label="本页目录"><span>本页内容</span><a href="#section-1">Rust 插件化平台</a><a href="#section-2">本地优先与跨设备</a></nav>
-<div class="article-body"><section class="chapter" id="section-1"><h2>Rust 插件化平台</h2><p class="section-summary">宿主负责运行、权限和持久化，插件提供蚁群策略、执行能力和面向用户的扩展。</p><dl class="feature-list"><div><dt>Plugin API</dt><dd>Manifest 描述版本、能力、配置与权限，类型化契约覆盖 Harness、模型、编排器、工具、传输和宿主端口。</dd></div><div><dt>Plugin Host</dt><dd>统一注册、冲突校验、按 Run 授权、调用与生命周期。停用会撤回相关能力并清理后台任务，保留持久状态。</dd></div><div><dt>Contribution</dt><dd>工具、配置、Action、Job 和领域事件由通用运行时消费。作业支持间隔、日历、文件、事件和 daemon 启动触发。</dd></div><div><dt>插件设置</dt><dd>字段 schema、默认值和校验从 Manifest 进入设置 API。现行通用设置支持设备级作用域。</dd></div><div><dt>Storage Domain</dt><dd>插件声明记录字段、索引与 schema 版本；Storage 管理建表、迁移、命名空间、CRUD、配额、事务与批准视图。</dd></div><div><dt>编排策略</dt><dd>Core 通过类型化运行接口参与设备和 Preset 选择、执行申请与回执结算，协作工具同样按 Run 授权。</dd></div><div><dt>MCP 双向接入</dt><dd>可发现外部 Streamable HTTP 或 stdio 服务的工具，并通过 Plugin Host 授权；内置的 Bridge 对会话提供已授权的只读能力。</dd></div><div><dt>ACP 状态</dt><dd>外部 ACP Harness 已有 stdio 适配和活动投影，当前处于开发状态，产品入口强制停用。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/plugins.zh-CN.md">阅读技术文档 ↗</a></section><section class="chapter" id="section-2"><h2>本地优先与跨设备</h2><p class="section-summary">宿主设备持有运行与数据，终端可通过配对访问同一个工作坊。</p><dl class="feature-list"><div><dt>SQLite 持久化</dt><dd>会话、任务、回执、设备授权和插件状态由宿主维护。工作区文件和数据库按备份边界一起管理。</dd></div><div><dt>模型与外部工具</dt><dd>配置的模型服务和外部工具按各自用途收到请求。授权工具按宿主用户权限和 Run 作用域运行，平台面向可信环境。</dd></div><div><dt>设备配对</dt><dd>共享 Gateway 管理配对、凭据和撤销，按环境候选地址重连。可按配置使用局域网、Tailnet、HTTPS 或 SSH。</dd></div><div><dt>远程 Worker</dt><dd>获授权客户端可执行符合可移植条件的纯文本叶子任务，结果回源工作坊。依赖本机附件或工具的任务留在本机。</dd></div><div><dt>备份和恢复</dt><dd>CLI 提供在线一致备份与停机恢复。备份含运行数据库和关联文件快照，恢复保留可确认的历史。</dd></div><div><dt>观测与运营</dt><dd>CLI 或 HTTP 按任务、Run、宿主、能量和插件查看状态；活动流支持游标和历史补读，遥测由观察插件管理。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/remote-access.zh-CN.md">阅读技术文档 ↗</a></section></div></div></div></main>
+<main id="main"><div class="container article"><header class="article-title"><h1>插件化平台</h1><p class="lede">宿主只管运行、授权与 SQLite 持久化；编排、模型、工具、记忆与知识全部通过强类型插件按需装配。</p></header>
+<div class="article-layout"><nav class="contents" aria-label="本页目录"><span>本页目录</span><a href="#section-1">Rust 插件化内核</a><a href="#section-2">本地优先与跨设备协作</a></nav>
+<div class="article-body"><ol class="concept-strip"><li><span class="strip-num">01</span><strong>强类型契约</strong><span>Plugin API 声明 Manifest、权限、动作、作业与领域事件</span></li><li><span class="strip-num">02</span><strong>插件自有数据域</strong><span>Storage Domain 提供命名空间表、配额与宿主批准视图</span></li><li><span class="strip-num">03</span><strong>本地优先网关</strong><span>数据留在本机 SQLite，配对终端通过多路径安全接入</span></li></ol><section class="chapter" id="section-1"><h2>Rust 插件化内核</h2><p class="section-summary">宿主只维护运行、授权与持久化边界，业务能力以统一插件形态装配，彻底告别硬编码分支。</p><dl class="feature-list"><div class="feature-card"><dt>类型化 Plugin API</dt><dd>通过 Manifest 自描述版本、能力、配置与权限；强类型契约覆盖 Harness、ModelBackend、Orchestrator、Tool、TransportProvider 与受限宿主端口。</dd></div><div class="feature-card"><dt>Plugin Host 按次授权</dt><dd>统一承担插件注册、冲突校验、生命周期管理与按 Run 最小权限授权。停用插件立即撤回能力并清理后台任务，同时保留历史数据。</dd></div><div class="feature-card"><dt>通用 Contribution 运行时</dt><dd>Tools、Settings、Actions、Jobs 与领域 Events 均由通用运行时调度；后台作业支持 interval、calendar、file、event 与 daemon 五类触发器。</dd></div><div class="feature-card"><dt>声明式插件配置</dt><dd>插件在 Manifest 中声明配置分区、字段 Schema、默认值与密钥标识，平台自动生成设置读写接口与参数校验（当前支持设备级作用域）。</dd></div><div class="feature-card"><dt>Storage Domain 插件数据域</dt><dd>插件可声明自有结构化数据表、索引与唯一约束；Storage 统一管理命名空间建表、增量迁移、配额、乐观锁与宿主批准的跨插件只读视图。</dd></div><div class="feature-card"><dt>Core 蚁群编排解耦</dt><dd>ant3-core 通过类型化 Orchestrator 与 PresetRouter 接口参与设备选择、选型路由与回执结算；停用 Core 后单 Agent 直接对话仍可正常运行。</dd></div><div class="feature-card"><dt>双向 MCP 集成</dt><dd>ant3-mcp 既可将外部 Streamable HTTP / stdio MCP Server 的工具映射导入运行环境，也能通过会话级 Bridge 向外安全导出本次 Run 的只读工具。</dd></div><div class="feature-card"><dt>外部 ACP 适配器状态</dt><dd>保留外部 ACP v1 stdio 适配与时间线投影代码；当前该插件处于 development 阶段，平台入口强制停用以保证主链路稳定。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/plugins.zh-CN.md">阅读对应技术文档 ↗</a></section><section class="chapter" id="section-2"><h2>本地优先与跨设备协作</h2><p class="section-summary">算力、状态与执行证据始终掌握在你的宿主设备手中，跨端设备通过受认证网关安全连入。</p><dl class="feature-list"><div class="feature-card"><dt>单机 SQLite 权威持久化</dt><dd>工作坊会话、任务板状态、工具回执、设备凭据与插件数据域全部落盘于宿主 SQLite（ant3.db），伴随工作区文件共同纳入备份边界。</dd></div><div class="feature-card"><dt>明确的外部访问边界</dt><dd>平台面向可信环境运行：模型推理与外部 MCP / 检索仅在按配置启用时向外发送请求，本地工具严格遵循宿主用户权限与 Run 作用域。</dd></div><div class="feature-card"><dt>共享网关与多路径配对</dt><dd>Built-in Gateway 统一管理设备配对、凭据签发与撤销；支持局域网、Tailnet、HTTPS 与内置 SSH 隧道（ant3-ssh）等多候选地址自动重连。</dd></div><div class="feature-card"><dt>可移植叶子任务远程执行</dt><dd>获授权的配对终端可作为远程 Worker 认领可移植的纯文本叶子任务，执行成果自动回传源工作坊；依赖本机附件或本地工具的任务留在宿主完成。</dd></div><div class="feature-card"><dt>在线一致备份与停机恢复</dt><dd>ant3 backup 支持不停机一致快照备份与停机恢复，打包数据库与关联文件快照，保证恢复后历史状态可核查。</dd></div><div class="feature-card"><dt>游标事件流与全链路观测</dt><dd>CLI 与 HTTP API 共享游标式实时事件流（支持 SSE 断点补读）；ant3 debug 覆盖任务、Run、蚁群能量与工作区，遥测由独立观测插件托管。</dd></div></dl><a class="source-link" href="https://github.com/ant3labs/ant3/blob/main/docs/remote-access.zh-CN.md">阅读对应技术文档 ↗</a></section></div></div></div></main>
 <footer class="site-footer"><div class="container footer-inner">
-<div><a class="brand" href="index.html">Ant³ Labs</a><p>开源、本地优先的多 Agent 协作平台</p></div>
-<div><a href="https://github.com/ant3labs/ant3">GitHub</a> <a href="https://github.com/ant3labs/ant3/blob/main/docs/README.md">文档</a> <a href="https://github.com/ant3labs/ant3/blob/main/LICENSE">MIT 许可</a> <a href="https://github.com/ant3labs/ant3/blob/main/CONTRIBUTING.md">贡献指南</a></div>
+<div>
+<a class="brand" href="index.html"><img src="assets/github-avatar.png" alt="" width="30" height="30"><span>Ant<sup class="brand-sup">3</sup> Labs</span></a>
+<p>开源、本地优先的多 Agent 协作平台 · Pre-1.0 开源项目（MIT 许可）</p>
+</div>
+<div class="footer-links">
+<a href="swarm.html">蚁群协作</a>
+<a href="harness.html">内置 Harness</a>
+<a href="plugins.html">插件目录</a>
+<a href="architecture.html">内核架构</a>
+<a href="https://github.com/ant3labs/ant3/blob/main/docs/README.md">文档导航 ↗</a>
+<a href="https://github.com/ant3labs/ant3">GitHub ↗</a>
+<a href="https://github.com/ant3labs/ant3/blob/main/LICENSE">MIT 许可</a>
+<a href="https://github.com/ant3labs/ant3/blob/main/CONTRIBUTING.md">贡献指南</a>
+</div>
 </div></footer>
 </body></html>
