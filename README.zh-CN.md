@@ -8,7 +8,7 @@
 
 [English](README.md) · [快速开始](#快速开始) · [文档](docs/README.md)
 
-[插件化内核](#架构) · [共享任务板](docs/task-board.zh-CN.md) · [MIT 许可证](LICENSE)
+[蚁群协作架构](#架构) · [共享任务板](docs/task-board.zh-CN.md) · [MIT 许可证](LICENSE)
 
 **Ant³（Ant3）是开源、本地优先的多 Agent 协作平台。** Rust 内核通过插件装配原生 Harness、模型后端、工具与蚁群编排。你可以在工作坊里持续和一个 Agent 对话，或确认协作提案，让蚁群在共享任务板上分工、共享证据并汇总成果。
 
@@ -45,11 +45,17 @@ Windows 在 PowerShell 中运行 `.\ant3.exe install`，再打开新终端执行
 
 ## 架构
 
-<img src="docs/images/architecture.zh-CN.svg" alt="Ant³ 插件化内核。宿主管理运行与 SQLite 持久化，Plugin Host 按次授权 Harness、模型、工具和 Core 蚁群编排。" width="840">
+### 蚁群协作
 
-宿主管理会话、执行和持久状态。Plugin Host 按每次运行装配和授权能力。原生 Harness 执行单 Agent 循环，模型、工具、记忆与知识通过插件提供。Core 插件通过共享任务板组织蚁群协作。
+<p align="center">
+  <img src="docs/images/architecture.zh-CN.svg" alt="Ant³ 蚁群协作。控制面供应对等 Agent，Agent 通过共享环境交换任务、成果和痕迹，协作状态保存在 SQLite 中。" width="400">
+</p>
 
-[插件机制](docs/plugins.zh-CN.md) · [现有能力](docs/capabilities.zh-CN.md) · [架构设计](docs/plugin-architecture.zh-CN.md)
+控制面按容量、权限和预算供应 Agent。对等 Agent 通过共享任务板认领、拆分和整合工作，在根任务黑板交换发现，沿着协作痕迹接力，并可按验收标准验证结果。[共享任务板](docs/task-board.zh-CN.md) · [协作机制与边界](docs/managed-agents.zh-CN.md)
+
+### 平台架构
+
+平台设计涵盖运行时宿主、按次授权的插件系统、直接执行与 Core 蚁群编排。[平台架构设计](docs/plugin-architecture.zh-CN.md) · [全景图（SVG）](docs/images/plugin-architecture.zh-CN.svg) · [现有能力](docs/capabilities.zh-CN.md)
 
 ## 项目状态
 

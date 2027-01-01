@@ -8,7 +8,7 @@
 
 [简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Documentation](docs/README.md)
 
-[Plugin architecture](#architecture) · [Shared task board](docs/task-board.zh-CN.md) · [MIT license](LICENSE)
+[Swarm architecture](#architecture) · [Shared task board](docs/task-board.zh-CN.md) · [MIT license](LICENSE)
 
 **Ant³ (Ant3) is an open-source, local-first platform for multi-agent collaboration.** Its Rust kernel loads the native harness, model backends, tools, and swarm orchestration as plugins. Keep working with one agent in a persistent Workshop conversation, or approve a proposal and let a swarm of agents divide the work, share evidence, and deliver a result through a shared task board.
 
@@ -45,11 +45,17 @@ The shared task board records tasks, evidence, and traces of prior work. Agents 
 
 ## Architecture
 
-<img src="docs/images/architecture.svg" alt="Ant³ plugin architecture. The runtime host owns execution and SQLite persistence. The Plugin Host authorizes the native harness, models, tools, and Core swarm orchestration per run." width="840">
+### Swarm collaboration
 
-The runtime host manages sessions, execution, and durable state. The Plugin Host assembles and authorizes capabilities per run. The native harness implements the single-agent loop, with plugins for models, tools, memory, and knowledge. The Core plugin powers swarm collaboration through the shared task board.
+<p align="center">
+  <img src="docs/images/architecture.svg" alt="Ant³ swarm collaboration. The control plane provisions peer agents, which exchange tasks, results, and traces through a shared environment backed by SQLite." width="400">
+</p>
 
-[Plugin system](docs/plugins.zh-CN.md) · [Implemented capabilities](docs/capabilities.zh-CN.md) · [Architecture design](docs/plugin-architecture.zh-CN.md)
+The control plane provisions agents within capacity, permission, and budget limits. Peer agents claim, split, and integrate work through the shared task board. They exchange findings on the root task's blackboard, follow collaboration traces, and can verify results against acceptance criteria. [Shared task board](docs/task-board.zh-CN.md) · [Managed agents](docs/managed-agents.zh-CN.md)
+
+### Platform architecture
+
+The platform design covers the runtime host, per-run plugin authorization, direct agent execution, and swarm orchestration through Core. [Platform architecture design](docs/plugin-architecture.zh-CN.md) · [Full diagram (SVG)](docs/images/plugin-architecture.zh-CN.svg) · [Implemented capabilities](docs/capabilities.zh-CN.md)
 
 ## Project status
 
