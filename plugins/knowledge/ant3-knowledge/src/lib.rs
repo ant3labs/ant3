@@ -229,7 +229,7 @@ pub fn guidance(
 ) -> Result<String> {
     let folders = host.folders()?;
     let mut out = String::from(
-        "\nUse knowledge.search (and knowledge.read for full text) whenever project facts, background notes, or local indexed files may help. Use knowledge.save to persist reusable facts or conclusions when requested.",
+        "\nKnowledge policy: Proactively call knowledge.search (and knowledge.read for full text) before answering project, architecture, documentation, or local workspace questions. Proactively call knowledge.save when durable project facts, architecture decisions, or reusable conclusions are established.",
     );
     if !folders.is_empty() {
         let action = if external {

@@ -19,7 +19,9 @@ pub fn history_available(host: &dyn LookupHost) -> bool {
 
 pub fn guidance(include_history: bool) -> String {
     let mut text = String::from(
-        "\nUse memory.search / memory.read to recall durable user preferences, conventions, or collaboration norms on demand. Use memory.save when the user asks you to remember a preference or convention.",
+        "\nMemory policy (be proactive): \
+(1) Before saying you do not know something about the user, their life, preferences, or conventions, check the Memory directory and call memory.read(id) or memory.search(query). \
+(2) Proactively call memory.save whenever the user naturally shares or confirms durable personal facts (name, family, city/location, job/role, ongoing projects), response preferences, or collaboration conventions—even if they do NOT explicitly say 'remember this'. Write a clear, concise title and self-contained sentence. Never save secrets, passwords, API keys, or one-off temporary chatter.",
     );
     if include_history {
         text.push_str(

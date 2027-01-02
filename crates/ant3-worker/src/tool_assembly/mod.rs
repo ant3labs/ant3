@@ -38,6 +38,12 @@ const INITIAL_WORK_TOOLS: &[&str] = &[
     "shell.run",
     "file.find",
     "file.grep",
+    "memory.search",
+    "memory.read",
+    "memory.save",
+    "knowledge.search",
+    "knowledge.read",
+    "knowledge.save",
     WORKSHOP_BACKGROUND_TASK_TOOL,
     WORKSHOP_HISTORY_TOOL,
 ];

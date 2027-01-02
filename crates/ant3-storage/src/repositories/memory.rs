@@ -513,16 +513,42 @@ impl crate::Database {
 
     pub fn learning_requests(&self, run: &str) -> PResult<Vec<String>> {
         self.transaction(|tx| {
-            let mut statement = tx.prepare(
+            let mut board_stmt = tx.prepare(
                 "SELECT i.text FROM task_inputs i JOIN board_members b ON b.root_id=i.root_id
                  JOIN run_input_cursors c ON c.run_id=b.run_id
                  WHERE b.run_id=? AND (i.run_id IS NULL OR i.run_id=b.run_id) AND i.seq<=c.seq
                  ORDER BY i.seq DESC LIMIT 4",
             )?;
-            statement
+            let board_rows: Vec<String> = board_stmt
                 .query_map([run], |row| row.get(0))?
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(Into::into)
+                .collect::<Result<Vec<_>, _>>()?;
+            if !board_rows.is_empty() {
+                return Ok(board_rows);
+            }
+            // Workshop direct chat runs are not in `board_members`; include recent turns
+            // from the same instance so short answers (e.g. "4 口人") retain context.
+            let mut chat_stmt = tx.prepare(
+                "SELECT input, coalesce(json_extract(report,'$.output'),'')
+                 FROM runs
+                 WHERE instance_id=(SELECT instance_id FROM runs WHERE id=?1)
+                   AND id<>?1
+                   AND created_at<=(SELECT created_at FROM runs WHERE id=?1)
+                 ORDER BY created_at DESC
+                 LIMIT 4",
+            )?;
+            let rows = chat_stmt
+                .query_map([run], |row| {
+                    let input: String = row.get(0)?;
+                    let output: String = row.get(1)?;
+                    if output.trim().is_empty() {
+                        Ok(format!("User: {input}"))
+                    } else {
+                        let clipped: String = output.chars().take(300).collect();
+                        Ok(format!("User: {input}\nAssistant: {clipped}"))
+                    }
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
         })
     }
 }
