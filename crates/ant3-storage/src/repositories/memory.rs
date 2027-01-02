@@ -422,13 +422,28 @@ impl crate::Database {
     pub fn save_auto_memories(&self, rows: &[MemoryUpsert], at: i64) -> PResult<usize> {
         self.immediate_transaction(|tx| {
             let mut saved = 0usize;
+            struct ExistingAutoRow {
+                rowid: i64,
+                origin: String,
+                text: Option<String>,
+                source_run: Option<String>,
+                updated_at: i64,
+            }
             for row in rows {
-                let existing: Option<(i64, String, Option<String>, Option<String>, i64)> = tx
+                let existing: Option<ExistingAutoRow> = tx
                     .query_row(
                         "SELECT rowid,origin,text,source_run,updated_at
                          FROM memory_records WHERE id=?",
                         [&row.id],
-                        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                        |r| {
+                            Ok(ExistingAutoRow {
+                                rowid: r.get(0)?,
+                                origin: r.get(1)?,
+                                text: r.get(2)?,
+                                source_run: r.get(3)?,
+                                updated_at: r.get(4)?,
+                            })
+                        },
                     )
                     .optional()?;
                 let rowid: Option<i64> = match existing {
@@ -455,10 +470,15 @@ impl crate::Database {
                         )?;
                         Some(id)
                     }
-                    Some((rowid, origin, Some(old_text), old_run, old_updated))
-                        if origin == "auto"
-                            && old_run.as_deref() != row.source_run.as_deref()
-                            && old_updated < row.at =>
+                    Some(ExistingAutoRow {
+                        rowid,
+                        origin,
+                        text: Some(old_text),
+                        source_run: old_run,
+                        updated_at: old_updated,
+                    }) if origin == "auto"
+                        && old_run.as_deref() != row.source_run.as_deref()
+                        && old_updated < row.at =>
                     {
                         tx.execute(
                             "UPDATE memory_records

@@ -44,17 +44,12 @@ async fn extract(
     report: &Value,
     cancel: CancellationToken,
 ) -> PResult<usize> {
-    let requests = store.learning_requests(run, request)?;
-    if requests.is_empty() {
+    let Some(prepared) = store.prepare_memory_learning(run, request, report)? else {
         return Ok(0);
-    }
-    let keys = store.learning_prior_labels(&requests.join("\n"))?;
-    let evidence = ant3_memory::collect_evidence(requests, report);
+    };
     let input = ModelInput {
-        system: super::prompts::MEMORY_EXTRACT.text.into(),
-        text: json!({"requests":evidence.requests,"receipts":evidence.receipts,"prior_labels":keys,
-            "success":evidence.successful})
-        .to_string(),
+        system: prepared.system_prompt,
+        text: prepared.input_json,
         tools: Vec::new(),
         turns: Vec::new(),
     };
@@ -86,5 +81,5 @@ async fn extract(
         .unwrap_or(body);
     let candidates: Vec<Value> =
         serde_json::from_str(body).map_err(|_| fault(422, "memory_invalid_reply"))?;
-    store.learn_private(run, now(), &evidence, &candidates)
+    store.learn_private(run, now(), &prepared.evidence, &candidates)
 }

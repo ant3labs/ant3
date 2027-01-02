@@ -1,4 +1,4 @@
-use ant3_plugin_api::context::{MemoryToolHost, RecordScope, RunScopeMode};
+use ant3_plugin_api::context::{MemorySaveInput, MemoryToolHost, RecordScope, RunScopeMode};
 use ant3_plugin_api::history::{Lookup, LookupHost};
 use ant3_plugin_api::{Capability, Output, PluginKind, PluginManifest, Spec, StaticPlugin};
 use serde_json::json;
@@ -142,7 +142,16 @@ fn save_capability(host: Arc<dyn MemoryToolHost>, run: String, mode: RunScopeMod
                     .and_then(RecordScope::parse);
                 tokio::task::spawn_blocking(move || {
                     service
-                        .save_memory(&run, mode, id.as_deref(), &title, &text, scope)
+                        .save_memory(
+                            &run,
+                            mode,
+                            MemorySaveInput {
+                                id: id.as_deref(),
+                                title: &title,
+                                text: &text,
+                                scope,
+                            },
+                        )
                         .map(Output::write)
                 })
                 .await

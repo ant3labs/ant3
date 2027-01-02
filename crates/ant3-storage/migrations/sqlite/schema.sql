@@ -252,8 +252,10 @@ CREATE TABLE IF NOT EXISTS colony_environment_entries (
     path TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('file','directory')),
     modified_at INTEGER,
+    modified_ns INTEGER,
     size INTEGER,
     content_indexed INTEGER NOT NULL DEFAULT 0,
+    content_hash TEXT,
     PRIMARY KEY (folder_id, path)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS colony_environment_chunks (

@@ -28,19 +28,42 @@ pub(super) fn ranked(
 
     let mut hits = Vec::new();
     let mut seen_keys = HashSet::new();
+    let mut seen_colony_topics = HashSet::new();
     for row in host.ranked_rows(scopes, &expr, 96)? {
         let mut item = decode(&row.body, at)?;
         item.scope = row.scope;
         item.origin = row.origin;
 
-        // Deduplicate by (topic, aspect): because storage orders `colony` before
-        // `personal`, layered Colony inheritance naturally lets Colony win conflicts.
-        let dedup_key = (
-            item.topic.trim().to_lowercase(),
-            item.aspect.trim().to_lowercase(),
-        );
+        let norm_topic = item.topic.trim().to_lowercase();
+        let norm_title = item
+            .title
+            .as_deref()
+            .map(|t| t.trim().to_lowercase())
+            .filter(|t| !t.is_empty());
+        let norm_aspect = item.aspect.trim().to_lowercase();
+
+        // Storage orders `colony` before `personal`. Suppress duplicate keys AND
+        // suppress `personal` entries whose topic/title conflicts with an already-accepted
+        // `colony` entry so Colony strictly wins layered inheritance conflicts.
+        let dedup_key = (norm_topic.clone(), norm_aspect.clone());
         if !seen_keys.insert(dedup_key) {
             continue;
+        }
+        if item.scope == RecordScope::Personal {
+            if seen_colony_topics.contains(&norm_topic)
+                || norm_title
+                    .as_ref()
+                    .is_some_and(|t| seen_colony_topics.contains(t))
+            {
+                continue;
+            }
+        } else if item.scope == RecordScope::Colony {
+            if !norm_topic.is_empty() {
+                seen_colony_topics.insert(norm_topic.clone());
+            }
+            if let Some(t) = norm_title.as_ref() {
+                seen_colony_topics.insert(t.clone());
+            }
         }
 
         let labels = std::iter::once(&item.topic)

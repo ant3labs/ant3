@@ -51,7 +51,7 @@ impl crate::Database {
     pub fn colony_folder_known_files(&self, folder_id: &str) -> PResult<KnownFiles> {
         self.transaction(|tx| {
             let mut stmt = tx.prepare(
-                "SELECT path, modified_at, size, content_indexed
+                "SELECT path, modified_at, modified_ns, size, content_indexed, content_hash
                  FROM colony_environment_entries
                  WHERE folder_id=?1 AND kind='file'",
             )?;
@@ -59,14 +59,18 @@ impl crate::Database {
             let rows = stmt.query_map([folder_id], |row| {
                 let path: String = row.get(0)?;
                 let modified_at: Option<i64> = row.get(1)?;
-                let size: Option<i64> = row.get(2)?;
-                let content_indexed: i64 = row.get(3)?;
+                let modified_ns: Option<i64> = row.get(2)?;
+                let size: Option<i64> = row.get(3)?;
+                let content_indexed: i64 = row.get(4)?;
+                let content_hash: Option<String> = row.get(5)?;
                 Ok((
                     path,
                     KnownFile {
                         modified_at,
+                        modified_ns,
                         size: size.and_then(|v| u64::try_from(v).ok()),
                         content_indexed: content_indexed != 0,
+                        content_hash,
                     },
                 ))
             })?;
@@ -430,13 +434,15 @@ pub fn finish_scan(
 
         // Upsert current entries.
         let mut upsert_entry = tx.prepare(
-            "INSERT INTO colony_environment_entries(folder_id,path,kind,modified_at,size,content_indexed)
-             VALUES(?1,?2,?3,?4,?5,?6)
+            "INSERT INTO colony_environment_entries(folder_id,path,kind,modified_at,modified_ns,size,content_indexed,content_hash)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
              ON CONFLICT(folder_id,path) DO UPDATE SET
                 kind=excluded.kind,
                 modified_at=excluded.modified_at,
+                modified_ns=excluded.modified_ns,
                 size=excluded.size,
-                content_indexed=excluded.content_indexed",
+                content_indexed=excluded.content_indexed,
+                content_hash=excluded.content_hash",
         )?;
         for entry in &scan.entries {
             let size_i64 = entry.size.and_then(|v| i64::try_from(v).ok());
@@ -445,8 +451,10 @@ pub fn finish_scan(
                 entry.path,
                 entry.kind.as_str(),
                 entry.modified_at,
+                entry.modified_ns,
                 size_i64,
                 i64::from(entry.content_indexed),
+                entry.content_hash,
             ])?;
         }
         drop(upsert_entry);

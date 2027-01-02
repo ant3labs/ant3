@@ -3,7 +3,8 @@ use crate::plugin_fault::plugin_fault;
 use crate::store::Store;
 use ant3_plugin_api::Result as PluginResult;
 use ant3_plugin_api::context::{
-    ContextContribution, RecordOrigin, RecordScope, RunScopeMode,
+    ContextContribution, ContextContributor, KnowledgeSaveInput, RecordOrigin, RecordScope,
+    RunContextRequest, RunScopeMode,
 };
 use ant3_plugin_api::environment::Search;
 use ant3_storage::error::PResult;
@@ -56,6 +57,31 @@ impl ant3_knowledge::KnowledgeHost for KnowledgeStorage<'_> {
                     revision: row.revision,
                     body: row.body,
                 }
+            }),
+        )
+    }
+
+    fn knowledge_row_by_title(
+        &self,
+        scope: RecordScope,
+        title: &str,
+    ) -> PluginResult<Option<(String, ant3_knowledge::StoredKnowledgeRow)>> {
+        Ok(
+            to_plugin(
+                self.store
+                    .database()
+                    .knowledge_row_by_title(scope.as_str(), title),
+            )?
+            .map(|(id, row)| {
+                (
+                    id,
+                    ant3_knowledge::StoredKnowledgeRow {
+                        scope: RecordScope::parse(&row.scope).unwrap_or(RecordScope::Colony),
+                        origin: RecordOrigin::parse(&row.origin).unwrap_or(RecordOrigin::Manual),
+                        revision: row.revision,
+                        body: row.body,
+                    },
+                )
             }),
         )
     }
@@ -165,6 +191,22 @@ impl ant3_knowledge::KnowledgeHost for KnowledgeStorage<'_> {
     }
 }
 
+pub(crate) struct KnowledgeContextContributor<'a> {
+    pub(crate) store: &'a Store,
+}
+
+impl ContextContributor for KnowledgeContextContributor<'_> {
+    fn id(&self) -> &str {
+        ant3_knowledge::PLUGIN_ID
+    }
+
+    fn contribute(&self, request: &RunContextRequest) -> PluginResult<ContextContribution> {
+        self.store
+            .collect_knowledge_context(request.mode, &request.query)
+            .map_err(|error| error.1)
+    }
+}
+
 impl Store {
     pub fn list_knowledge_items(
         &self,
@@ -222,26 +264,12 @@ impl Store {
         &self,
         run: &str,
         mode: RunScopeMode,
-        id: Option<&str>,
-        title: &str,
-        text: &str,
-        scope: Option<RecordScope>,
-        aliases: Vec<String>,
+        input: KnowledgeSaveInput<'_>,
     ) -> PResult<Value> {
         self.authorize_colony_environment_run(run)?;
         self.require_contribution_active("action", "knowledge.write")?;
-        ant3_knowledge::save_for_run(
-            &KnowledgeStorage { store: self },
-            run,
-            mode,
-            id,
-            title,
-            text,
-            scope,
-            aliases,
-            now(),
-        )
-        .map_err(plugin_fault)
+        ant3_knowledge::save_for_run(&KnowledgeStorage { store: self }, run, mode, input, now())
+            .map_err(plugin_fault)
     }
 
     pub fn change_knowledge(&self, id: &str, change: Change) -> PResult<()> {

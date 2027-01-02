@@ -741,12 +741,13 @@ pub(super) async fn execute(
     };
     let context_tools = ContextTools::for_run(
         store,
+        run,
         board.is_some(),
         target.is_some() || workshop_turn,
         audit.is_some(),
         use_external_agent,
         allows,
-    );
+    )?;
     let direct = board.is_none() && audit.is_none();
     let solo = direct
         || target
@@ -836,7 +837,7 @@ pub(super) async fn execute(
     } else {
         individual.push_str(&attachments);
     }
-    instructions.push_str(&context_tools.guidance(store, use_external_agent)?);
+    instructions.push_str(context_tools.guidance());
     for plugin in &bound {
         instructions.push_str(&format!(
             "\nPlugin instructions:\n{}",

@@ -3,7 +3,8 @@ use crate::plugin_fault::plugin_fault;
 use crate::store::Store;
 use ant3_plugin_api::Result as PluginResult;
 use ant3_plugin_api::context::{
-    ContextContribution, RecordOrigin, RecordScope, RunScopeMode,
+    ContextContribution, ContextContributor, MemorySaveInput, PreparedLearning, RecordOrigin,
+    RecordScope, RunContextRequest, RunScopeMode,
 };
 use ant3_plugin_api::learning::Evidence;
 use ant3_storage::error::PResult;
@@ -188,6 +189,22 @@ impl ant3_memory::MemoryStore for MemoryStorage<'_> {
     }
 }
 
+pub(crate) struct MemoryContextContributor<'a> {
+    pub(crate) store: &'a Store,
+}
+
+impl ContextContributor for MemoryContextContributor<'_> {
+    fn id(&self) -> &str {
+        ant3_memory::PLUGIN_ID
+    }
+
+    fn contribute(&self, request: &RunContextRequest) -> PluginResult<ContextContribution> {
+        self.store
+            .collect_memory_context(request.mode, &request.query)
+            .map_err(|error| error.1)
+    }
+}
+
 impl Store {
     pub fn list_memory_documents(
         &self,
@@ -277,24 +294,41 @@ impl Store {
         &self,
         run: &str,
         mode: RunScopeMode,
-        id: Option<&str>,
-        title: &str,
-        text: &str,
-        scope: Option<RecordScope>,
+        input: MemorySaveInput<'_>,
     ) -> PResult<Value> {
         self.authorize_colony_environment_run(run)?;
         self.require_contribution_active("action", "memory.documents.write")?;
-        ant3_memory::save_for_run(
-            &MemoryStorage { store: self },
-            run,
-            mode,
-            id,
-            title,
-            text,
-            scope,
-            now(),
-        )
-        .map_err(plugin_fault)
+        ant3_memory::save_for_run(&MemoryStorage { store: self }, run, mode, input, now())
+            .map_err(plugin_fault)
+    }
+
+    pub fn prepare_memory_learning(
+        &self,
+        run: &str,
+        request: &str,
+        report: &Value,
+    ) -> PResult<Option<PreparedLearning>> {
+        if !self.contribution_active("action", "memory.learn")? {
+            return Ok(None);
+        }
+        let requests = self.learning_requests(run, request)?;
+        if requests.is_empty() {
+            return Ok(None);
+        }
+        let keys = self.learning_prior_labels(&requests.join("\n"))?;
+        let evidence = ant3_memory::collect_evidence(requests, report);
+        let input_json = serde_json::json!({
+            "requests": evidence.requests,
+            "receipts": evidence.receipts,
+            "prior_labels": keys,
+            "success": evidence.successful,
+        })
+        .to_string();
+        Ok(Some(PreparedLearning {
+            system_prompt: ant3_memory::LEARNING_PROMPT.to_owned(),
+            input_json,
+            evidence,
+        }))
     }
 
     pub fn learning_prior_labels(&self, query: &str) -> PResult<Vec<String>> {

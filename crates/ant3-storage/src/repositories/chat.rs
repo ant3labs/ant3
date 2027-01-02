@@ -132,6 +132,7 @@ impl crate::Database {
         self.read_transaction(latest_public_seq)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn queue_workshop_message(
         &self, instance: &str, key: &str, text: &str, input: &str, run: &str,
         files: &super::direct::RunFiles<'_>, schedule_task_id: Option<&str>,

@@ -95,7 +95,7 @@ EXPECTED_DIRECT_WORKSPACE_DEPS = {
     'ant3-worker': {
         'ant3-acp', 'ant3-analysis', 'ant3-automation', 'ant3-browser',
         'ant3-computer-use', 'ant3-documents', 'ant3-filesystem',
-        'ant3-harness', 'ant3-image', 'ant3-knowledge', 'ant3-memory', 'ant3-mcp', 'ant3-media', 'ant3-models',
+        'ant3-harness', 'ant3-image', 'ant3-mcp', 'ant3-media', 'ant3-models',
         'ant3-plugin-api', 'ant3-plugin-host', 'ant3-search',
         'ant3-shell', 'ant3-skill-automation', 'ant3-skill-management',
         'ant3-skill-collaboration', 'ant3-skill-development',

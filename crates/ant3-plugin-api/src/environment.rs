@@ -45,9 +45,13 @@ pub struct Entry {
     pub kind: EntryKind,
     pub modified_at: Option<i64>,
     #[serde(default)]
+    pub modified_ns: Option<i64>,
+    #[serde(default)]
     pub size: Option<u64>,
     #[serde(default)]
     pub content_indexed: bool,
+    #[serde(default)]
+    pub content_hash: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,8 +82,12 @@ pub struct FileChunk {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct KnownFile {
     pub modified_at: Option<i64>,
+    #[serde(default)]
+    pub modified_ns: Option<i64>,
     pub size: Option<u64>,
     pub content_indexed: bool,
+    #[serde(default)]
+    pub content_hash: Option<String>,
 }
 
 pub type KnownFiles = BTreeMap<String, KnownFile>;
@@ -106,6 +114,14 @@ pub fn timestamp(time: SystemTime) -> Option<i64> {
         Err(error) => -i64::try_from(error.duration().as_secs()).ok()?,
     };
     Some(seconds)
+}
+
+pub fn timestamp_nanos(time: SystemTime) -> Option<i64> {
+    let nanos = match time.duration_since(UNIX_EPOCH) {
+        Ok(duration) => i64::try_from(duration.as_nanos()).ok()?,
+        Err(error) => -i64::try_from(error.duration().as_nanos()).ok()?,
+    };
+    Some(nanos)
 }
 
 pub fn skip_directory(path: &Path) -> bool {

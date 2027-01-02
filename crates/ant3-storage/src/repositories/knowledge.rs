@@ -107,6 +107,44 @@ impl crate::Database {
             .optional()?)
     }
 
+    pub fn knowledge_row_by_title(
+        &self,
+        scope: &str,
+        title: &str,
+    ) -> PResult<Option<(String, KnowledgeStoredRow)>> {
+        let connection = self.lock()?;
+        Ok(connection
+            .query_row(
+                "SELECT id,scope,origin,revision,body
+                 FROM knowledge_items
+                 WHERE scope=?1
+                   AND body IS NOT NULL
+                   AND (
+                     lower(trim(coalesce(json_extract(body,'$.title'),'')))=lower(trim(?2))
+                     OR (
+                       trim(coalesce(json_extract(body,'$.aspect'),''))=''
+                       AND lower(trim(coalesce(json_extract(body,'$.topic'),'')))=lower(trim(?2))
+                     )
+                   )
+                 ORDER BY CASE origin WHEN 'manual' THEN 0 WHEN 'agent' THEN 1 ELSE 2 END,
+                          updated_at DESC
+                 LIMIT 1",
+                params![scope, title],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        KnowledgeStoredRow {
+                            scope: row.get(1)?,
+                            origin: row.get(2)?,
+                            revision: row.get(3)?,
+                            body: row.get(4)?,
+                        },
+                    ))
+                },
+            )
+            .optional()?)
+    }
+
     pub fn knowledge_exists(&self, scopes: &[&str]) -> PResult<bool> {
         if scopes.is_empty() {
             return Ok(false);

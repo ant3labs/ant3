@@ -410,14 +410,14 @@ impl RunToolPolicy<'_> {
         &self,
         store: &Host,
         run: &str,
-        context: super::context::ContextTools,
+        context: &super::context::ContextTools,
         inner: Arc<dyn Tool>,
         allow_handoff: bool,
         require_claim: bool,
     ) -> Arc<dyn Tool> {
         let name = inner.spec().name;
         let mode = Some(self.permissions.approval_mode());
-        let supports_workdir = context.has_folders
+        let supports_workdir = context.has_folders()
             && matches!(
                 name.as_str(),
                 "file.read"
@@ -462,12 +462,12 @@ impl RunToolPolicy<'_> {
 pub(super) fn authorize_context(
     host: &mut PluginHost,
     run: &str,
-    plugins: Vec<StaticPlugin>,
+    plugins: Vec<Arc<dyn Plugin>>,
 ) -> PResult<AuthorizedRegistry> {
     let mut grant = PluginGrant::for_run(run);
     for plugin in plugins {
         let id = plugin.manifest().id.clone();
-        host.register(Arc::new(plugin))
+        host.register(plugin)
             .map_err(|error| fault(500, &error))?;
         host.start(&id).map_err(|error| fault(500, &error))?;
         grant = grant.plugin(id);

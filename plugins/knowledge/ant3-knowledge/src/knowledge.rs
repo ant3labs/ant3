@@ -75,6 +75,11 @@ pub trait KnowledgeHost: Send + Sync {
     fn settings(&self) -> Result<Settings>;
     fn has_knowledge(&self, scopes: &[RecordScope]) -> Result<bool>;
     fn knowledge_row(&self, id: &str) -> Result<Option<StoredKnowledgeRow>>;
+    fn knowledge_row_by_title(
+        &self,
+        scope: RecordScope,
+        title: &str,
+    ) -> Result<Option<(String, StoredKnowledgeRow)>>;
     fn save_knowledge(&self, write: KnowledgeWrite) -> Result<()>;
     fn forget_knowledge(&self, id: &str, expected_revision: i64, at: i64) -> Result<()>;
     fn knowledge_rows(
@@ -436,65 +441,77 @@ pub fn save_for_run(
     host: &dyn KnowledgeHost,
     run: &str,
     mode: RunScopeMode,
-    id: Option<&str>,
-    title: &str,
-    text: &str,
-    requested_scope: Option<RecordScope>,
-    aliases: Vec<String>,
+    input: ant3_plugin_api::context::KnowledgeSaveInput<'_>,
     at: i64,
 ) -> Result<Value> {
-    let title = validate_title(title)?;
-    let text = text.trim();
+    let title = validate_title(input.title)?;
+    let text = input.text.trim();
     if text.is_empty() || text.len() > 8 * 1024 {
         return Err("invalid_knowledge_text".into());
     }
-    let scope = requested_scope.unwrap_or_else(|| mode.default_write_scope());
-    let clean_aliases: Vec<String> = aliases
+    let clean_aliases: Vec<String> = input
+        .aliases
         .into_iter()
         .map(|a| a.trim().to_owned())
         .filter(|a| !a.is_empty() && a.len() <= 64 && !a.contains(char::is_control))
         .take(6)
         .collect();
 
-    if let Some(explicit_id) = id.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(existing) = host.knowledge_row(explicit_id)? {
-            let Some(raw) = existing.body else {
+    let existing_target: Option<(String, StoredKnowledgeRow)> =
+        if let Some(explicit_id) = input.id.map(str::trim).filter(|s| !s.is_empty()) {
+            let row = host
+                .knowledge_row(explicit_id)?
+                .ok_or_else(|| "knowledge_not_found".to_owned())?;
+            if row.body.is_none() {
                 return Err("knowledge_not_found".into());
-            };
-            if !RecordOrigin::Agent.can_overwrite(existing.origin) {
-                return Err("knowledge_protected_by_manual".into());
             }
-            let mut item = decode(&raw, at)?;
-            let expected_revision = item.revision;
-            item.title = Some(title.clone());
-            if item.source_task.is_empty() {
-                item.topic = title;
+            if !mode.allows_read(row.scope) {
+                return Err("knowledge_scope_forbidden".into());
             }
-            if !clean_aliases.is_empty() {
-                item.aliases = clean_aliases;
-            }
-            item.text = text.to_owned();
-            item.scope = scope;
-            item.origin = RecordOrigin::Agent;
-            item.state = State::Known;
-            item.source_run = run.to_owned();
-            item.updated_at = at;
-            item.expires_at = None;
-            item.revision += 1;
-            host.save_knowledge(storage_write(&item, Some(expected_revision))?)?;
-            return Ok(json!({
-                "saved": true,
-                "id": item.id,
-                "title": item.title,
-                "scope": item.scope,
-                "origin": item.origin,
-                "revision": item.revision,
-                "updated_at": item.updated_at,
-            }));
+            Some((explicit_id.to_owned(), row))
+        } else {
+            let target_scope = input.scope.unwrap_or_else(|| mode.default_write_scope());
+            host.knowledge_row_by_title(target_scope, &title)?
+        };
+
+    if let Some((_existing_id, existing)) = existing_target {
+        let Some(raw) = existing.body else {
+            return Err("knowledge_not_found".into());
+        };
+        if !RecordOrigin::Agent.can_overwrite(existing.origin) {
+            return Err("knowledge_protected_by_manual".into());
         }
-        return Err("knowledge_not_found".into());
+        let target_scope = input.scope.unwrap_or(existing.scope);
+        let mut item = decode(&raw, at)?;
+        let expected_revision = item.revision;
+        item.title = Some(title.clone());
+        if item.source_task.is_empty() {
+            item.topic = title;
+        }
+        if !clean_aliases.is_empty() {
+            item.aliases = clean_aliases;
+        }
+        item.text = text.to_owned();
+        item.scope = target_scope;
+        item.origin = RecordOrigin::Agent;
+        item.state = State::Known;
+        item.source_run = run.to_owned();
+        item.updated_at = at;
+        item.expires_at = None;
+        item.revision += 1;
+        host.save_knowledge(storage_write(&item, Some(expected_revision))?)?;
+        return Ok(json!({
+            "saved": true,
+            "id": item.id,
+            "title": item.title,
+            "scope": item.scope,
+            "origin": item.origin,
+            "revision": item.revision,
+            "updated_at": item.updated_at,
+        }));
     }
 
+    let scope = input.scope.unwrap_or_else(|| mode.default_write_scope());
     let new_id = uuid::Uuid::new_v4().to_string();
     let item = Item {
         id: new_id,

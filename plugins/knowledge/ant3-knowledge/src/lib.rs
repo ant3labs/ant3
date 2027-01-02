@@ -1,4 +1,6 @@
-use ant3_plugin_api::context::{KnowledgeToolHost, RecordScope, RunScopeMode};
+use ant3_plugin_api::context::{
+    KnowledgeSaveInput, KnowledgeToolHost, RecordScope, RunScopeMode,
+};
 use ant3_plugin_api::environment::Search;
 use ant3_plugin_api::{Capability, Output, PluginKind, PluginManifest, Spec, StaticPlugin};
 pub use ant3_plugin_api::Result;
@@ -184,7 +186,17 @@ fn save_capability(
                     .unwrap_or_default();
                 tokio::task::spawn_blocking(move || {
                     service
-                        .save_knowledge(&run, mode, id.as_deref(), &title, &text, scope, aliases)
+                        .save_knowledge(
+                            &run,
+                            mode,
+                            KnowledgeSaveInput {
+                                id: id.as_deref(),
+                                title: &title,
+                                text: &text,
+                                scope,
+                                aliases,
+                            },
+                        )
                         .map(Output::write)
                 })
                 .await

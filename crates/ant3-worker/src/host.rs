@@ -292,31 +292,19 @@ pub trait MemoryHost: Send + Sync {
         &self,
         request: &ant3_plugin_api::context::RunContextRequest,
     ) -> PResult<ant3_plugin_api::context::ContextContribution>;
-    fn search_memories_for_run(
+    fn context_bundle_for_run(
         &self,
         run: &str,
-        mode: ant3_plugin_api::context::RunScopeMode,
-        query: &str,
-        scope: Option<ant3_plugin_api::context::RecordScope>,
-        limit: usize,
-    ) -> PResult<Value>;
-    fn read_memory_for_run(
+        request: &ant3_plugin_api::context::ContextSelectionRequest,
+        folder_guidance_template: &str,
+        allow: &dyn Fn(&str) -> bool,
+    ) -> PResult<ant3_plugin_api::context::ContextPluginBundle>;
+    fn prepare_memory_learning(
         &self,
         run: &str,
-        mode: ant3_plugin_api::context::RunScopeMode,
-        id: &str,
-    ) -> PResult<Value>;
-    fn save_memory_for_run(
-        &self,
-        run: &str,
-        mode: ant3_plugin_api::context::RunScopeMode,
-        id: Option<&str>,
-        title: &str,
-        text: &str,
-        scope: Option<ant3_plugin_api::context::RecordScope>,
-    ) -> PResult<Value>;
-    fn learning_prior_labels(&self, query: &str) -> PResult<Vec<String>>;
-    fn learning_requests(&self, run: &str, request: &str) -> PResult<Vec<String>>;
+        request: &str,
+        report: &Value,
+    ) -> PResult<Option<ant3_plugin_api::context::PreparedLearning>>;
     fn learn_private(
         &self,
         run: &str,
@@ -324,12 +312,6 @@ pub trait MemoryHost: Send + Sync {
         evidence: &ant3_plugin_api::learning::Evidence,
         candidates: &[Value],
     ) -> PResult<usize>;
-    fn has_imported_history(&self) -> PResult<bool>;
-    fn lookup_imported_history(
-        &self,
-        run: &str,
-        lookup: ant3_plugin_api::history::Lookup,
-    ) -> PResult<Value>;
     fn workshop_history(&self, run: &str, query: &str, offset: u32) -> PResult<Value>;
 }
 
@@ -419,29 +401,6 @@ pub trait ColonyHost: Send + Sync {
         job: ant3_plugin_api::environment::ScanJob,
         result: Result<ant3_plugin_api::environment::Scan, &'static str>,
     ) -> PResult<()>;
-    fn authorize_colony_environment_run(&self, run: &str) -> PResult<()>;
-    fn search_knowledge_for_run(
-        &self,
-        run: &str,
-        mode: ant3_plugin_api::context::RunScopeMode,
-        search: &ant3_plugin_api::environment::Search,
-    ) -> PResult<Value>;
-    fn read_knowledge_for_run(
-        &self,
-        run: &str,
-        mode: ant3_plugin_api::context::RunScopeMode,
-        id: &str,
-    ) -> PResult<Value>;
-    fn save_knowledge_for_run(
-        &self,
-        run: &str,
-        mode: ant3_plugin_api::context::RunScopeMode,
-        id: Option<&str>,
-        title: &str,
-        text: &str,
-        scope: Option<ant3_plugin_api::context::RecordScope>,
-        aliases: Vec<String>,
-    ) -> PResult<Value>;
 }
 
 pub trait WorkerHost:

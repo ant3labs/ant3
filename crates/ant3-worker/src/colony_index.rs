@@ -4,7 +4,7 @@ use ant3::CancellationToken;
 use ant3_plugin_api::environment::{
     DIRECTORY_ROOTS as MAX_ROOTS, Entry, EntryKind, FileChunk, Folder,
     INDEX_ENTRIES as MAX_ENTRIES, KnownFiles, MAX_INDEXED_CHUNKS_PER_FOLDER,
-    MAX_INDEXED_FILE_BYTES, Scan, skip_directory, timestamp,
+    MAX_INDEXED_FILE_BYTES, Scan, skip_directory, timestamp, timestamp_nanos,
 };
 use ant3_storage::error::{Fault, PResult, fault};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -13,7 +13,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     process::Stdio,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -27,7 +27,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
 const SCAN_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_DOCUMENT_CONTAINER_BYTES: u64 = 2 * 1024 * 1024;
 const TARGET_CHUNK_CHARS: usize = 900;
-const MAX_CHUNKS_PER_FILE: usize = 128;
+const MAX_CHUNKS_PER_FILE: usize = 256;
 static DIRECTORY_OPERATIONS: Semaphore = Semaphore::const_new(4);
 
 #[derive(Serialize, Deserialize)]
@@ -155,24 +155,22 @@ fn classify_file(path: &Path, size: u64) -> IndexableKind {
     }
 }
 
-fn extract_file_text(full_path: &Path, kind: IndexableKind) -> Option<String> {
-    let bytes = fs::read(full_path).ok()?;
+fn extract_text_from_bytes(full_path: &Path, bytes: &[u8], kind: IndexableKind) -> Option<String> {
     match kind {
         IndexableKind::PlainText => {
             if bytes.len() as u64 > MAX_INDEXED_FILE_BYTES || bytes.contains(&0) {
                 return None;
             }
-            let text = String::from_utf8(bytes).ok()?;
-            (!text.trim().is_empty()).then_some(text)
+            let text = std::str::from_utf8(bytes).ok()?;
+            (!text.trim().is_empty()).then(|| text.to_owned())
         }
         IndexableKind::Document => {
             if bytes.len() as u64 > MAX_DOCUMENT_CONTAINER_BYTES {
                 return None;
             }
             let cancel = CancellationToken::new();
-            let extracted = ant3_documents::extract::extract(full_path, &bytes, &cancel).ok()?;
-            let trimmed = extracted.text.trim();
-            if trimmed.is_empty() {
+            let extracted = ant3_documents::extract::extract(full_path, bytes, &cancel).ok()?;
+            if extracted.text.trim().is_empty() {
                 return None;
             }
             let bounded: String = if extracted.text.len() > MAX_INDEXED_FILE_BYTES as usize {
@@ -190,6 +188,8 @@ fn extract_file_text(full_path: &Path, kind: IndexableKind) -> Option<String> {
     }
 }
 
+/// Split text into ~900-char chunks preserving line numbers AND splitting arbitrarily
+/// long single lines into consecutive chunks so tail keywords are never dropped.
 fn chunk_text(rel_path: &str, text: &str) -> Vec<FileChunk> {
     let mut chunks = Vec::new();
     let mut buf = String::new();
@@ -197,51 +197,111 @@ fn chunk_text(rel_path: &str, text: &str) -> Vec<FileChunk> {
     let mut current_line = 0usize;
     let mut buf_chars = 0usize;
 
+    let flush_buf = |chunks: &mut Vec<FileChunk>,
+                     buf: &mut String,
+                     buf_chars: &mut usize,
+                     start_line: usize,
+                     end_line: usize| {
+        let trimmed = buf.trim();
+        if !trimmed.is_empty() && chunks.len() < MAX_CHUNKS_PER_FILE {
+            chunks.push(FileChunk {
+                path: rel_path.to_owned(),
+                chunk_index: chunks.len(),
+                line_start: start_line,
+                line_end: end_line.max(start_line),
+                text: trimmed.to_owned(),
+            });
+        }
+        buf.clear();
+        *buf_chars = 0;
+    };
+
     for line in text.lines() {
         current_line += 1;
         let line_chars = line.chars().count();
-        if !buf.is_empty() && buf_chars + line_chars + 1 > TARGET_CHUNK_CHARS {
-            let trimmed = buf.trim();
-            if !trimmed.is_empty() {
+
+        if line_chars > TARGET_CHUNK_CHARS {
+            // Flush any pending multi-line buffer, then slice this long line into
+            // consecutive TARGET_CHUNK_CHARS chunks without truncating its tail.
+            if !buf.is_empty() {
+                flush_buf(
+                    &mut chunks,
+                    &mut buf,
+                    &mut buf_chars,
+                    chunk_start_line,
+                    current_line.saturating_sub(1),
+                );
+            }
+            if chunks.len() >= MAX_CHUNKS_PER_FILE {
+                return chunks;
+            }
+            let mut slice = String::new();
+            let mut slice_chars = 0usize;
+            for ch in line.chars() {
+                slice.push(ch);
+                slice_chars += 1;
+                if slice_chars >= TARGET_CHUNK_CHARS {
+                    let trimmed = slice.trim();
+                    if !trimmed.is_empty() {
+                        chunks.push(FileChunk {
+                            path: rel_path.to_owned(),
+                            chunk_index: chunks.len(),
+                            line_start: current_line,
+                            line_end: current_line,
+                            text: trimmed.to_owned(),
+                        });
+                        if chunks.len() >= MAX_CHUNKS_PER_FILE {
+                            return chunks;
+                        }
+                    }
+                    slice.clear();
+                    slice_chars = 0;
+                }
+            }
+            let trimmed = slice.trim();
+            if !trimmed.is_empty() && chunks.len() < MAX_CHUNKS_PER_FILE {
                 chunks.push(FileChunk {
                     path: rel_path.to_owned(),
                     chunk_index: chunks.len(),
-                    line_start: chunk_start_line,
-                    line_end: current_line.saturating_sub(1).max(chunk_start_line),
+                    line_start: current_line,
+                    line_end: current_line,
                     text: trimmed.to_owned(),
                 });
-                if chunks.len() >= MAX_CHUNKS_PER_FILE {
-                    return chunks;
-                }
             }
-            buf.clear();
-            buf_chars = 0;
+            chunk_start_line = current_line + 1;
+            continue;
+        }
+
+        if !buf.is_empty() && buf_chars + line_chars + 1 > TARGET_CHUNK_CHARS {
+            flush_buf(
+                &mut chunks,
+                &mut buf,
+                &mut buf_chars,
+                chunk_start_line,
+                current_line.saturating_sub(1),
+            );
+            if chunks.len() >= MAX_CHUNKS_PER_FILE {
+                return chunks;
+            }
             chunk_start_line = current_line;
         }
         if !buf.is_empty() {
             buf.push('\n');
             buf_chars += 1;
-        }
-        if line_chars > TARGET_CHUNK_CHARS * 2 {
-            let sliced: String = line.chars().take(TARGET_CHUNK_CHARS * 2).collect();
-            buf_chars += sliced.chars().count();
-            buf.push_str(&sliced);
         } else {
-            buf.push_str(line);
-            buf_chars += line_chars;
+            chunk_start_line = current_line;
         }
+        buf.push_str(line);
+        buf_chars += line_chars;
     }
 
-    let trimmed = buf.trim();
-    if !trimmed.is_empty() && chunks.len() < MAX_CHUNKS_PER_FILE {
-        chunks.push(FileChunk {
-            path: rel_path.to_owned(),
-            chunk_index: chunks.len(),
-            line_start: chunk_start_line,
-            line_end: current_line.max(chunk_start_line),
-            text: trimmed.to_owned(),
-        });
-    }
+    flush_buf(
+        &mut chunks,
+        &mut buf,
+        &mut buf_chars,
+        chunk_start_line,
+        current_line,
+    );
     chunks
 }
 
@@ -251,6 +311,7 @@ fn scan(root: &Path, known_files: &KnownFiles) -> PResult<Scan> {
     {
         return Err(fault(400, "colony_folder_unavailable"));
     }
+    let scan_start_secs = timestamp(SystemTime::now());
     let mut scan = Scan::default();
     let walk = WalkDir::new(root)
         .min_depth(1)
@@ -279,46 +340,70 @@ fn scan(root: &Path, known_files: &KnownFiles) -> PResult<Scan> {
             break;
         }
         let metadata = fs::symlink_metadata(item.path()).ok();
-        let modified_at = metadata
-            .as_ref()
-            .and_then(|m| m.modified().ok())
-            .and_then(timestamp);
+        let modified_time = metadata.as_ref().and_then(|m| m.modified().ok());
+        let modified_at = modified_time.and_then(timestamp);
+        let modified_ns = modified_time.and_then(timestamp_nanos);
         let size = (kind == EntryKind::File)
             .then(|| metadata.as_ref().map(|m| m.len()))
             .flatten();
 
         let mut content_indexed = false;
+        let mut content_hash = None;
+
         if kind == EntryKind::File {
             let file_size = size.unwrap_or(0);
             let indexable = classify_file(item.path(), file_size);
             let wants_content = indexable != IndexableKind::None;
-            let unchanged = known_files.get(rel_path).is_some_and(|known| {
-                known.modified_at == modified_at
-                    && known.size == size
-                    && (!wants_content || known.content_indexed)
-            });
+            let known = known_files.get(rel_path);
 
-            if unchanged {
-                content_indexed = known_files
-                    .get(rel_path)
-                    .is_some_and(|known| known.content_indexed);
-            } else {
-                scan.reindexed_paths.push(rel_path.to_owned());
-                if wants_content && scan.chunks.len() < MAX_INDEXED_CHUNKS_PER_FOLDER {
-                    if let Some(text) = extract_file_text(item.path(), indexable) {
-                        let remaining =
-                            MAX_INDEXED_CHUNKS_PER_FOLDER.saturating_sub(scan.chunks.len());
-                        let mut file_chunks = chunk_text(rel_path, &text);
-                        if file_chunks.len() > remaining {
-                            file_chunks.truncate(remaining);
-                            scan.incomplete = true;
-                        }
-                        if !file_chunks.is_empty() {
-                            content_indexed = true;
-                            scan.chunks.extend(file_chunks);
+            // Fast stat-only skip only when nanosecond mtime + size match, content hash
+            // exists, and the file wasn't modified in the current clock second (guards
+            // against same-second identical-length overwrites on coarse filesystems).
+            let recently_touched = modified_at.is_some()
+                && scan_start_secs.is_some_and(|now_s| modified_at.unwrap() >= now_s.saturating_sub(1));
+            let stat_unchanged = known.is_some_and(|k| {
+                k.modified_ns.is_some()
+                    && k.modified_ns == modified_ns
+                    && k.size == size
+                    && (!wants_content || (k.content_indexed && k.content_hash.is_some()))
+            }) && !recently_touched;
+
+            if stat_unchanged {
+                if let Some(k) = known {
+                    content_indexed = k.content_indexed;
+                    content_hash = k.content_hash.clone();
+                }
+            } else if wants_content && scan.chunks.len() < MAX_INDEXED_CHUNKS_PER_FOLDER {
+                if let Ok(bytes) = fs::read(item.path()) {
+                    let digest = ant3_plugin_api::workspace::digest(&bytes);
+                    let hash_unchanged = known.is_some_and(|k| {
+                        k.content_indexed && k.content_hash.as_deref() == Some(digest.as_str())
+                    });
+                    content_hash = Some(digest);
+                    if hash_unchanged {
+                        content_indexed = true;
+                    } else {
+                        scan.reindexed_paths.push(rel_path.to_owned());
+                        if let Some(text) = extract_text_from_bytes(item.path(), &bytes, indexable)
+                        {
+                            let remaining =
+                                MAX_INDEXED_CHUNKS_PER_FOLDER.saturating_sub(scan.chunks.len());
+                            let mut file_chunks = chunk_text(rel_path, &text);
+                            if file_chunks.len() > remaining {
+                                file_chunks.truncate(remaining);
+                                scan.incomplete = true;
+                            }
+                            if !file_chunks.is_empty() {
+                                content_indexed = true;
+                                scan.chunks.extend(file_chunks);
+                            }
                         }
                     }
+                } else {
+                    scan.reindexed_paths.push(rel_path.to_owned());
                 }
+            } else if known.is_none() || known.is_some_and(|k| k.content_indexed) {
+                scan.reindexed_paths.push(rel_path.to_owned());
             }
         }
 
@@ -326,8 +411,10 @@ fn scan(root: &Path, known_files: &KnownFiles) -> PResult<Scan> {
             path: rel_path.to_owned(),
             kind,
             modified_at,
+            modified_ns,
             size,
             content_indexed,
+            content_hash,
         });
     }
     Ok(scan)

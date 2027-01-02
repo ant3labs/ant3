@@ -67,12 +67,8 @@ pub fn native_work_tool_specs(store: &Host) -> PResult<Vec<ant3::ToolSpec>> {
                 .map(|plugin| Arc::new(plugin) as Arc<dyn Plugin>),
         );
     }
-    let selection = ContextTools::for_run(store, true, true, false, false, |_| true);
-    plugins.extend(
-        factories::context_plugins(store, run, selection)
-            .into_iter()
-            .map(|plugin| Arc::new(plugin) as Arc<dyn Plugin>),
-    );
+    let selection = ContextTools::for_run(store, run, true, true, false, false, |_| true)?;
+    plugins.extend(selection.plugins());
     for plugin in ["ant3-automation", "ant3-skill-management"] {
         if states.get(plugin).copied().unwrap_or(true) {
             plugins.push(factories::run_plugin(plugin, store, run)?);
@@ -155,11 +151,11 @@ impl RunToolAssembly<'_> {
             }
         } else {
             let guard = |tool, allow_handoff, require_claim| {
-                policy.guard(store, run, context, tool, allow_handoff, require_claim)
+                policy.guard(store, run, &context, tool, allow_handoff, require_claim)
             };
             let scope = |tool, allow_handoff| guard(tool, allow_handoff, policy.board);
             let work = |tool| scope(tool, false);
-            for tool in context.native_tools(host, store, run)? {
+            for tool in context.native_tools(host, run)? {
                 register_tool(registry, &mut names, store, work(tool))?;
             }
             if workspace.is_some() && allows(PLAN_UPDATE_TOOL) {

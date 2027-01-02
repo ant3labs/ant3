@@ -1,10 +1,12 @@
 //! Unified scope, origin, context contribution, and memory/knowledge tool host
 //! contracts shared between the Ant³ kernel and memory/knowledge plugins.
 
-use crate::Result;
 use crate::environment::{Folder, Search};
+use crate::{Plugin, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// Explicit persistence scope shared by memory and knowledge records.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -132,6 +134,61 @@ impl ContextContribution {
     }
 }
 
+/// Generic plugin contract for contributing prompt & recall context to a Run.
+pub trait ContextContributor: Send + Sync {
+    fn id(&self) -> &str;
+    fn contribute(&self, request: &RunContextRequest) -> Result<ContextContribution>;
+}
+
+/// Request passed by Worker to Platform to assemble all enabled context plugins for a Run.
+#[derive(Clone, Copy, Debug)]
+pub struct ContextSelectionRequest {
+    pub mode: RunScopeMode,
+    pub board: bool,
+    pub target: bool,
+    pub audit: bool,
+    pub external: bool,
+}
+
+/// Opaque bundle of enabled context plugins and prompt guidance returned to Worker.
+/// Keeps `ant3-worker` completely decoupled from specific memory/knowledge plugin crates.
+#[derive(Clone, Default)]
+pub struct ContextPluginBundle {
+    pub plugins: Vec<Arc<dyn Plugin>>,
+    pub allowed_tools: BTreeSet<String>,
+    pub guidance: String,
+    pub has_folders: bool,
+    pub has_history: bool,
+    pub history_guidance: Option<String>,
+}
+
+/// Input payload for `memory.save`.
+#[derive(Clone, Debug)]
+pub struct MemorySaveInput<'a> {
+    pub id: Option<&'a str>,
+    pub title: &'a str,
+    pub text: &'a str,
+    pub scope: Option<RecordScope>,
+}
+
+/// Input payload for `knowledge.save`.
+#[derive(Clone, Debug)]
+pub struct KnowledgeSaveInput<'a> {
+    pub id: Option<&'a str>,
+    pub title: &'a str,
+    pub text: &'a str,
+    pub scope: Option<RecordScope>,
+    pub aliases: Vec<String>,
+}
+
+/// Prepared learning prompt and evidence returned by Platform to Worker's internal model runner.
+#[derive(Clone, Debug)]
+pub struct PreparedLearning {
+    pub system_prompt: String,
+    pub input_json: String,
+    pub evidence: crate::learning::Evidence,
+}
+
 /// Run-scoped host port for `ant3-memory` tools (`memory.search`, `memory.read`, `memory.save`).
 pub trait MemoryToolHost: Send + Sync {
     fn search_memories(
@@ -145,15 +202,8 @@ pub trait MemoryToolHost: Send + Sync {
 
     fn read_memory(&self, run: &str, mode: RunScopeMode, id: &str) -> Result<Value>;
 
-    fn save_memory(
-        &self,
-        run: &str,
-        mode: RunScopeMode,
-        id: Option<&str>,
-        title: &str,
-        text: &str,
-        scope: Option<RecordScope>,
-    ) -> Result<Value>;
+    fn save_memory(&self, run: &str, mode: RunScopeMode, input: MemorySaveInput<'_>)
+    -> Result<Value>;
 }
 
 /// Run-scoped host port for `ant3-knowledge` tools (`knowledge.search`, `knowledge.read`, `knowledge.save`).
@@ -174,11 +224,7 @@ pub trait KnowledgeToolHost: Send + Sync {
         &self,
         run: &str,
         mode: RunScopeMode,
-        id: Option<&str>,
-        title: &str,
-        text: &str,
-        scope: Option<RecordScope>,
-        aliases: Vec<String>,
+        input: KnowledgeSaveInput<'_>,
     ) -> Result<Value>;
 }
 

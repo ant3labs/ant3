@@ -463,36 +463,46 @@ pub fn save_for_run(
     store: &dyn MemoryStore,
     run: &str,
     mode: RunScopeMode,
-    id: Option<&str>,
-    title: &str,
-    text: &str,
-    requested_scope: Option<RecordScope>,
+    input: ant3_plugin_api::context::MemorySaveInput<'_>,
     at: i64,
 ) -> Result<Value> {
-    let scope = requested_scope.unwrap_or_else(|| mode.default_write_scope());
-    let (title, text) = validate_title_and_text(title, text)?;
+    let (title, text) = validate_title_and_text(input.title, input.text)?;
     if text.trim().is_empty() {
         return Err("memory_text_required".into());
     }
 
-    let target_id = if let Some(explicit_id) = id.map(str::trim).filter(|s| !s.is_empty()) {
-        if !valid_document_id(explicit_id) {
-            return Err("invalid_memory_id".into());
-        }
-        explicit_id.to_owned()
-    } else if let Some(existing) = store.get_memory_by_title(scope, &title, at)? {
-        if !RecordOrigin::Agent.can_overwrite(existing.origin) {
-            return Err("memory_protected_by_manual".into());
-        }
-        existing.id
-    } else {
-        uuid::Uuid::new_v4().to_string()
-    };
+    let (target_id, target_scope) =
+        if let Some(explicit_id) = input.id.map(str::trim).filter(|s| !s.is_empty()) {
+            if !valid_document_id(explicit_id) {
+                return Err("invalid_memory_id".into());
+            }
+            let existing = store
+                .get_memory(explicit_id, at)?
+                .ok_or_else(|| "memory_not_found".to_owned())?;
+            if !mode.allows_read(existing.scope) {
+                return Err("memory_scope_forbidden".into());
+            }
+            if !RecordOrigin::Agent.can_overwrite(existing.origin) {
+                return Err("memory_protected_by_manual".into());
+            }
+            let scope = input.scope.unwrap_or(existing.scope);
+            (explicit_id.to_owned(), scope)
+        } else {
+            let scope = input.scope.unwrap_or_else(|| mode.default_write_scope());
+            if let Some(existing) = store.get_memory_by_title(scope, &title, at)? {
+                if !RecordOrigin::Agent.can_overwrite(existing.origin) {
+                    return Err("memory_protected_by_manual".into());
+                }
+                (existing.id, existing.scope)
+            } else {
+                (uuid::Uuid::new_v4().to_string(), scope)
+            }
+        };
 
     let saved = store.upsert_memory(
         MemoryWrite {
             id: &target_id,
-            scope,
+            scope: target_scope,
             origin: RecordOrigin::Agent,
             kind: "document",
             topic_scope: "*",
