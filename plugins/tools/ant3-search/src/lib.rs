@@ -122,7 +122,7 @@ fn public_address(address: std::net::IpAddr) -> bool {
 
 pub mod web;
 
-const SOURCE_LIMIT: usize = 2 * 1024 * 1024;
+const SOURCE_LIMIT: usize = 6 * 1024 * 1024;
 const PUBLIC_PDF_LIMIT: usize = 16 * 1024 * 1024;
 const WEB_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36";
 struct WebSource {

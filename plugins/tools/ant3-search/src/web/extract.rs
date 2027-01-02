@@ -113,15 +113,17 @@ pub(super) fn readable_view(
                         continue;
                     }
                 }
+                let is_wechat_body = node.get_attribute("id") == Some("js_content");
                 if matches!(tag, "script" | "style" | "noscript" | "template" | "head")
                     || node.get_attribute("hidden").is_some()
                     || node.get_attribute("aria-hidden") == Some("true")
-                    || node.get_attribute("style").is_some_and(|style| {
-                        let style: String =
-                            style.chars().filter(|ch| !ch.is_whitespace()).collect();
-                        let style = style.to_ascii_lowercase();
-                        style.contains("display:none") || style.contains("visibility:hidden")
-                    })
+                    || (!is_wechat_body
+                        && node.get_attribute("style").is_some_and(|style| {
+                            let style: String =
+                                style.chars().filter(|ch| !ch.is_whitespace()).collect();
+                            let style = style.to_ascii_lowercase();
+                            style.contains("display:none") || style.contains("visibility:hidden")
+                        }))
                 {
                     continue;
                 }
