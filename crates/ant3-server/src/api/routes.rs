@@ -362,6 +362,7 @@ pub(super) fn task_routes() -> Router<App> {
             post(board_complete_reminder),
         )
         .route("/api/v1/board/tasks/{id}/cancel", post(board_cancel))
+        .route("/api/v1/board/tasks/{id}/schedule", post(board_schedule_state))
         .route("/api/v1/board/tasks/{id}/review", post(board_review))
         .route(
             "/api/v1/board/tasks/{id}/interaction",

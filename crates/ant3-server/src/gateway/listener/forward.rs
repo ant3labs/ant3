@@ -181,6 +181,7 @@ pub(super) async fn forward(
                 || [
                     "/review",
                     "/complete-reminder",
+                    "/schedule",
                     "/cancel",
                     "/interaction",
                     "/control",

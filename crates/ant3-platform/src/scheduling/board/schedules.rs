@@ -167,6 +167,41 @@ impl Store {
         self.board_task(&id)
     }
 
+    pub fn set_schedule_paused(&self, id: &str, paused: bool, key: &str) -> PResult<Value> {
+        self.require_plugin_enabled("ant3-automation")?;
+        key_valid(key)?;
+        let fingerprint = json!({"id": id, "paused": paused}).to_string();
+        let at = now();
+        if paused {
+            self.database()
+                .pause_schedule_command("schedule.http", key, &fingerprint, id, at)?;
+        } else {
+            let (record, _, _) = self.database().schedule_record_with_task(id)?;
+            let (due, interval, calendar, is_paused, file, _, _, _) = record;
+            let next_due = if is_paused && due <= at {
+                Some(match (calendar, interval, file) {
+                    (Some(rule), _, _) => serde_json::from_str::<Calendar>(&rule)?
+                        .next(at)
+                        .map_err(|_| fault(400, "invalid_task_calendar"))?,
+                    (_, Some(interval), _) => at - (at - due) % interval + interval,
+                    (_, _, Some(_)) => at,
+                    _ => return Err(fault(409, "expired_schedule_update_time_first")),
+                })
+            } else {
+                None
+            };
+            self.database().resume_schedule_command(
+                "schedule.http",
+                key,
+                &fingerprint,
+                id,
+                next_due,
+                at,
+            )?;
+        }
+        self.board_task(id)
+    }
+
     pub fn release_due_board_tasks(&self, at: i64) -> PResult<usize> {
         if !self.core_enabled()? {
             return Ok(0);

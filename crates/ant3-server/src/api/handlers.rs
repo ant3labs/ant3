@@ -664,6 +664,26 @@ pub(super) async fn board_complete_reminder(
     Ok(Json(app.store.complete_reminder(&id)?))
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ScheduleStateInput {
+    paused: bool,
+}
+
+pub(super) async fn board_schedule_state(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(input): Json<ScheduleStateInput>,
+) -> PResult<Json<Value>> {
+    let id = app.store.canonical_id(ResourceId::Task, id)?;
+    Ok(Json(app.store.set_schedule_paused(
+        &id,
+        input.paused,
+        key(&headers)?,
+    )?))
+}
+
 pub(super) async fn board_cancel(
     State(app): State<App>,
     Path(id): Path<String>,
