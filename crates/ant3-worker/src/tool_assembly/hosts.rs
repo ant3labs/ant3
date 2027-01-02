@@ -294,6 +294,17 @@ pub(crate) fn workdir(store: &Host, args: &Value) -> ant3::Result<Option<PathBuf
     {
         return Err(invalid());
     }
+    if let Some(workspace_root) = store.shell_cwd() {
+        let matches_root = path == workspace_root
+            || path
+                .canonicalize()
+                .ok()
+                .zip(workspace_root.canonicalize().ok())
+                .is_some_and(|(a, b)| a == b);
+        if matches_root {
+            return Ok(None);
+        }
+    }
     let folders = store.colony_folders().map_err(|e| ant3::Error::new(e.1))?;
     if !folders.iter().any(|f| path.starts_with(&f.path))
         || !path

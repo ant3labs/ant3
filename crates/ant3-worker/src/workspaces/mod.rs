@@ -106,7 +106,21 @@ pub(super) fn resolved(root: &Path, path: &str) -> PResult<PathBuf> {
     if root.is_symlink() {
         return Err(fault(400, "workspace_symlink_not_supported"));
     }
-    let p = relative(path)?;
+    let normalized = if Path::new(path).is_absolute() {
+        let candidate = Path::new(path);
+        if let Ok(stripped) = candidate.strip_prefix(root) {
+            stripped.to_string_lossy().into_owned()
+        } else if let Ok(canon) = root.canonicalize()
+            && let Ok(stripped) = candidate.strip_prefix(&canon)
+        {
+            stripped.to_string_lossy().into_owned()
+        } else {
+            path.to_owned()
+        }
+    } else {
+        path.to_owned()
+    };
+    let p = relative(&normalized)?;
     let mut current = root.to_path_buf();
     for c in p.components() {
         current.push(c);

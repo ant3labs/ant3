@@ -888,6 +888,10 @@ fn view(s: &WebSource, args: &Value, searching: bool) -> Result<Value> {
         }
         page["needs_render"] =
             json!(text.trim().is_empty());
+        let media_urls = extract_media_urls(&s.text);
+        if !media_urls.is_empty() {
+            page["media_urls"] = json!(media_urls);
+        }
         if page["needs_render"] == true {
             page["source_status"] = json!("unreadable");
             page["next_action"] =
@@ -896,6 +900,46 @@ fn view(s: &WebSource, args: &Value, searching: bool) -> Result<Value> {
         return Ok(page);
     }
     s.page(args)
+}
+
+fn extract_media_urls(html: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let bytes = html.as_bytes();
+    let mut i = 0;
+    while i + 8 < bytes.len() && urls.len() < 8 {
+        if bytes[i..].starts_with(b"http://") || bytes[i..].starts_with(b"https://") {
+            let mut end = i;
+            while end < bytes.len() {
+                let b = bytes[end];
+                if matches!(b, b'"' | b'\'' | b'<' | b'>' | b' ' | b'\n' | b'\r' | b'\t' | b')' | b']') {
+                    break;
+                }
+                end += 1;
+            }
+            let raw = &html[i..end];
+            if raw.contains(".mp4") || raw.contains(".m3u8") || raw.contains("mpvideo.qpic.cn") {
+                let cleaned = raw
+                    .replace("\\x26amp;", "&")
+                    .replace("\\x26", "&")
+                    .replace("&amp;", "&")
+                    .replace("\\u0026", "&")
+                    .replace("\\/", "/");
+                let cleaned = cleaned.trim_end_matches(['\\', ',', ';']);
+                if (cleaned.starts_with("http://") || cleaned.starts_with("https://"))
+                    && (cleaned.contains(".mp4") || cleaned.contains(".m3u8"))
+                    && cleaned.len() <= 1024
+                    && seen.insert(cleaned.to_owned())
+                {
+                    urls.push(cleaned.to_owned());
+                }
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+    urls
 }
 
 impl RunResearch {
