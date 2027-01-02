@@ -615,7 +615,11 @@ fn cancel_schedule_storage(
     )
 }
 
-fn create_schedule_storage(store: &Store, args: Value) -> PResult<Value> {
+fn create_schedule_storage(
+    store: &Store,
+    args: Value,
+    source_run_id: Option<&str>,
+) -> PResult<Value> {
     let mut fields = args
         .as_object()
         .cloned()
@@ -673,7 +677,7 @@ fn create_schedule_storage(store: &Store, args: Value) -> PResult<Value> {
         publication.title = publication.automatic_title(None);
     }
     publication.validate()?;
-    store.schedule_board_task_with_reminder(&publication, &rule, &key, reminder)
+    store.schedule_board_task_with_source(&publication, &rule, &key, reminder, source_run_id)
 }
 
 impl Store {
@@ -701,7 +705,7 @@ impl Store {
         if let Some((root, turn)) = context {
             return match name {
                 "schedule.change" if args["action"].as_str() == Some("create") => {
-                    create_schedule_storage(self, args)
+                    create_schedule_storage(self, args, Some(run))
                 }
                 "schedule.list" => schedules::list_storage(self, args["id"].as_str()),
                 "schedule.change" if args["action"].as_str() == Some("pause") => {

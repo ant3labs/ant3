@@ -98,6 +98,16 @@ impl Store {
         text: &str,
         attachments: &[crate::board::AttachmentInput],
     ) -> PResult<Value> {
+        self.queue_workshop_message_with_schedule(key, text, attachments, None)
+    }
+
+    pub fn queue_workshop_message_with_schedule(
+        &self,
+        key: &str,
+        text: &str,
+        attachments: &[crate::board::AttachmentInput],
+        schedule_task_id: Option<&str>,
+    ) -> PResult<Value> {
         crate::board::key_valid(key)?;
         let text = text.trim();
         if (text.is_empty() && attachments.is_empty())
@@ -105,6 +115,39 @@ impl Store {
         {
             return Err(fault(400, "invalid_channel_message"));
         }
+        let (resolved_schedule_id, prompt_input) = if let Some(raw_id) = schedule_task_id {
+            let tid = self.canonical_id(crate::storage::ids::ResourceId::Task, raw_id.to_owned())?;
+            let task = self.board_task(&tid)?;
+            let title = task["title"].as_str().unwrap_or_default();
+            let state = task["state"].as_str().unwrap_or_default();
+            let instructions = task["instructions"].as_str().unwrap_or_default();
+            let acceptance = task["acceptance"].as_str().unwrap_or_default();
+            let paused = task["schedule_paused"].as_bool().unwrap_or(false);
+            let reminder = task["reminder"].as_bool().unwrap_or(false);
+            let rule = serde_json::to_string(&task["schedule_rule"]).unwrap_or_else(|_| "null".into());
+            let scheduled_at = task["scheduled_at"]
+                .as_i64()
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "null".into());
+            let enriched = format!(
+                "[定时任务调整上下文]\n\
+                用户当前正在查看并调整以下定时任务，请直接围绕该任务响应用户要求。\n\
+                - 任务 ID: {tid}\n\
+                - 标题: {title}\n\
+                - 状态: {state}（schedule_paused={paused}, reminder={reminder}）\n\
+                - 当前规则: {rule}\n\
+                - 下次执行时间戳(ms): {scheduled_at}\n\
+                - 执行说明: {instructions}\n\
+                - 验收标准: {acceptance}\n\n\
+                操作要求：\n\
+                - 若用户希望修改时间、频率、标题、提醒内容、执行说明、暂停或恢复，请直接加载并调用 `schedule.change` 工具，传入 `id: \"{tid}\"` 原地执行 `update` / `pause` / `resume`，不要重复创建新定时任务。\n\
+                - 修改完成后，用简洁清晰的中文确认更新后的时间、频率与内容。\n\n\
+                用户消息：\n{text}"
+            );
+            (Some(tid), enriched)
+        } else {
+            (None, text.to_owned())
+        };
         let files = crate::board::attachments::run_files(attachments)?;
         let (name, version) = crate::core_host::roles::AntKind::Worker.preset();
         let fleet = self.spawn(&crate::control::fleets::Spawn {
@@ -119,9 +162,10 @@ impl Store {
             instance,
             &key,
             text,
-            text,
+            &prompt_input,
             &crate::identity::new_id(),
             &files,
+            resolved_schedule_id.as_deref(),
         )?)
     }
 

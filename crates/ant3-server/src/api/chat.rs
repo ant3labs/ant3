@@ -170,6 +170,8 @@ pub(super) async fn post_message(
 #[derive(Deserialize)]
 pub(super) struct WorkshopMessage {
     text: String,
+    #[serde(default)]
+    schedule_task_id: Option<String>,
 }
 
 pub(super) async fn workshop_message(
@@ -177,10 +179,11 @@ pub(super) async fn workshop_message(
     headers: HeaderMap,
     Json(msg): Json<WorkshopMessage>,
 ) -> PResult<Json<Value>> {
-    Ok(Json(app.store.queue_workshop_message(
+    Ok(Json(app.store.queue_workshop_message_with_schedule(
         super::handlers::key(&headers)?,
         &msg.text,
         &[],
+        msg.schedule_task_id.as_deref(),
     )?))
 }
 
@@ -197,8 +200,12 @@ pub(super) async fn workshop_upload(
     let message: WorkshopMessage =
         serde_json::from_slice(&body).map_err(|_| fault(400, "invalid_channel_message"))?;
     let receipt = tokio::task::spawn_blocking(move || {
-        app.store
-            .queue_workshop_message(&key, &message.text, &files)
+        app.store.queue_workshop_message_with_schedule(
+            &key,
+            &message.text,
+            &files,
+            message.schedule_task_id.as_deref(),
+        )
     })
     .await
     .map_err(|_| fault(500, "channel_message_missing"))??;

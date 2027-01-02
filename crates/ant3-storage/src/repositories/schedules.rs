@@ -84,6 +84,7 @@ pub struct CreateBoardSchedule<'a> {
     pub at: i64,
     pub max_schedules: usize,
     pub reminder: bool,
+    pub source_run_id: Option<&'a str>,
 }
 
 pub struct DueScheduleAction {
@@ -418,7 +419,7 @@ impl crate::Database {
                     instructions: command.instructions,
                     acceptance: command.acceptance,
                     depth: 0,
-                    source: None,
+                    source: command.source_run_id,
                     state: "pending",
                     created_at: command.at,
                 },
@@ -465,7 +466,7 @@ impl crate::Database {
                 &json!({
                     "root_id": command.id,
                     "parent_id": null,
-                    "source_run_id": null,
+                    "source_run_id": command.source_run_id,
                     "state": "pending"
                 }),
                 command.at,
