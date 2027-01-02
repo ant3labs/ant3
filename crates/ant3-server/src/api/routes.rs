@@ -356,7 +356,7 @@ async fn health(
 pub(super) fn task_routes() -> Router<App> {
     Router::new()
         .route("/api/v1/board/tasks", post(board_create))
-        .route("/api/v1/board/tasks/{id}", get(board_show))
+        .route("/api/v1/board/tasks/{id}", get(board_show).delete(board_delete))
         .route(
             "/api/v1/board/tasks/{id}/complete-reminder",
             post(board_complete_reminder),

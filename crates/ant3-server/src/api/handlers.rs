@@ -671,6 +671,13 @@ pub(super) async fn board_cancel(
     let id = app.store.canonical_id(ResourceId::Task, id)?;
     Ok(Json(app.store.cancel_board_task(&id)?))
 }
+pub(super) async fn board_delete(
+    State(app): State<App>,
+    Path(id): Path<String>,
+) -> PResult<Json<Value>> {
+    let id = app.store.canonical_id(ResourceId::Task, id)?;
+    Ok(Json(app.store.delete_board_task(&id)?))
+}
 pub(super) async fn board_review(
     State(app): State<App>,
     Path(id): Path<String>,

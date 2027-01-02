@@ -1578,6 +1578,15 @@ impl Store {
             .cancel_board_branch(id, "operator_cancelled", now(), unknown_cost)?;
         self.board_task(id)
     }
+    pub fn delete_board_task(&self, id: &str) -> PResult<Value> {
+        if self.database().board_task_base(id)?.is_some() {
+            let unknown_cost = self.settings_config()?.energy.unknown_cost;
+            let _ = self
+                .database()
+                .cancel_board_branch(id, "operator_deleted", now(), unknown_cost);
+        }
+        self.database().delete_board_task_tree(id)
+    }
     pub fn reconcile_board(&self) -> PResult<()> {
         self.reconcile_board_with_soldier(false)
     }

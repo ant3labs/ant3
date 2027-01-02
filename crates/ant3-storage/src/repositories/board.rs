@@ -1107,4 +1107,182 @@ impl Database {
             .map(|row| Ok(serde_json::from_str(&row?)?))
             .collect()
     }
+
+    /// Permanently delete a task tree together with its artifacts, runs, sessions,
+    /// board metadata, and workshop turn records so nothing lingers in history or delivery lists.
+    pub fn delete_board_task_tree(&self, id: &str) -> PResult<Value> {
+        let mut connection = self.lock()?;
+        let root_id: Option<String> = connection
+            .query_row(
+                "SELECT root_id FROM board_tasks WHERE id = ?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(root_id) = root_id else {
+            return Ok(serde_json::json!({
+                "deleted": false,
+                "root_id": id,
+                "tasks_deleted": 0,
+                "artifacts_deleted": 0,
+                "runs_deleted": 0,
+            }));
+        };
+
+        // Gather all task IDs, run IDs, and instance IDs belonging to this task tree.
+        let mut task_ids: Vec<String> = {
+            let mut stmt = connection.prepare(
+                "SELECT id FROM board_tasks WHERE root_id = ?1 OR id = ?1",
+            )?;
+            stmt.query_map([&root_id], |r| r.get(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        if !task_ids.iter().any(|t| t == &root_id) {
+            task_ids.push(root_id.clone());
+        }
+
+        let mut run_id_set = std::collections::BTreeSet::<String>::new();
+        let mut instance_id_set = std::collections::BTreeSet::<String>::new();
+        {
+            let mut stmt = connection.prepare(
+                "SELECT run_id, source_run_id, progress_run_id, instance_id
+                 FROM board_tasks WHERE root_id = ?1 OR id = ?1",
+            )?;
+            let mut rows = stmt.query([&root_id])?;
+            while let Some(row) = rows.next()? {
+                for col in 0..3 {
+                    if let Some(rid) = row.get::<_, Option<String>>(col)? {
+                        run_id_set.insert(rid);
+                    }
+                }
+                if let Some(iid) = row.get::<_, Option<String>>(3)? {
+                    instance_id_set.insert(iid);
+                }
+            }
+        }
+        {
+            let mut stmt = connection.prepare(
+                "SELECT run_id, instance_id FROM board_members WHERE root_id = ?1",
+            )?;
+            let mut rows = stmt.query([&root_id])?;
+            while let Some(row) = rows.next()? {
+                if let Some(rid) = row.get::<_, Option<String>>(0)? {
+                    run_id_set.insert(rid);
+                }
+                if let Some(iid) = row.get::<_, Option<String>>(1)? {
+                    instance_id_set.insert(iid);
+                }
+            }
+        }
+        {
+            let mut stmt = connection.prepare(
+                "SELECT id, instance_id FROM runs WHERE review_task_id IN (SELECT id FROM board_tasks WHERE root_id = ?1 OR id = ?1)",
+            )?;
+            let mut rows = stmt.query([&root_id])?;
+            while let Some(row) = rows.next()? {
+                if let Some(rid) = row.get::<_, Option<String>>(0)? {
+                    run_id_set.insert(rid);
+                }
+                if let Some(iid) = row.get::<_, Option<String>>(1)? {
+                    instance_id_set.insert(iid);
+                }
+            }
+        }
+        let run_ids: Vec<String> = run_id_set.into_iter().collect();
+        let instance_ids: Vec<String> = instance_id_set.into_iter().collect();
+
+        let _ = connection.execute_batch("PRAGMA foreign_keys = OFF;");
+        let tx_result = (|| -> rusqlite::Result<(usize, usize, usize)> {
+            let tx = connection.transaction()?;
+
+            let mut artifacts_deleted = 0usize;
+            for rid in &run_ids {
+                artifacts_deleted += tx.execute("DELETE FROM workspace_artifacts WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM workspace_changes WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM workshop_run_inputs WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM workshop_turns WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM run_approvals WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM run_attachments WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM run_followups WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM run_input_cursors WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM run_leases WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM run_pauses WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM run_usage WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM run_waits WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM run_configs WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM task_approval_context WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM task_inputs WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM tool_effects WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM remote_run_dispatches WHERE run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM messages WHERE source_run_id = ?1 OR inbox_run_id = ?1", [rid])?;
+                tx.execute("DELETE FROM events WHERE subject = ?1", [rid])?;
+            }
+
+            for iid in &instance_ids {
+                artifacts_deleted += tx.execute("DELETE FROM workspace_artifacts WHERE instance_id = ?1", [iid])?;
+                tx.execute("DELETE FROM workspace_changes WHERE instance_id = ?1", [iid])?;
+                tx.execute("DELETE FROM workspace_versions WHERE instance_id = ?1", [iid])?;
+                tx.execute("DELETE FROM session_events WHERE instance_id = ?1", [iid])?;
+                tx.execute("DELETE FROM session_headers WHERE instance_id = ?1", [iid])?;
+                tx.execute("DELETE FROM messages WHERE sender_instance_id = ?1 OR recipient_id = ?1", [iid])?;
+                tx.execute("DELETE FROM ant_instances WHERE instance_id = ?1", [iid])?;
+                tx.execute("DELETE FROM swarm_incarnations WHERE instance_id = ?1", [iid])?;
+                tx.execute("DELETE FROM fleet_slots WHERE instance_id = ?1", [iid])?;
+                tx.execute("DELETE FROM instances WHERE id = ?1", [iid])?;
+                tx.execute("DELETE FROM events WHERE subject = ?1", [iid])?;
+            }
+
+            let mut runs_deleted = 0usize;
+            for rid in &run_ids {
+                runs_deleted += tx.execute("DELETE FROM runs WHERE id = ?1", [rid])?;
+            }
+
+            for tid in &task_ids {
+                tx.execute("DELETE FROM workshop_task_origins WHERE task_id = ?1", [tid])?;
+                tx.execute("DELETE FROM board_task_attachments WHERE task_id = ?1", [tid])?;
+                tx.execute("DELETE FROM board_traces WHERE task_id = ?1", [tid])?;
+                tx.execute("DELETE FROM board_verifications WHERE task_id = ?1", [tid])?;
+                tx.execute("DELETE FROM board_required_tools WHERE task_id = ?1", [tid])?;
+                tx.execute("DELETE FROM board_portable_tasks WHERE task_id = ?1", [tid])?;
+                tx.execute("DELETE FROM board_conversation_context WHERE task_id = ?1", [tid])?;
+                tx.execute("DELETE FROM board_evidence_sources WHERE task_id = ?1", [tid])?;
+                tx.execute("DELETE FROM board_file_watches WHERE task_id = ?1", [tid])?;
+                tx.execute("DELETE FROM board_probes WHERE task_id = ?1", [tid])?;
+                tx.execute("DELETE FROM board_title_jobs WHERE task_id = ?1", [tid])?;
+                tx.execute("UPDATE board_schedules SET last_task_id = NULL WHERE last_task_id = ?1", [tid])?;
+                tx.execute("DELETE FROM events WHERE subject = ?1", [tid])?;
+            }
+
+            tx.execute("DELETE FROM board_members WHERE root_id = ?1", [&root_id])?;
+            tx.execute("DELETE FROM board_notes WHERE root_id = ?1", [&root_id])?;
+            tx.execute("DELETE FROM board_opportunities WHERE root_id = ?1", [&root_id])?;
+            tx.execute("DELETE FROM board_coverage WHERE root_id = ?1", [&root_id])?;
+            tx.execute("DELETE FROM board_assists WHERE root_id = ?1", [&root_id])?;
+            tx.execute("DELETE FROM board_settlement_followups WHERE root_id = ?1", [&root_id])?;
+            tx.execute("DELETE FROM events WHERE subject = ?1", [&root_id])?;
+
+            let tasks_deleted = tx.execute(
+                "DELETE FROM board_tasks WHERE root_id = ?1 OR id = ?1",
+                [&root_id],
+            )?;
+
+            tx.execute(
+                "DELETE FROM fleets WHERE id NOT IN (SELECT DISTINCT fleet_id FROM fleet_slots)",
+                [],
+            )?;
+
+            tx.commit()?;
+            Ok((tasks_deleted, artifacts_deleted, runs_deleted))
+        })();
+        let _ = connection.execute_batch("PRAGMA foreign_keys = ON;");
+
+        let (tasks_deleted, artifacts_deleted, runs_deleted) = tx_result?;
+        Ok(serde_json::json!({
+            "deleted": true,
+            "root_id": root_id,
+            "tasks_deleted": tasks_deleted,
+            "artifacts_deleted": artifacts_deleted,
+            "runs_deleted": runs_deleted,
+        }))
+    }
 }
