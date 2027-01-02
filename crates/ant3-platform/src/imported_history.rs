@@ -40,7 +40,11 @@ impl Store {
     }
 
     pub fn lookup_imported_history(&self, run: &str, lookup: Lookup) -> PResult<Value> {
-        self.database().active_board_scope(run)?;
+        if self.database().active_board_scope(run).is_err()
+            && !self.database().direct_run_active(run)?
+        {
+            return Err(fault(403, "board_claim_required"));
+        }
         match (lookup.query, lookup.session, lookup.message_index) {
             (Some(query), None, None)
                 if !query.trim().is_empty()

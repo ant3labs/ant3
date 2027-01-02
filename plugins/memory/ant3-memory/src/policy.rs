@@ -312,7 +312,13 @@ pub fn update_colony_memory(
     input: MemoryUpdate,
     at: i64,
 ) -> Result<Vec<MemoryDocument>> {
-    if id != LEGACY_MEMORY_ID && !id.starts_with("learned-") && uuid::Uuid::parse_str(id).is_err() {
+    let valid_id = id == LEGACY_MEMORY_ID
+        || id.starts_with("learned-")
+        || uuid::Uuid::parse_str(id).is_ok()
+        || id
+            .strip_prefix("colony-")
+            .is_some_and(|rest| uuid::Uuid::parse_str(rest).is_ok());
+    if !valid_id {
         return Err("invalid_colony_memory_id".into());
     }
     if id.starts_with("learned-") && input.text.trim().is_empty() {

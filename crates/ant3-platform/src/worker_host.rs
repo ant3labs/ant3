@@ -714,6 +714,9 @@ impl ant3_worker::host::ColonyHost for Store {
     ) -> PResult<()> {
         self.finish_colony_scan(job, result)
     }
+    fn authorize_colony_environment_run(&self, run: &str) -> PResult<()> {
+        self.authorize_colony_environment_run(run)
+    }
     fn search_colony_environment_for_run(
         &self,
         run: &str,

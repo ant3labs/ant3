@@ -111,8 +111,18 @@ impl Store {
         .map_err(plugin_fault)
     }
 
+    pub fn authorize_colony_environment_run(&self, run: &str) -> PResult<()> {
+        if self.database().active_board_scope(run).is_ok()
+            || self.database().direct_run_active(run)?
+        {
+            Ok(())
+        } else {
+            Err(ant3_storage::error::fault(403, "board_claim_required"))
+        }
+    }
+
     pub fn search_colony_environment_for_run(&self, run: &str, search: &Search) -> PResult<Value> {
-        self.database().active_board_scope(run)?;
+        self.authorize_colony_environment_run(run)?;
         self.colony_environment_search(search)
     }
 

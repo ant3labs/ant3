@@ -691,10 +691,14 @@ impl Store {
 
     pub fn execute_automation(&self, run: &str, name: &str, args: Value) -> PResult<Value> {
         self.require_plugin_enabled("ant3-automation")?;
-        if self.database().direct_run_active(run)? {
-            return Err(fault(403, "board_claim_required"));
-        }
-        if let Some((root, turn)) = self.database().board_skill_context(run)? {
+        let context = if let Some(ctx) = self.database().board_skill_context(run)? {
+            Some(ctx)
+        } else if self.database().direct_run_active(run)? {
+            Some((run.to_owned(), 1))
+        } else {
+            None
+        };
+        if let Some((root, turn)) = context {
             return match name {
                 "schedule.change" if args["action"].as_str() == Some("create") => {
                     create_schedule_storage(self, args)

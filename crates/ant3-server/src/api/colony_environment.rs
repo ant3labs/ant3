@@ -21,8 +21,30 @@ pub(super) async fn save_memory(
     Ok(Json(input.text))
 }
 
-pub(super) async fn memory_documents(State(app): State<App>) -> PResult<Json<Vec<MemoryDocument>>> {
-    Ok(Json(app.store.colony_memory_documents()?))
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub(super) struct MemoryScopeQuery {
+    scope: Option<String>,
+}
+
+fn matches_memory_scope(id: &str, scope: Option<&str>) -> bool {
+    match scope {
+        Some("colony") => id.starts_with("colony-"),
+        _ => !id.starts_with("colony-"),
+    }
+}
+
+pub(super) async fn memory_documents(
+    State(app): State<App>,
+    Query(query): Query<MemoryScopeQuery>,
+) -> PResult<Json<Vec<MemoryDocument>>> {
+    let docs = app
+        .store
+        .colony_memory_documents()?
+        .into_iter()
+        .filter(|doc| matches_memory_scope(&doc.id, query.scope.as_deref()))
+        .collect();
+    Ok(Json(docs))
 }
 
 pub(super) async fn update_memory_document(
@@ -30,7 +52,14 @@ pub(super) async fn update_memory_document(
     Path(id): Path<String>,
     Json(input): Json<MemoryUpdate>,
 ) -> PResult<Json<Vec<MemoryDocument>>> {
-    Ok(Json(app.store.update_colony_memory(&id, input)?))
+    let is_colony = id.starts_with("colony-");
+    let docs = app
+        .store
+        .update_colony_memory(&id, input)?
+        .into_iter()
+        .filter(|doc| doc.id.starts_with("colony-") == is_colony)
+        .collect();
+    Ok(Json(docs))
 }
 
 #[derive(Deserialize)]
@@ -43,7 +72,14 @@ pub(super) async fn delete_memory_document(
     Path(id): Path<String>,
     Query(input): Query<MemoryRevision>,
 ) -> PResult<Json<Vec<MemoryDocument>>> {
-    Ok(Json(app.store.remove_colony_memory(&id, input.revision)?))
+    let is_colony = id.starts_with("colony-");
+    let docs = app
+        .store
+        .remove_colony_memory(&id, input.revision)?
+        .into_iter()
+        .filter(|doc| doc.id.starts_with("colony-") == is_colony)
+        .collect();
+    Ok(Json(docs))
 }
 
 #[derive(Deserialize)]
@@ -119,22 +155,41 @@ pub(super) async fn search(
 pub(super) struct KnowledgeQuery {
     q: String,
     offset: usize,
+    scope: Option<String>,
+}
+
+fn matches_knowledge_scope(item_scope: Option<&str>, requested: Option<&str>) -> bool {
+    match requested {
+        Some("workshop") => item_scope == Some("workshop"),
+        Some("colony") => item_scope != Some("workshop"),
+        _ => true,
+    }
 }
 
 pub(super) async fn colony_memory_entries(
     State(app): State<App>,
     Query(input): Query<KnowledgeQuery>,
 ) -> PResult<Json<Vec<ant3_platform::colony_knowledge::MemoryEntry>>> {
-    Ok(Json(
-        app.store.colony_memory_entries(&input.q, input.offset)?,
-    ))
+    let entries = app
+        .store
+        .colony_memory_entries(&input.q, input.offset)?
+        .into_iter()
+        .filter(|entry| matches_knowledge_scope(entry.item.scope.as_deref(), input.scope.as_deref()))
+        .collect();
+    Ok(Json(entries))
 }
 
 pub(super) async fn knowledge(
     State(app): State<App>,
     Query(input): Query<KnowledgeQuery>,
 ) -> PResult<Json<Vec<ant3_platform::colony_knowledge::Item>>> {
-    Ok(Json(app.store.knowledge(&input.q, input.offset)?))
+    let items = app
+        .store
+        .knowledge(&input.q, input.offset)?
+        .into_iter()
+        .filter(|item| matches_knowledge_scope(item.scope.as_deref(), input.scope.as_deref()))
+        .collect();
+    Ok(Json(items))
 }
 
 pub(super) async fn change_knowledge(

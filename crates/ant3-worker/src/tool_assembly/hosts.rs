@@ -237,8 +237,7 @@ impl ant3_plugin_api::environment::SearchHost for KnowledgeHost {
 
     fn authorize_run(&self, run: &str) -> ant3_plugin_api::Result<()> {
         self.store
-            .read_board_view(run, 0, 1, false)
-            .map(|_| ())
+            .authorize_colony_environment_run(run)
             .map_err(|error| error.1.to_owned())
     }
 

@@ -742,7 +742,7 @@ pub(super) async fn execute(
     let context_tools = ContextTools::for_run(
         store,
         board.is_some(),
-        target.is_some(),
+        target.is_some() || workshop_turn,
         audit.is_some(),
         use_external_agent,
         allows,
@@ -830,7 +830,7 @@ pub(super) async fn execute(
     } else {
         String::new()
     };
-    let memo = if board.is_some() && audit.is_none() {
+    let memo = if (board.is_some() || workshop_turn) && audit.is_none() {
         let documents = store
             .owner_instructions()?
             .into_iter()
@@ -1423,12 +1423,18 @@ pub(super) async fn execute(
             ));
         }
     }
-    let memory_request = target
+    let memory_request: Option<String> = target
         .as_ref()
         .filter(|_| audit.is_none())
-        .and_then(|task| task["instructions"].as_str());
-    if let Some(request) = memory_request {
-        let mut query = request.to_owned();
+        .and_then(|task| task["instructions"].as_str())
+        .or_else(|| {
+            (workshop_turn && audit.is_none())
+                .then(|| task_input.as_str())
+                .flatten()
+        })
+        .map(str::to_owned);
+    if let Some(ref request) = memory_request {
+        let mut query = request.clone();
         if resume_count > 0
             && let Ok(input) = store.operator_input_for_run(run)
         {
@@ -1561,7 +1567,7 @@ pub(super) async fn execute(
         *learning = Some(crate::host::LearningJob {
             provider,
             run: run.to_owned(),
-            request: request.to_owned(),
+            request,
             report: report_value,
         });
     }

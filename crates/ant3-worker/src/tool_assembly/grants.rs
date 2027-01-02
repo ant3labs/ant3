@@ -401,7 +401,7 @@ impl RunToolPolicy<'_> {
     }
 
     pub(super) fn automation_allows(&self, name: &str) -> bool {
-        ((self.core_enabled && !self.direct())
+        (((self.core_enabled && !self.direct()) || self.workshop_turn)
             || !matches!(name, "schedule.list" | "schedule.change"))
             && self.allows(name)
     }

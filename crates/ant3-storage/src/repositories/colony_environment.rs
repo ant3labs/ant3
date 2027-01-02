@@ -75,10 +75,11 @@ impl crate::Database {
             if !legacy && existing.map(|document| document.revision) != revision {
                 return Err(crate::fault(409, "colony_memory_changed"));
             }
-            if documents
-                .iter()
-                .any(|document| document.id != id && document.name.eq_ignore_ascii_case(name))
-            {
+            if documents.iter().any(|document| {
+                document.id != id
+                    && document.id.starts_with("colony-") == id.starts_with("colony-")
+                    && document.name.eq_ignore_ascii_case(name)
+            }) {
                 return Err(crate::fault(409, "colony_memory_name_taken"));
             }
             let remaining = documents.iter().filter(|document| document.id != id);

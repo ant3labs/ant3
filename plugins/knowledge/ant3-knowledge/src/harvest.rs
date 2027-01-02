@@ -250,6 +250,7 @@ fn ingest(
             expires_at,
             revision,
             corrected: false,
+            scope: None,
         },
         None,
     )?)

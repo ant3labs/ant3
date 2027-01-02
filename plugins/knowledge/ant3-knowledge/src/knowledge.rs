@@ -94,6 +94,8 @@ pub struct Item {
     pub expires_at: Option<i64>,
     pub revision: i64,
     pub corrected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -102,6 +104,8 @@ pub enum Change {
     Create {
         title: String,
         text: String,
+        #[serde(default)]
+        scope: Option<String>,
     },
     Correct {
         revision: i64,
@@ -237,6 +241,7 @@ pub fn colony_memory_entries(
                 expires_at: None,
                 revision: 0,
                 corrected: false,
+                scope: Some("colony".into()),
             },
         ));
     }
@@ -386,11 +391,11 @@ pub fn change_knowledge(host: &dyn KnowledgeHost, id: &str, change: Change, at: 
         Ok(title.trim().to_owned())
     };
     if let Change::Correct { text, .. } | Change::Create { text, .. } = &change
-        && (text.trim().is_empty() || text.len() > 1024)
+        && (text.trim().is_empty() || text.len() > 8 * 1024)
     {
         return Err("invalid_knowledge_text".into());
     }
-    if let Change::Create { title, text } = change {
+    if let Change::Create { title, text, scope } = change {
         let title = validate_title(&title)?;
         // Handwritten entries use a separate ID space from harvested facts.
         if uuid::Uuid::parse_str(id).is_err() {
@@ -399,6 +404,11 @@ pub fn change_knowledge(host: &dyn KnowledgeHost, id: &str, change: Change, at: 
         if host.knowledge_body(id)?.is_some() {
             return Err("knowledge_changed".into());
         }
+        let normalized_scope = scope.and_then(|s| match s.trim() {
+            "workshop" => Some("workshop".to_owned()),
+            "colony" => Some("colony".to_owned()),
+            _ => None,
+        });
         let item = Item {
             id: id.into(),
             title: Some(title.clone()),
@@ -415,6 +425,7 @@ pub fn change_knowledge(host: &dyn KnowledgeHost, id: &str, change: Change, at: 
             expires_at: None,
             revision: 1,
             corrected: true,
+            scope: normalized_scope,
         };
         return host.save_knowledge(storage_write(&item, None)?);
     }

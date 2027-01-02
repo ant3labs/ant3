@@ -397,6 +397,7 @@ pub trait ColonyHost: Send + Sync {
         job: ant3_plugin_api::environment::ScanJob,
         result: Result<ant3_plugin_api::environment::Scan, &'static str>,
     ) -> PResult<()>;
+    fn authorize_colony_environment_run(&self, run: &str) -> PResult<()>;
     fn search_colony_environment_for_run(
         &self,
         run: &str,

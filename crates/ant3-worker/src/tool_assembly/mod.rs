@@ -205,7 +205,7 @@ impl RunToolAssembly<'_> {
                 };
                 register_tool(registry, &mut names, store, tool)?;
             }
-            if policy.root && enabled("ant3-automation") {
+            if (policy.root || policy.workshop_turn) && enabled("ant3-automation") {
                 for tool in
                     grants::register_run_tools(host, run, store, "ant3-automation", |name| {
                         policy.automation_allows(name)
@@ -214,7 +214,7 @@ impl RunToolAssembly<'_> {
                     register_tool(registry, &mut names, store, work(tool))?;
                 }
             }
-            if policy.root && enabled("ant3-skill-management") {
+            if (policy.root || policy.workshop_turn) && enabled("ant3-skill-management") {
                 for tool in grants::register_run_tools(
                     host, run, store, "ant3-skill-management", allows,
                 )? {
