@@ -12,6 +12,9 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 pub trait BrowserHost: Send + Sync {
     fn resolve(&self, path: &str) -> ant3_plugin_api::Result<PathBuf>;
     fn proxy(&self) -> ant3_plugin_api::Result<Option<String>>;
+    fn load_profile_cookies(&self) -> ant3_plugin_api::Result<Option<String>> {
+        Ok(None)
+    }
 }
 
 pub fn plugin(host: Arc<dyn BrowserHost>, frames: FrameSink) -> StaticPlugin {
@@ -315,10 +318,24 @@ impl State {
                     let proxy = host
                         .proxy()
                         .map_err(|code| ToolError::new(code).before_execution(ToolRetry::CorrectArguments))?;
-                    self.context = Some(Arc::new(BrowserContext::with_proxy(
+                    let ctx = BrowserContext::with_storage_full(
                         uuid::Uuid::new_v4().to_string(),
                         proxy,
-                    )));
+                        true,
+                        None,
+                        None,
+                    );
+                    if let Ok(Some(cookies_json)) = host.load_profile_cookies()
+                        && !cookies_json.trim().is_empty()
+                    {
+                        let tmp = std::env::temp_dir()
+                            .join(format!("ant3-cookies-{}.json", uuid::Uuid::new_v4()));
+                        if std::fs::write(&tmp, cookies_json).is_ok() {
+                            let _ = ctx.cookie_jar.load_from_file(&tmp);
+                            let _ = std::fs::remove_file(&tmp);
+                        }
+                    }
+                    self.context = Some(Arc::new(ctx));
                 }
                 let shared = self.context.as_ref().unwrap();
                 let url_parts = reqwest::Url::parse(&url).map_err(|_| invalid())?;

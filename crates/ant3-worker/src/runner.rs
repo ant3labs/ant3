@@ -797,6 +797,32 @@ pub(super) async fn execute(
         instructions.push('\n');
         instructions.push_str(super::prompts::ROOT_DELIVERY.text);
     }
+    if workshop_turn && !use_external_agent {
+        instructions.push('\n');
+        instructions.push_str(if settings.collaboration {
+            super::prompts::WORKSHOP_CHAT_COLLAB.text
+        } else {
+            super::prompts::WORKSHOP_CHAT_SOLO.text
+        });
+        instructions.push('\n');
+        instructions.push_str(super::prompts::WORKSHOP_OPENUI_GUIDE.text);
+        if let Ok((workshop_preset, active_tasks)) = store.workshop_chat_context() {
+            let preset_spec = match workshop_preset.as_str() {
+                "visual" => super::prompts::WORKSHOP_PRESET_VISUAL.text,
+                "brainstorm" => super::prompts::WORKSHOP_PRESET_BRAINSTORM.text,
+                "fast" => super::prompts::WORKSHOP_PRESET_FAST.text,
+                _ => super::prompts::WORKSHOP_PRESET_BALANCED.text,
+            };
+            instructions.push('\n');
+            instructions.push_str(preset_spec);
+            if !active_tasks.is_empty() {
+                instructions.push_str("\n[当前进行中的后台任务]\n");
+                for (id, title, state) in active_tasks {
+                    instructions.push_str(&format!("- ({state}) {title} [id={id}]\n"));
+                }
+            }
+        }
+    }
     // Keep role and phase differences behind the common skill catalog and
     // task brief. External executors and independent audits keep their prompts.
     let mut individual = if native {

@@ -20,6 +20,7 @@ members = [
     "plugins/skills/ant3-development",
     "plugins/skills/ant3-documents",
     "plugins/skills/ant3-visual",
+    "plugins/skills/ant3-openui",
     "plugins/skills/ant3-collaboration",
     "plugins/skills/ant3-automation",
     "plugins/observers/ant3-telemetry",

@@ -233,6 +233,31 @@ pub(super) async fn confirm_workshop_collaboration(
     ))
 }
 
+#[derive(Deserialize)]
+pub(super) struct WorkshopBackgroundTaskInput {
+    run_id: String,
+    title: Option<String>,
+    instructions: String,
+}
+
+pub(super) async fn dispatch_workshop_background_task(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<WorkshopBackgroundTaskInput>,
+) -> PResult<(StatusCode, Json<Value>)> {
+    let run = app.store.canonical_id(ResourceId::Run, input.run_id)?;
+    let key = super::handlers::key(&headers)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(app.store.dispatch_workshop_background_task(
+            &run,
+            input.title.as_deref(),
+            &input.instructions,
+            key,
+        )?),
+    ))
+}
+
 pub(super) async fn cancel_workshop_run(
     State(app): State<App>,
     Path(run): Path<String>,

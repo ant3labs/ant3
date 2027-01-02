@@ -18,6 +18,10 @@ pub fn router(app: App) -> Router {
             post(super::chat::confirm_workshop_collaboration),
         )
         .route(
+            "/api/v1/chat/workshop/background-task",
+            post(super::chat::dispatch_workshop_background_task),
+        )
+        .route(
             "/api/v1/chat/workshop/runs/{run}/cancel",
             post(super::chat::cancel_workshop_run),
         )

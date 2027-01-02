@@ -431,6 +431,36 @@ impl ant3_worker::host::BoardHost for Store {
     ) -> PResult<Value> {
         self.dispatch_workshop_background_task(run, title, instructions, key)
     }
+    fn workshop_chat_context(&self) -> PResult<(String, Vec<(String, String, String)>)> {
+        let preset = self.settings_config()?.workshop_preset;
+        let mut active = Vec::new();
+        if let Ok(conv) = self.channel_conversation(None)
+            && let Some(tasks) = conv["tasks"].as_array()
+        {
+            for task in tasks {
+                let state = task["state"].as_str().unwrap_or_default();
+                if matches!(
+                    state,
+                    "queued" | "running" | "waiting" | "paused" | "needs_input"
+                ) {
+                    let id = task["id"].as_str().unwrap_or_default().to_owned();
+                    let title = task["title"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(80)
+                        .collect::<String>();
+                    if !id.is_empty() {
+                        active.push((id, title, state.to_owned()));
+                    }
+                    if active.len() >= 5 {
+                        break;
+                    }
+                }
+            }
+        }
+        Ok((preset, active))
+    }
     fn operator_input_for_run(&self, run: &str) -> PResult<OperatorInput> {
         self.operator_input(run)
     }
@@ -531,6 +561,29 @@ impl ant3_worker::host::MemoryHost for Store {
 impl ant3_worker::host::WebHost for Store {
     fn deepseek_search_api_key(&self) -> PResult<Option<String>> {
         self.deepseek_search_api_key()
+    }
+    fn search_runtime_config(&self) -> PResult<Value> {
+        self.database().search_runtime_config()
+    }
+    fn load_browser_profile_cookies(&self) -> PResult<Option<String>> {
+        self.database().default_browser_profile_cookies()
+    }
+    fn save_browser_profile_cookies(&self, cookies_json: &str) -> PResult<()> {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        self.database()
+            .save_default_browser_profile_cookies(cookies_json, now)
+    }
+    fn workshop_history_query(&self, args: &Value) -> PResult<Value> {
+        self.database().workshop_history_query(args)
+    }
+    fn search_api_setting(&self, key: &str) -> PResult<Option<String>> {
+        self.search_api_setting(key)
+    }
+    fn search_api_enabled(&self, key: &str) -> PResult<bool> {
+        self.search_api_enabled(key)
     }
     fn list_sources(&self, args: &Value) -> PResult<Value> {
         self.list_sources(args)

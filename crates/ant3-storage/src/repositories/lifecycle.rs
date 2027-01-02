@@ -271,6 +271,7 @@ pub fn cancel_parked_run_tx(
     report["error"] = serde_json::json!({"code":"cancelled"});
     crate::repositories::runs::set_run_cancelled_tx(tx, run)?;
     crate::repositories::runs::settle_cleanup_tx(tx, run, agent, "cancelled", &report, at)?;
+    #[cfg_attr(not(debug_assertions), allow(unused_mut))]
     let mut settled = serde_json::json!({"instance_id":agent,"state":"cancelled"});
     #[cfg(debug_assertions)]
     {

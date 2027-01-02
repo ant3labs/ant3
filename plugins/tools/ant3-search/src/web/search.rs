@@ -3,6 +3,9 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use obscura_dom::parse_html;
 use reqwest::Url;
 use std::collections::HashSet;
+use std::sync::LazyLock;
+
+static JIEBA: LazyLock<jieba_rs::Jieba> = LazyLock::new(jieba_rs::Jieba::new);
 
 #[derive(Debug)]
 pub(super) struct Endpoint {
@@ -24,7 +27,7 @@ pub(super) fn endpoints(
         .map(|v| v.as_str().ok_or_else(|| Error::new("invalid_engine")))
         .transpose()?;
     if pinned.is_some_and(api::is_engine) {
-        let url = api::endpoint(store)?;
+        let url = api::endpoint_for(store, pinned)?;
         return Ok(vec![Endpoint {
             host: url.domain().unwrap().to_owned(),
             url,
@@ -71,30 +74,11 @@ pub(super) fn endpoints(
     let list = store.list_sources(&json!({"kind":"search","limit":50}))?;
     let mut out = vec![];
     for entry in list["sources"].as_array().into_iter().flatten() {
-        let Some(host) = entry["domain"].as_str() else {
-            continue;
-        };
-        if entry["origin"] != "builtin"
-            || !matches!(
-                host,
-                "cn.bing.com"
-                    | "google.com"
-                    | "duckduckgo.com"
-                    | "baidu.com"
-                    | "search.brave.com"
-                    | "bing.com"
-                    | "sogou.com"
-                    | "so.com"
-                    | "search.yahoo.com"
-            )
-        {
-            continue;
-        }
         let Some(endpoint) = template_endpoint(entry, encoded) else {
             continue;
         };
         out.push(endpoint);
-        if out.len() == 3 {
+        if out.len() == 6 {
             break;
         }
     }
@@ -169,12 +153,31 @@ fn clean(s: &str, limit: usize) -> String {
 // leads available for translations, aliases and other non-literal matches.
 pub(super) fn relevance(query: &str, rows: &[Value]) -> usize {
     let query = query.to_lowercase();
-    let words: Vec<_> = query
+    let mut words: Vec<String> = vec![];
+    for raw in query
         .split_whitespace()
         .filter(|word| !word.contains(':') && !word.starts_with('-'))
-        .flat_map(|word| word.split(|c: char| !c.is_alphanumeric()))
-        .filter(|word| word.chars().count() >= if word.is_ascii() { 3 } else { 2 })
-        .collect();
+    {
+        for part in raw.split(|c: char| !c.is_alphanumeric()) {
+            if part.is_empty() {
+                continue;
+            }
+            if part.is_ascii() {
+                if part.chars().count() >= 3 || part.chars().all(|c| c.is_ascii_digit()) {
+                    words.push(part.to_owned());
+                }
+            } else {
+                for tok in JIEBA.cut_for_search(part, false) {
+                    let t = tok.trim();
+                    if t.chars().count() >= 2 {
+                        words.push(t.to_owned());
+                    }
+                }
+            }
+        }
+    }
+    words.sort();
+    words.dedup();
     let domains = query
         .split_whitespace()
         .filter_map(|w| w.strip_prefix("site:"))
@@ -205,9 +208,9 @@ pub(super) fn relevance(query: &str, rows: &[Value]) -> usize {
                 row["snippet"].as_str().unwrap_or_default()
             )
             .to_lowercase();
-            let matches = words.iter().filter(|word| text.contains(**word)).count();
+            let matches = words.iter().filter(|word| text.contains(word.as_str())).count();
             matches >= words.len().min(2)
-                || (rows.len() == 1 && words.len() == 2 && text.contains(words[0]))
+                || (rows.len() == 1 && words.len() == 2 && text.contains(words[0].as_str()))
         })
         .count()
 }
@@ -222,10 +225,7 @@ pub(super) fn results(base: &Url, html: &str) -> Vec<Value> {
     let mut rows = vec![];
     let selector =
         "li.b_algo, .result, .result-op, .c-container, .snippet, .g, .vrwrap, .res-list, .algo";
-    let mut groups = dom.query_selector_all(selector).unwrap_or_default();
-    if groups.is_empty() {
-        groups = dom.query_selector_all("h2,h3").unwrap_or_default()
-    }
+    let groups = dom.query_selector_all(selector).unwrap_or_default();
     for group in groups.into_iter().take(60) {
         let first = |s: &str| dom.query_selector_all_from(group, s).ok()?.first().copied();
         let Some(a) = first("h2 a[href],h3 a[href],a.result__a,a:has(h3),a.heading")

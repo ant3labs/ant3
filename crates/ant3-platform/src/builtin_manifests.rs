@@ -46,6 +46,10 @@ const SOURCES: &[(&str, &str)] = &[
         include_str!("../../../plugins/skills/ant3-visual/plugin.json"),
     ),
     (
+        "ant3-skill-openui",
+        include_str!("../../../plugins/skills/ant3-openui/plugin.json"),
+    ),
+    (
         "ant3-skill-collaboration",
         include_str!("../../../plugins/skills/ant3-collaboration/plugin.json"),
     ),

@@ -28,6 +28,7 @@ use serde_json::Value;
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 const WORKSHOP_BACKGROUND_TASK_TOOL: &str = "workshop.background_task";
+const WORKSHOP_HISTORY_TOOL: &str = "workshop.history";
 const PLAN_UPDATE_TOOL: &str = "session.plan.update";
 
 const INITIAL_WORK_TOOLS: &[&str] = &[
@@ -38,6 +39,7 @@ const INITIAL_WORK_TOOLS: &[&str] = &[
     "file.find",
     "file.grep",
     WORKSHOP_BACKGROUND_TASK_TOOL,
+    WORKSHOP_HISTORY_TOOL,
 ];
 
 /// Inspect the same plugin factories as native Run assembly. No capability is
@@ -236,6 +238,10 @@ impl RunToolAssembly<'_> {
                 });
                 register_tool(registry, &mut names, store, tool)?;
             }
+            let history_tool: Arc<dyn Tool> = Arc::new(WorkshopHistoryTool {
+                store: store.clone(),
+            });
+            register_tool(registry, &mut names, store, history_tool)?;
         }
         if !policy.audit {
             // Present general execution and read-only discovery first.
@@ -431,6 +437,60 @@ impl Tool for EffectTrackedTool {
             );
         }
         result
+    }
+}
+
+struct WorkshopHistoryTool {
+    store: Host,
+}
+
+#[async_trait::async_trait]
+impl Tool for WorkshopHistoryTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: WORKSHOP_HISTORY_TOOL.into(),
+            description: "Read-only query of local Workshop chat history, message timestamps, daily/hourly/weekday distributions, and background task statistics. Use directly in Workshop chat to answer analytics or history questions and render OpenUI charts without dispatching a background task.".into(),
+            parameters: serde_json::json!({
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": ["stats", "messages", "tasks"],
+                        "description": "Query mode: 'stats' (default, returns totals, time range, by_date, by_hour, by_weekday, tasks_by_state), 'messages' (recent user messages with timestamps), or 'tasks' (recent background tasks)."
+                    },
+                    "timezone_offset_minutes": {
+                        "type": "integer",
+                        "description": "UTC offset in minutes for local time bucketing (defaults to 480 for UTC+8)."
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Maximum rows to return in 'messages' or 'tasks' mode (default 30, max 200)."
+                    }
+                },
+                "additionalProperties": false
+            }),
+            mutates: false,
+        }
+    }
+
+    fn effect_policy(&self) -> ToolEffectPolicy {
+        ToolEffectPolicy::ReadOnly
+    }
+
+    async fn execute(
+        &self,
+        _context: &Context,
+        arguments: Value,
+        _cancel: CancellationToken,
+    ) -> Result<ToolOutput> {
+        let data = self
+            .store
+            .workshop_history_query(&arguments)
+            .map_err(|e| Error::new(e.1))?;
+        Ok(ToolOutput {
+            content: data,
+            changed: false,
+        })
     }
 }
 

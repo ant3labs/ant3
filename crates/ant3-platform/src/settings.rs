@@ -48,6 +48,7 @@ pub struct Settings {
     pub global_budget: ant3_plugin_api::model::GlobalBudgetSettings,
     pub retention: RetentionSettings,
     pub keep_awake: bool,
+    pub workshop_preset: String,
 }
 
 impl Default for Settings {
@@ -77,6 +78,7 @@ impl Default for Settings {
             global_budget: ant3_plugin_api::model::GlobalBudgetSettings::default(),
             retention: RetentionSettings::default(),
             keep_awake: true,
+            workshop_preset: "balanced".into(),
         }
     }
 }
@@ -256,6 +258,7 @@ impl Settings {
                 "global_budget" => settings.global_budget = serde_json::from_str(body)?,
                 "retention" => settings.retention = serde_json::from_str(body)?,
                 "keep_awake" => settings.keep_awake = serde_json::from_str(body)?,
+                "workshop_preset" => settings.workshop_preset = serde_json::from_str(body)?,
                 _ => {}
             }
         }
@@ -290,6 +293,7 @@ impl Settings {
             ("global_budget", serde_json::to_value(&self.global_budget)?),
             ("retention", serde_json::to_value(&self.retention)?),
             ("keep_awake", json!(self.keep_awake)),
+            ("workshop_preset", json!(self.workshop_preset)),
         ]
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value.to_string()))
@@ -305,6 +309,12 @@ impl Settings {
     }
     pub fn validate(&self) -> PResult<()> {
         self.default_work_kind()?;
+        if !matches!(
+            self.workshop_preset.as_str(),
+            "balanced" | "visual" | "brainstorm" | "fast"
+        ) {
+            return Err(fault(400, "invalid_workshop_preset"));
+        }
         self.context
             .validate()
             .map_err(|_| fault(400, "invalid_context_settings"))?;
@@ -383,6 +393,7 @@ impl Settings {
             "global_budget": self.global_budget,
             "retention": self.retention,
             "keep_awake": self.keep_awake,
+            "workshop_preset": self.workshop_preset,
         })
     }
 }

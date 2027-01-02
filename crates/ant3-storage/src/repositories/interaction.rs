@@ -84,7 +84,7 @@ pub fn pause_run_for_task(tx: &Transaction<'_>, task: &str, run: &str) -> PResul
         "INSERT OR IGNORE INTO run_pauses(run_id,reason)
          SELECT r.id,'operator' FROM board_tasks t JOIN runs r ON r.id=t.run_id
          JOIN run_input_cursors c ON c.run_id=r.id
-         WHERE t.id=? AND r.id=? AND r.state='running' AND r.cancel_requested=0 AND c.closed=0",
+         WHERE (t.id=?1 OR t.root_id=?1) AND r.id=?2 AND r.state='running' AND r.cancel_requested=0 AND c.closed=0",
         params![task, run],
     )?)
 }
@@ -93,15 +93,24 @@ pub fn resume_run_for_task(tx: &Transaction<'_>, task: &str, run: &str, at: i64)
     let changed = tx.execute(
         "UPDATE run_waits SET wake_at=?3 WHERE run_id=?2 AND EXISTS(
            SELECT 1 FROM board_tasks t JOIN runs r ON r.id=t.run_id
-           WHERE t.id=?1 AND r.id=run_waits.run_id AND r.state='waiting' AND r.cancel_requested=0
+           WHERE (t.id=?1 OR t.root_id=?1) AND r.id=run_waits.run_id AND r.state='waiting' AND r.cancel_requested=0
              AND ((wake_at IS NULL AND EXISTS(SELECT 1 FROM run_pauses p WHERE p.run_id=r.id AND p.reason IN ('operator','stalled','budget_soft')))
                OR (wake_at>?3 AND json_extract(r.report,'$.wait.reason')='model_recovery')))",
         params![task, run, at],
     )?;
     if changed == 1 {
         mark_manual_model_recovery(tx, run, at)?;
+        return Ok(1);
     }
-    Ok(changed)
+    // If pause was requested while the run is still winding down (state='running'),
+    // allow resuming to cancel the pending pause request cleanly.
+    let cancelled_pause = tx.execute(
+        "DELETE FROM run_pauses WHERE run_id=?2 AND reason IN ('operator','stalled','budget_soft') AND EXISTS(
+           SELECT 1 FROM board_tasks t JOIN runs r ON r.id=t.run_id
+           WHERE (t.id=?1 OR t.root_id=?1) AND r.id=run_pauses.run_id AND r.state='running' AND r.cancel_requested=0)",
+        params![task, run],
+    )?;
+    Ok(cancelled_pause)
 }
 
 fn mark_manual_model_recovery(tx: &Transaction<'_>, run: &str, at: i64) -> PResult<()> {

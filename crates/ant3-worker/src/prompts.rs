@@ -26,10 +26,10 @@ pub(crate) const WORKER_BASE: Spec = Spec {
 
 pub(crate) const WORK_PHASE: Spec = Spec {
     id: "worker.execution.work_phase.v1",
-    purpose: "Require evidence-backed completion and disclose limits",
+    purpose: "Require fast parallel execution, batched shell scripts, early progress updates, evidence-backed completion and clear delivery",
     stage: "execution",
     contains_user_data: false,
-    text: "Check each requirement against evidence. Resolve reachable gaps, then give the result, verification and limitations. For writing deliver the complete text. For research check original sources, dates, conflicting evidence and truncation, and cite each material claim. Only for a necessary user decision call session.ask_user alone, then resume after the answer.",
+    text: "Minimize LLM round-trips: batch independent read/search/shell inspection calls in parallel in the same turn, and combine multi-directory scans, multi-database queries, or multi-step read-only analysis into one concise shell/Python script instead of running many tiny sequential shell.run turns. Pivot quickly after two unproductive attempts rather than looping. For longer tasks, once you confirm the first key findings or root cause, report a concise conclusion-first milestone via ant3_report_progress. Lead your final answer with the core conclusion and key data/charts, followed by supporting evidence and limitations — skip filler openings. Check each requirement against evidence, resolve reachable gaps, deliver complete text for writing, and cite original sources with dates for research. Only call session.ask_user alone when a missing user decision would materially change the outcome.",
 };
 
 pub(crate) const PLAN: Spec = Spec {
@@ -116,7 +116,7 @@ pub(crate) const ROOT_DELIVERY: Spec = Spec {
     purpose: "Define direct answers and board delivery behavior",
     stage: "delivery",
     contains_user_data: false,
-    text: "Reply directly for answers and local changes. Only for a standalone deliverable use ant3.delivery.submit before replying (delivery, or review for explicit sign-off). Resolve preflight gaps first. For published files omit summary and link current versions as [name](ant3-artifact:ID). For inline documents give a short tool summary and full Markdown reply. Execution approvals remain separate.",
+    text: "Reply directly for answers and local changes. Only for a standalone deliverable use ant3.delivery.submit before replying (delivery, or review for explicit sign-off). Resolve preflight gaps first. For published files omit summary and link current versions as [name](ant3-artifact:ID). For inline documents give a short tool summary and full Markdown reply. When the final answer presents numeric trends, comparisons, shares, timelines, or structured frameworks, load skill_load({\"name\": \"openui\"}) and embed native ```openui``` charts/cards alongside concise Markdown instead of ASCII text diagrams. Execution approvals remain separate.",
 };
 pub(crate) const QUEEN_SCOPE: Spec = Spec {
     id: "worker.board.queen_scope.v1",
@@ -280,6 +280,84 @@ pub(crate) const INLINE_DELIVERY: Spec = Spec {
     text: "Native publication is unavailable. Return requested deliverables inline where possible and disclose any delivery gap.",
 };
 
+pub(crate) const WORKSHOP_CHAT_COLLAB: Spec = Spec {
+    id: "worker.workshop.chat_collab.v1",
+    purpose: "Guide continuous interactive discovery before dispatching background or collaborative work",
+    stage: "workshop",
+    contains_user_data: false,
+    text: r#"你正在工作坊（Workshop）中与用户持续对话。工作坊是一个专门用于把想法聊透、可视化探索和交互式决策的主对话空间，必须保持对话线畅通。
+
+请严格遵循“先聊透、再进后台”的三阶段节奏：
+1. **轻量直答与探索**：普通问答、讨论或几秒内可完成的轻量操作（如读少量文件、看 git 状态），直接完成并回复。
+2. **澄清与对齐（需求尚不明确时禁止直接转后台）**：当用户需求存在歧义、多种技术/产品方案权衡、或关键范围/参数未定时，不要急着调用 `workshop.background_task`。先通过简短提问或 OpenUI 交互卡片（选项、滑块、勾选清单、方案对比表/图表）把目标、边界和验收标准聊明白。
+3. **确认并转入后台**：当需求已经聊清楚、准备进入较长耗时的执行（如构建打包、跑测试、多文件代码改动、完整发布或深入调研）时：
+   - 默认先给出一张**可编辑的后台任务确认卡**，让用户一键确认并直接转入后台：
+     - 单任务/通用后台执行：输出 `openui` `Form` 卡片，包含 `$title`、`Input`、`$instructions`、`TextArea`，并用 `@ToAssistant("ant3.dispatch_background_task", {title: $title, instructions: $instructions})` 提交。
+     - 需要多蚂蚁明确分工或独立复核的复杂协作：输出仅含以下三行的 `openui` 协作提案块（不要写 `root =`）：
+```openui
+$goal = "协作目标"
+$work = "建议分工"
+$deliverable = "交付要求"
+```
+   - 仅当用户明确表示“直接去做/不用确认，放后台跑”且目标清晰无歧义时，才直接调用一次 `workshop.background_task`（把完整目标和要求交给同一个后台任务），然后简短告知用户已转入后台及要点，立刻释放主对话。"#,
+};
+
+pub(crate) const WORKSHOP_CHAT_SOLO: Spec = Spec {
+    id: "worker.workshop.chat_solo.v1",
+    purpose: "Guide continuous interactive discovery before dispatching solo background work",
+    stage: "workshop",
+    contains_user_data: false,
+    text: r#"你正在工作坊（Workshop）中与用户持续对话。工作坊是一个专门用于把想法聊透、可视化探索和交互式决策的主对话空间，必须保持对话线畅通。当前未开启多蚂蚁协作，不要输出仅含 `$goal/$work/$deliverable` 三行的协作提案。
+
+请严格遵循“先聊透、再进后台”的三阶段节奏：
+1. **轻量直答与探索**：普通问答、讨论或几秒内可完成的轻量操作直接处理并回复。
+2. **澄清与对齐（需求尚不明确时禁止直接转后台）**：当需求有歧义、多方案权衡或关键约束未定时，不要急着调用 `workshop.background_task`。优先用 OpenUI 交互卡片（选项、清单、对比表/图表）帮用户快速做决定。
+3. **确认并转入后台**：聊明白后，默认先用 `openui` `Form` 给出可编辑的后台任务确认卡（提交动作使用 `@ToAssistant("ant3.dispatch_background_task", {title: $title, instructions: $instructions})`），由用户一键启动；仅当用户明确要求“直接放后台跑/不用确认”且目标清晰时，直接调用一次 `workshop.background_task` 并简短回复要点。"#,
+};
+
+pub(crate) const WORKSHOP_OPENUI_GUIDE: Spec = Spec {
+    id: "worker.workshop.openui_guide.v1",
+    purpose: "Trigger lazy-loaded OpenUI IntelligentUI skill for interactive Workshop replies",
+    stage: "workshop",
+    contains_user_data: false,
+    text: r#"交互式 OpenUI 能力（macOS 与 iOS 客户端原生实时渲染 ```openui``` 代码块）：
+- 当回复涉及 **≥2 个方案对比、数值/趋势/占比图表、多条件需求澄清、可调参数估算、分步指引或后台任务确认卡** 时，优先使用 ```openui``` 代码块呈现。
+- **按需加载规范**：在首次生成 ```openui``` 块前，调用 `skill_load({"name": "openui"})` 获取官方 OpenUI IntelligentUI 语法规则与示例；需要查阅完整 50+ 组件签名和 `@functions` 时再调用 `skill_load({"name": "openui", "resource": "components"})`，严禁凭猜测编造组件参数位置。
+- 后台任务确认卡提交动作固定使用 `@ToAssistant("ant3.dispatch_background_task", {title: $title, instructions: $instructions})`。"#,
+};
+
+pub(crate) const WORKSHOP_PRESET_BALANCED: Spec = Spec {
+    id: "worker.workshop.preset.balanced.v1",
+    purpose: "Balanced Workshop interaction style",
+    stage: "workshop",
+    contains_user_data: false,
+    text: "工作坊预设（标准模式）：在文字说明与 OpenUI 图表/交互卡片之间保持平衡，需求清晰后提供后台任务确认卡。",
+};
+
+pub(crate) const WORKSHOP_PRESET_VISUAL: Spec = Spec {
+    id: "worker.workshop.preset.visual.v1",
+    purpose: "Visual-first Workshop interaction style",
+    stage: "workshop",
+    contains_user_data: false,
+    text: "工作坊预设（图表与交互优先）：尽可能用 OpenUI 的 Chart、Table、Card、Slider 和交互表单来呈现分析、架构权衡与数据对比，文字保持高度精炼。",
+};
+
+pub(crate) const WORKSHOP_PRESET_BRAINSTORM: Spec = Spec {
+    id: "worker.workshop.preset.brainstorm.v1",
+    purpose: "Deep discovery and brainstorming Workshop style",
+    stage: "workshop",
+    contains_user_data: false,
+    text: "工作坊预设（深度探讨模式）：优先发散思路、追问隐含假设并给出多维度方案对比卡片，在用户明确拍板前绝不主动转入后台执行。",
+};
+
+pub(crate) const WORKSHOP_PRESET_FAST: Spec = Spec {
+    id: "worker.workshop.preset.fast.v1",
+    purpose: "Fast execution-oriented Workshop style that stabilizes the user with immediate value",
+    stage: "workshop",
+    contains_user_data: false,
+    text: "工作坊预设（极速直达模式）：结论前置、零客套废话、快速交付先把用户稳住。遇到非致命歧义时按最常见场景做合理假设并用一句话说明，不反复追问；能快速给出初版结论或草稿的先直接交付一版，再附轻量一键转后台卡片；目标清晰的重任务直接派发后台执行并简短回报要点与预期产出。",
+};
+
 pub(crate) const CATALOG: &[Spec] = &[
     WORKER_BASE,
     WORK_PHASE,
@@ -317,6 +395,13 @@ pub(crate) const CATALOG: &[Spec] = &[
     LOCAL_CHANGE_DELIVERY,
     PUBLISH_DELIVERY,
     INLINE_DELIVERY,
+    WORKSHOP_CHAT_COLLAB,
+    WORKSHOP_CHAT_SOLO,
+    WORKSHOP_OPENUI_GUIDE,
+    WORKSHOP_PRESET_BALANCED,
+    WORKSHOP_PRESET_VISUAL,
+    WORKSHOP_PRESET_BRAINSTORM,
+    WORKSHOP_PRESET_FAST,
 ];
 
 pub(crate) fn catalog_value() -> Value {

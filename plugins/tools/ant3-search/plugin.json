@@ -13,6 +13,76 @@
       { "name": "web.search" },
       { "name": "source.catalog" },
       { "name": "source.manage", "mutates": true }
+    ],
+    "settings": [
+      {
+        "id": "search.providers",
+        "title": "搜索 API 来源",
+        "description": "配置多个外部搜索 API 密钥，用于联网检索。",
+        "scope": "device",
+        "fields": [
+          {
+            "key": "deepseek_enabled",
+            "type": "boolean",
+            "title": "启用 DeepSeek Search",
+            "default": true
+          },
+          {
+            "key": "deepseek_api_key",
+            "type": "secret",
+            "title": "DeepSeek Search API Key",
+            "description": "DeepSeek 官方搜索接口（api.deepseek.com/v1/tools/search）。留空时会尝试复用已配置的 DeepSeek 模型服务密钥。"
+          },
+          {
+            "key": "tavily_enabled",
+            "type": "boolean",
+            "title": "启用 Tavily",
+            "default": true
+          },
+          {
+            "key": "tavily_api_key",
+            "type": "secret",
+            "title": "Tavily API Key",
+            "description": "Tavily 搜索接口（api.tavily.com/search）。"
+          },
+          {
+            "key": "brave_enabled",
+            "type": "boolean",
+            "title": "启用 Brave Search",
+            "default": true
+          },
+          {
+            "key": "brave_api_key",
+            "type": "secret",
+            "title": "Brave Search API Key",
+            "description": "Brave Web Search 接口（api.search.brave.com/res/v1/web/search）。"
+          },
+          {
+            "key": "serper_enabled",
+            "type": "boolean",
+            "title": "启用 Serper",
+            "default": true
+          },
+          {
+            "key": "serper_api_key",
+            "type": "secret",
+            "title": "Serper API Key",
+            "description": "Serper Google Search 接口（google.serper.dev/search）。"
+          },
+          {
+            "key": "exa_enabled",
+            "type": "boolean",
+            "title": "启用 Exa",
+            "default": true
+          },
+          {
+            "key": "exa_api_key",
+            "type": "secret",
+            "title": "Exa API Key",
+            "description": "Exa 搜索接口（api.exa.ai/search）。"
+          }
+        ]
+      }
     ]
   }
 }

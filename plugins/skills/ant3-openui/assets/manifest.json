@@ -1,0 +1,36 @@
+{
+  "id": "ant3.skills.openui",
+  "name": "Ant³ OpenUI Skills",
+  "version": "1.0.0",
+  "description": "Official OpenUI IntelligentUI interactive card, chart, form, and SVG drawing reference.",
+  "tools": [],
+  "initial_tools": [],
+  "skills": [
+    "skills/openui.md"
+  ],
+  "resources": [
+    {
+      "id": "components",
+      "path": "guides/components.md",
+      "description": "Complete OpenUI IntelligentUI 50+ component signatures and @functions reference"
+    }
+  ],
+  "workflows": {
+    "openui": {
+      "initial_tools": [],
+      "related_tools": [],
+      "resources": [
+        "components"
+      ]
+    }
+  },
+  "policies": {
+    "openui": {
+      "roles": [
+        "queen",
+        "worker",
+        "soldier"
+      ]
+    }
+  }
+}

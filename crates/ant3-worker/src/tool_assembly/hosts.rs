@@ -121,6 +121,21 @@ impl ant3_search::WebHost for ToolHost {
     fn deepseek_search_api_key(&self) -> Result<Option<String>> {
         self.store.deepseek_search_api_key().map_err(error)
     }
+    fn search_runtime_config(&self) -> Result<Value> {
+        self.store.search_runtime_config().map_err(error)
+    }
+    fn load_browser_profile_cookies(&self) -> Result<Option<String>> {
+        self.store.load_browser_profile_cookies().map_err(error)
+    }
+    fn save_browser_profile_cookies(&self, cookies_json: &str) -> Result<()> {
+        self.store.save_browser_profile_cookies(cookies_json).map_err(error)
+    }
+    fn search_api_setting(&self, key: &str) -> Result<Option<String>> {
+        self.store.search_api_setting(key).map_err(error)
+    }
+    fn search_api_enabled(&self, key: &str) -> Result<bool> {
+        self.store.search_api_enabled(key).map_err(error)
+    }
     fn list_sources(&self, args: &Value) -> Result<Value> {
         self.store.list_sources(args).map_err(error)
     }

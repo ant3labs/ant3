@@ -127,10 +127,35 @@ fn deepseek_official_url(base: &str) -> bool {
 }
 
 impl Store {
+    pub fn search_api_setting(&self, key: &str) -> PResult<Option<String>> {
+        let Some(value) = self.plugin_setting_value("ant3-search", "search.providers", key)? else {
+            return Ok(None);
+        };
+        Ok(value
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(str::to_owned))
+    }
+
+    pub fn search_api_enabled(&self, key: &str) -> PResult<bool> {
+        let Some(value) = self.plugin_setting_value("ant3-search", "search.providers", key)? else {
+            return Ok(true);
+        };
+        Ok(value.as_bool().unwrap_or(true))
+    }
+
     // Search API credentials stay inside the kernel process and are never
-    // returned by model service listings. Prefer a managed DeepSeek model
-    // service, then an environment-backed startup provider.
+    // returned by model service listings. Prefer an explicit ant3-search
+    // plugin key, then a managed DeepSeek model service, then an
+    // environment-backed startup provider.
     pub fn deepseek_search_api_key(&self) -> PResult<Option<String>> {
+        if !self.search_api_enabled("deepseek_enabled")? {
+            return Ok(None);
+        }
+        if let Some(key) = self.search_api_setting("deepseek_api_key")? {
+            return Ok(Some(key));
+        }
         let managed = self
             .model_service_records()?
             .into_iter()

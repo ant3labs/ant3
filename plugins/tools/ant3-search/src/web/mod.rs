@@ -500,7 +500,7 @@ impl Action {
             args
         };
         let token: Option<Arc<str>> = if self.name == "web.search" && deepseek_engine(args) {
-            let endpoint = api::endpoint(self.store.as_ref())?;
+            let endpoint = api::endpoint_for(self.store.as_ref(), args["engine"].as_str())?;
             Some(api::token(self.store.as_ref(), &endpoint)?.into())
         } else {
             None
@@ -692,6 +692,7 @@ impl Action {
                 return Ok(page);
             }
         }
+        refresh_search_runtime_config(self.store.as_ref());
         let mut attempts = vec![];
         let mut weak = None;
         let mut last = Error::new("web_request_failed");
@@ -730,6 +731,9 @@ impl Action {
                         }
                         if expected.is_none() && (poor || fresh == 0) {
                             let reason = if poor { "weak_match" } else { "repeated" };
+                            if poor && !commercial {
+                                let _ = self.store.observe_site(&host, "empty", None);
+                            }
                             attempts.push(json!({"domain":host,"outcome":reason,"ms":started.elapsed().as_millis()}));
                             if weak.as_ref().is_none_or(|(best, _, _)| rank > *best) {
                                 weak = Some((rank, s, page));
@@ -790,7 +794,15 @@ impl Action {
                 }
             }
         }
-        if let Some((_, s, mut page)) = weak {
+        if let Some((rank, s, mut page)) = weak {
+            if searching && rank.1 == 0 {
+                let mut err = Error::new("no_relevant_search_results").explain(
+                    "No search engine returned relevant results for this query. Switch to browser search or open an authoritative domain directly with web.read.",
+                    json!({"attempts": attempts}),
+                );
+                err.details["attempts"] = json!(attempts);
+                return Err(err);
+            }
             page["attempts"] = json!(attempts);
             self.useful.lock().await.assess(&mut page);
             let mut cache = self.sources.lock().await;

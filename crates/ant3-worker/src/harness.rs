@@ -88,11 +88,12 @@ fn role_name(kind: Option<ExecutionRole>) -> Option<&'static str> {
 type BundleLoader = fn() -> Result<FileBundle>;
 
 fn skill_bundles() -> Result<Vec<(&'static str, FileBundle)>> {
-    let bundles: [(&'static str, BundleLoader); 6] = [
+    let bundles: [(&'static str, BundleLoader); 7] = [
         ("ant3-skill-research", ant3_skill_research::bundle),
         ("ant3-skill-development", ant3_skill_development::bundle),
         ("ant3-skill-documents", ant3_skill_documents::bundle),
         ("ant3-skill-visual", ant3_skill_visual::bundle),
+        ("ant3-skill-openui", ant3_skill_openui::bundle),
         ("ant3-skill-collaboration", ant3_skill_collaboration::bundle),
         ("ant3-skill-automation", ant3_skill_automation::bundle),
     ];

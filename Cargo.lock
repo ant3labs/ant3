@@ -523,6 +523,7 @@ dependencies = [
  "async-trait",
  "base64 0.23.1",
  "encoding_rs",
+ "jieba-rs",
  "obscura-dom",
  "obscura-net",
  "reqwest 0.13.5",
@@ -611,6 +612,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ant3-skill-openui"
+version = "0.1.0"
+dependencies = [
+ "ant3-harness",
+]
+
+[[package]]
 name = "ant3-skill-research"
 version = "0.1.0"
 dependencies = [
@@ -692,6 +700,7 @@ dependencies = [
  "ant3-skill-development",
  "ant3-skill-documents",
  "ant3-skill-management",
+ "ant3-skill-openui",
  "ant3-skill-research",
  "ant3-skill-visual",
  "ant3-storage",

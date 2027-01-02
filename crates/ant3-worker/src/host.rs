@@ -263,6 +263,8 @@ pub trait BoardHost: Send + Sync {
         instructions: &str,
         key: &str,
     ) -> PResult<Value>;
+    #[allow(clippy::type_complexity)]
+    fn workshop_chat_context(&self) -> PResult<(String, Vec<(String, String, String)>)>;
     fn operator_input_for_run(&self, run: &str) -> PResult<OperatorInput>;
     fn operator_input_with_files(&self, run: &str) -> PResult<OperatorInputFiles>;
     fn checkpoint_operator_input(
@@ -315,6 +317,28 @@ pub trait MemoryHost: Send + Sync {
 
 pub trait WebHost: Send + Sync {
     fn deepseek_search_api_key(&self) -> PResult<Option<String>>;
+    fn search_runtime_config(&self) -> PResult<Value> {
+        Ok(serde_json::json!({
+            "host_concurrency": 1,
+            "host_min_interval_ms": 300,
+            "accept_language": "zh-CN,zh;q=0.9,en;q=0.8"
+        }))
+    }
+    fn load_browser_profile_cookies(&self) -> PResult<Option<String>> {
+        Ok(None)
+    }
+    fn save_browser_profile_cookies(&self, _cookies_json: &str) -> PResult<()> {
+        Ok(())
+    }
+    fn workshop_history_query(&self, _args: &Value) -> PResult<Value> {
+        Ok(serde_json::json!({"mode": "stats", "total_messages": 0}))
+    }
+    fn search_api_setting(&self, _key: &str) -> PResult<Option<String>> {
+        Ok(None)
+    }
+    fn search_api_enabled(&self, _key: &str) -> PResult<bool> {
+        Ok(true)
+    }
     fn list_sources(&self, args: &Value) -> PResult<Value>;
     fn change_source(&self, change: ant3_plugin_api::source::Change, key: &str) -> PResult<Value>;
     fn source_candidates(&self, task: &str) -> PResult<Vec<Value>>;

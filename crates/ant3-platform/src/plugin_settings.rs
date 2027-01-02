@@ -397,8 +397,14 @@ impl Store {
                 .iter()
                 .find(|field| field.key == *key)
                 .ok_or_else(|| fault(400, "plugin_setting_unknown_field"))?;
-            if field.kind == SettingsFieldKind::Secret && value.as_str().is_none_or(str::is_empty) {
-                continue;
+            if field.kind == SettingsFieldKind::Secret {
+                if value.is_null() {
+                    merged.remove(key);
+                    continue;
+                }
+                if value.as_str().is_none_or(str::is_empty) {
+                    continue;
+                }
             }
             ant3_plugin_host::validate_setting_value(field, value)
                 .map_err(|_| fault(400, "plugin_setting_value_invalid"))?;

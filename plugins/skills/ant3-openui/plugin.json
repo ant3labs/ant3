@@ -1,0 +1,12 @@
+{
+  "id": "ant3-skill-openui",
+  "version": "1.0.0",
+  "api": "ant3.plugin/1",
+  "kind": "tool",
+  "title": "OpenUI 交互卡片技能包",
+  "category": "skills",
+  "description": "内置 OpenUI IntelligentUI 官方组件签名、动态状态计算与交互卡片规范。",
+  "default_enabled": true,
+  "locked": false,
+  "contributions": {}
+}

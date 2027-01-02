@@ -26,6 +26,7 @@ ant3-skill-research = { path = "../../plugins/skills/ant3-research" }
 ant3-skill-development = { path = "../../plugins/skills/ant3-development" }
 ant3-skill-documents = { path = "../../plugins/skills/ant3-documents" }
 ant3-skill-visual = { path = "../../plugins/skills/ant3-visual" }
+ant3-skill-openui = { path = "../../plugins/skills/ant3-openui" }
 ant3-skill-collaboration = { path = "../../plugins/skills/ant3-collaboration" }
 ant3-skill-automation = { path = "../../plugins/skills/ant3-automation" }
 

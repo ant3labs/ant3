@@ -879,3 +879,11 @@ CREATE TABLE IF NOT EXISTS ant_instances(
     ant_number INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ant_instances_ant ON ant_instances(ant_id);
+
+CREATE TABLE IF NOT EXISTS browser_profiles(
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    is_default INTEGER NOT NULL DEFAULT 0,
+    cookies_json TEXT NOT NULL DEFAULT '[]',
+    updated_at INTEGER NOT NULL
+);
