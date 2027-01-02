@@ -30,8 +30,9 @@ pub async fn run(store: Host, job: LearningJob, cancel: CancellationToken) {
             Err(error) => Err(fault(500, &error)),
         };
     let summary = match result {
-        Ok(saved) => json!({"saved":saved}),
-        Err(error) => json!({"error":error.1}),
+        Ok(Some(saved)) => json!({"saved": saved}),
+        Ok(None) => json!({"skipped": "not_applicable"}),
+        Err(error) => json!({"error": error.1}),
     };
     let _ = store.record("memory.extracted", &job.run, summary);
 }
@@ -43,9 +44,9 @@ async fn extract(
     request: &str,
     report: &Value,
     cancel: CancellationToken,
-) -> PResult<usize> {
+) -> PResult<Option<usize>> {
     let Some(prepared) = store.prepare_memory_learning(run, request, report)? else {
-        return Ok(0);
+        return Ok(None);
     };
     let input = ModelInput {
         system: prepared.system_prompt,
@@ -71,7 +72,7 @@ async fn extract(
     );
     let reply = result.map_err(|error| fault(502, &error.code))?;
     if !reply.calls.is_empty() || cancel.is_cancelled() {
-        return Ok(0);
+        return Ok(Some(0));
     }
     drop(guard);
     let body = reply.text.trim();
@@ -81,5 +82,7 @@ async fn extract(
         .unwrap_or(body);
     let candidates: Vec<Value> =
         serde_json::from_str(body).map_err(|_| fault(422, "memory_invalid_reply"))?;
-    store.learn_private(run, now(), &prepared.evidence, &candidates)
+    store
+        .learn_private(run, now(), &prepared.evidence, &candidates)
+        .map(Some)
 }

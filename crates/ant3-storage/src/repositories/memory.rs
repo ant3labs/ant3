@@ -517,7 +517,7 @@ impl crate::Database {
                 "SELECT i.text FROM task_inputs i JOIN board_members b ON b.root_id=i.root_id
                  JOIN run_input_cursors c ON c.run_id=b.run_id
                  WHERE b.run_id=? AND (i.run_id IS NULL OR i.run_id=b.run_id) AND i.seq<=c.seq
-                 ORDER BY i.seq DESC LIMIT 4",
+                 ORDER BY i.seq DESC LIMIT 2",
             )?;
             let board_rows: Vec<String> = board_stmt
                 .query_map([run], |row| row.get(0))?
@@ -525,8 +525,8 @@ impl crate::Database {
             if !board_rows.is_empty() {
                 return Ok(board_rows);
             }
-            // Workshop direct chat runs are not in `board_members`; include recent turns
-            // from the same instance so short answers (e.g. "4 口人") retain context.
+            // Workshop direct chat runs are not in `board_members`; include at most 2 recent
+            // turns from the same instance strictly as read-only disambiguation context.
             let mut chat_stmt = tx.prepare(
                 "SELECT input, coalesce(json_extract(report,'$.output'),'')
                  FROM runs
@@ -534,7 +534,7 @@ impl crate::Database {
                    AND id<>?1
                    AND created_at<=(SELECT created_at FROM runs WHERE id=?1)
                  ORDER BY created_at DESC
-                 LIMIT 4",
+                 LIMIT 2",
             )?;
             let rows = chat_stmt
                 .query_map([run], |row| {
@@ -543,7 +543,7 @@ impl crate::Database {
                     if output.trim().is_empty() {
                         Ok(format!("User: {input}"))
                     } else {
-                        let clipped: String = output.chars().take(300).collect();
+                        let clipped: String = output.chars().take(240).collect();
                         Ok(format!("User: {input}\nAssistant: {clipped}"))
                     }
                 })?

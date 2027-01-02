@@ -1408,6 +1408,7 @@ pub(super) async fn execute(
             ));
         }
     }
+    let mut turn_context = serde_json::Map::new();
     let memory_request: Option<String> = target
         .as_ref()
         .filter(|_| audit.is_none())
@@ -1444,9 +1445,46 @@ pub(super) async fn execute(
             if !contribution.task_context_append.is_empty() {
                 task_context.push_str(&contribution.task_context_append);
             }
+            if resume_count == 0 || operator_resume {
+                turn_context.extend(contribution.turn_context);
+            }
             for (kind, body) in contribution.events {
                 let _ = store.record(&kind, run, body);
             }
+        }
+    }
+    // Avoid repeating an identical memory_directory snapshot across turns in the
+    // same session; only inject it when first seen, changed, cleared, or after compaction.
+    if resume_count == 0 || operator_resume {
+        let visible_start = history.compaction.as_ref().map_or(0, |c| c.through);
+        let prior_dir = history
+            .turns
+            .get(visible_start..)
+            .unwrap_or(&[])
+            .iter()
+            .rev()
+            .find_map(|turn| match turn {
+                ant3::Turn::Context(value) => value.get("memory_directory"),
+                _ => None,
+            });
+        match (prior_dir, turn_context.get("memory_directory")) {
+            (Some(prev), Some(curr)) if prev == curr => {
+                turn_context.remove("memory_directory");
+            }
+            (Some(prev), None)
+                if prev["items"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty()) =>
+            {
+                turn_context.insert(
+                    "memory_directory".into(),
+                    json!({
+                        "note": "All previously listed memories have been removed.",
+                        "items": [],
+                    }),
+                );
+            }
+            _ => {}
         }
     }
     registry
@@ -1509,6 +1547,16 @@ pub(super) async fn execute(
         "ant3-native-harness",
         super::harness_directory::HarnessContext::native_with_registry(registry.clone()),
     )?;
+    let mut event_payload = json!({
+        "text": text,
+        "durable_model_recovery": true,
+        "portable_history_before": model_changed.then_some(history.turns.len()),
+        "resume_model_capacity": work["wait_reason"] == "model_capacity"
+            && !operator_resume && work["user_answered"] != true
+    });
+    if !turn_context.is_empty() {
+        event_payload["model_context"] = Value::Object(turn_context);
+    }
     let report = native_backend
         .execute(HarnessRequest {
             session_store: super::harness::plugin_session_store(session_store),
@@ -1516,10 +1564,7 @@ pub(super) async fn execute(
             event: HarnessEvent {
                 source: "platform".into(),
                 id: run_delivery_id(run, resume_count),
-                payload: json!({"text":text,"durable_model_recovery":true,
-                    "portable_history_before":model_changed.then_some(history.turns.len()),
-                    "resume_model_capacity":work["wait_reason"] == "model_capacity"
-                        && !operator_resume && work["user_answered"] != true}),
+                payload: event_payload,
             },
             model: "selected".into(),
             cancel: cancel.clone(),

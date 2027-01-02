@@ -466,6 +466,7 @@ impl Ant {
             object.remove("durable_model_recovery");
             object.remove("resume_model_capacity");
             object.remove("portable_history_before");
+            object.remove("model_context");
         }
         let fingerprint = fingerprint_input.to_string();
         // A retry may follow a lost host acknowledgement. Replay any successful
@@ -507,9 +508,9 @@ impl Ant {
         if !resume_model_capacity || session.turns.is_empty() {
             session.active_start = session.turns.len();
             session.turns.push(Turn::User(request.text));
-        }
-        if let Some(context) = event.payload.get("model_context").filter(|v| !v.is_null()) {
-            session.turns.push(Turn::Context(context.clone()));
+            if let Some(context) = event.payload.get("model_context").filter(|v| !v.is_null()) {
+                session.turns.push(Turn::Context(context.clone()));
+            }
         }
         session.checkpoint(store, session_id).await?;
         let mut report = Report {

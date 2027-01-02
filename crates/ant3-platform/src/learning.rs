@@ -311,14 +311,42 @@ impl Store {
         if !self.contribution_active("action", "memory.learn")? {
             return Ok(None);
         }
-        let requests = self.learning_requests(run, request)?;
-        if requests.is_empty() {
+        let storage = MemoryStorage { store: self };
+        if !ant3_memory::learning_enabled(&storage).map_err(plugin_fault)? {
             return Ok(None);
         }
-        let keys = self.learning_prior_labels(&requests.join("\n"))?;
-        let evidence = ant3_memory::collect_evidence(requests, report);
+        // Skip background extraction when the run already saved memories explicitly via `memory.save`.
+        if ant3_memory::run_saved_memory(report) {
+            return Ok(None);
+        }
+        // Skip pure casual chat turns with no substantive tool execution receipts.
+        // Everyday personal facts are captured proactively via `memory.save` during the main turn.
+        let mut evidence = ant3_memory::collect_evidence(Vec::new(), report);
+        if evidence.receipts.is_empty() {
+            return Ok(None);
+        }
+        let recent_context =
+            ant3_memory::learning_recent_context(&storage, run).map_err(plugin_fault)?;
+        let clipped_request = ant3_memory::clip_request(request);
+        let current_user = format!("User: {clipped_request}");
+        let mut all_requests = recent_context.clone();
+        all_requests.push(current_user);
+        evidence.requests = all_requests;
+        let keys = self.learning_prior_labels(&evidence.requests.join("\n"))?;
+        let mut current_turn = serde_json::json!({
+            "user": clipped_request,
+        });
+        if let Some(output) = report["output"]
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            let clipped: String = output.chars().take(300).collect();
+            current_turn["assistant"] = serde_json::json!(clipped);
+        }
         let input_json = serde_json::json!({
-            "requests": evidence.requests,
+            "recent_context": recent_context,
+            "current_turn": current_turn,
             "receipts": evidence.receipts,
             "prior_labels": keys,
             "success": evidence.successful,

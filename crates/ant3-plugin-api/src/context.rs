@@ -118,11 +118,15 @@ pub struct RunContextRequest {
     pub external_agent: bool,
 }
 
-/// Prompt and task-context additions returned by enabled context plugins.
+/// Prompt, task-context, and per-turn dynamic context additions returned by enabled plugins.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ContextContribution {
     pub system_prompt_append: String,
     pub task_context_append: String,
+    /// Dynamic per-turn context injected at the tail of the conversation (never into the
+    /// immutable system prompt prefix) so prompt KV caching remains intact across turns.
+    #[serde(default)]
+    pub turn_context: serde_json::Map<String, Value>,
     pub events: Vec<(String, Value)>,
 }
 
@@ -130,6 +134,7 @@ impl ContextContribution {
     pub fn merge(&mut self, other: ContextContribution) {
         self.system_prompt_append.push_str(&other.system_prompt_append);
         self.task_context_append.push_str(&other.task_context_append);
+        self.turn_context.extend(other.turn_context);
         self.events.extend(other.events);
     }
 }
