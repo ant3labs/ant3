@@ -16,6 +16,7 @@ use std::{
 pub use tokio_util::sync::CancellationToken;
 
 pub mod action;
+pub mod context;
 pub mod environment;
 pub mod contribution;
 pub mod execution;
@@ -29,6 +30,7 @@ pub mod runtime;
 pub mod security;
 pub mod source;
 pub mod storage;
+pub mod text;
 pub mod tool;
 pub mod transport;
 
@@ -150,6 +152,13 @@ impl Output {
         Self {
             content,
             changed: false,
+        }
+    }
+
+    pub fn write(content: Value) -> Self {
+        Self {
+            content,
+            changed: true,
         }
     }
 }

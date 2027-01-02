@@ -512,14 +512,43 @@ impl ant3_worker::host::MemoryHost for Store {
     fn research_demand(&self, run: &str) -> PResult<Vec<Value>> {
         self.research_demand(run)
     }
-    fn recall_private(&self, query: &str) -> PResult<Vec<Value>> {
-        self.recall_private(query)
+    fn collect_run_context(
+        &self,
+        request: &ant3_plugin_api::context::RunContextRequest,
+    ) -> PResult<ant3_plugin_api::context::ContextContribution> {
+        self.collect_run_context(request)
     }
-    fn recall_knowledge(&self, query: &str) -> PResult<Vec<Value>> {
-        self.recall_knowledge(query)
+    fn search_memories_for_run(
+        &self,
+        run: &str,
+        mode: ant3_plugin_api::context::RunScopeMode,
+        query: &str,
+        scope: Option<ant3_plugin_api::context::RecordScope>,
+        limit: usize,
+    ) -> PResult<Value> {
+        self.search_memories_for_run(run, mode, query, scope, limit)
     }
-    fn merge_workshop_recall(&self, query: &str, items: &mut Vec<Value>) -> PResult<()> {
-        self.merge_workshop_recall(query, items)
+    fn read_memory_for_run(
+        &self,
+        run: &str,
+        mode: ant3_plugin_api::context::RunScopeMode,
+        id: &str,
+    ) -> PResult<Value> {
+        self.read_memory_for_run(run, mode, id)
+    }
+    fn save_memory_for_run(
+        &self,
+        run: &str,
+        mode: ant3_plugin_api::context::RunScopeMode,
+        id: Option<&str>,
+        title: &str,
+        text: &str,
+        scope: Option<ant3_plugin_api::context::RecordScope>,
+    ) -> PResult<Value> {
+        self.save_memory_for_run(run, mode, id, title, text, scope)
+    }
+    fn learning_prior_labels(&self, query: &str) -> PResult<Vec<String>> {
+        self.learning_prior_labels(query)
     }
     fn learning_requests(&self, run: &str, request: &str) -> PResult<Vec<String>> {
         self.learning_requests(run, request)
@@ -532,16 +561,6 @@ impl ant3_worker::host::MemoryHost for Store {
         candidates: &[Value],
     ) -> PResult<usize> {
         self.learn_private(run, at, evidence, candidates)
-    }
-    fn owner_instructions(&self) -> PResult<Vec<ant3_worker::host::OwnerInstruction>> {
-        Ok(self
-            .owner_instructions()?
-            .into_iter()
-            .map(|d| ant3_worker::host::OwnerInstruction {
-                name: d.name,
-                text: d.text,
-            })
-            .collect())
     }
     fn has_imported_history(&self) -> PResult<bool> {
         self.has_imported_history()
@@ -707,6 +726,12 @@ impl ant3_worker::host::ColonyHost for Store {
     fn take_colony_scan(&self) -> PResult<Option<ant3_plugin_api::environment::ScanJob>> {
         self.take_colony_scan()
     }
+    fn colony_folder_known_files(
+        &self,
+        folder_id: &str,
+    ) -> PResult<ant3_plugin_api::environment::KnownFiles> {
+        self.colony_folder_known_files(folder_id)
+    }
     fn finish_colony_scan(
         &self,
         job: ant3_plugin_api::environment::ScanJob,
@@ -717,12 +742,33 @@ impl ant3_worker::host::ColonyHost for Store {
     fn authorize_colony_environment_run(&self, run: &str) -> PResult<()> {
         self.authorize_colony_environment_run(run)
     }
-    fn search_colony_environment_for_run(
+    fn search_knowledge_for_run(
         &self,
         run: &str,
+        mode: ant3_plugin_api::context::RunScopeMode,
         search: &ant3_plugin_api::environment::Search,
     ) -> PResult<Value> {
-        self.search_colony_environment_for_run(run, search)
+        self.search_knowledge_for_run(run, mode, search)
+    }
+    fn read_knowledge_for_run(
+        &self,
+        run: &str,
+        mode: ant3_plugin_api::context::RunScopeMode,
+        id: &str,
+    ) -> PResult<Value> {
+        self.read_knowledge_for_run(run, mode, id)
+    }
+    fn save_knowledge_for_run(
+        &self,
+        run: &str,
+        mode: ant3_plugin_api::context::RunScopeMode,
+        id: Option<&str>,
+        title: &str,
+        text: &str,
+        scope: Option<ant3_plugin_api::context::RecordScope>,
+        aliases: Vec<String>,
+    ) -> PResult<Value> {
+        self.save_knowledge_for_run(run, mode, id, title, text, scope, aliases)
     }
 }
 

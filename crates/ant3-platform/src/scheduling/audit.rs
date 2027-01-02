@@ -754,7 +754,7 @@ impl Store {
             })
             || verdict
                 .get("memories")
-                .is_some_and(|v| !crate::colony_knowledge::valid(v))
+                .is_some_and(|v| !ant3_plugin_api::context::audit_memories_valid(v))
             || verdict.get("source_review").is_some_and(|v| {
                 v.as_str()
                     .is_none_or(|s| s.trim().is_empty() || s.chars().count() > 2048)

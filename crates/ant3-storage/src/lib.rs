@@ -13,7 +13,7 @@ pub mod registry;
 pub mod repositories;
 mod source_terms;
 pub use error::{Fault, PResult};
-pub const SCHEMA_VERSION: i64 = 64;
+pub const SCHEMA_VERSION: i64 = 65;
 
 const SCHEMA: &str = include_str!("../migrations/sqlite/schema.sql");
 

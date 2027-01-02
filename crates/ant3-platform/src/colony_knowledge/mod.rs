@@ -1,12 +1,16 @@
-//! Storage adapter for the ant3-knowledge plugin policy and search index.
+//! Storage adapter for the `ant3-knowledge` plugin policy and FTS5 index.
 use crate::plugin_fault::plugin_fault;
 use crate::store::Store;
 use ant3_plugin_api::Result as PluginResult;
+use ant3_plugin_api::context::{
+    ContextContribution, RecordOrigin, RecordScope, RunScopeMode,
+};
+use ant3_plugin_api::environment::Search;
 use ant3_storage::error::PResult;
 use ant3_storage::now;
 use serde_json::Value;
 
-pub use ant3_knowledge::{Change, Item, MemoryEntry, State, schema, tokens, valid};
+pub use ant3_knowledge::{Change, Item, State};
 
 pub(crate) struct KnowledgeStorage<'a> {
     pub(crate) store: &'a Store,
@@ -38,18 +42,30 @@ impl ant3_knowledge::KnowledgeHost for KnowledgeStorage<'_> {
         })
     }
 
-    fn has_knowledge(&self) -> PluginResult<bool> {
-        to_plugin(self.store.database().knowledge_exists())
+    fn has_knowledge(&self, scopes: &[RecordScope]) -> PluginResult<bool> {
+        let strs: Vec<&str> = scopes.iter().map(|s| s.as_str()).collect();
+        to_plugin(self.store.database().knowledge_exists(&strs))
     }
 
-    fn knowledge_body(&self, id: &str) -> PluginResult<Option<Option<String>>> {
-        to_plugin(self.store.database().knowledge_body_by_id(id))
+    fn knowledge_row(&self, id: &str) -> PluginResult<Option<ant3_knowledge::StoredKnowledgeRow>> {
+        Ok(
+            to_plugin(self.store.database().knowledge_row_by_id(id))?.map(|row| {
+                ant3_knowledge::StoredKnowledgeRow {
+                    scope: RecordScope::parse(&row.scope).unwrap_or(RecordScope::Colony),
+                    origin: RecordOrigin::parse(&row.origin).unwrap_or(RecordOrigin::Manual),
+                    revision: row.revision,
+                    body: row.body,
+                }
+            }),
+        )
     }
 
     fn save_knowledge(&self, write: ant3_knowledge::KnowledgeWrite) -> PluginResult<()> {
         to_plugin(self.store.database().save_knowledge(
             ant3_storage::repositories::knowledge::KnowledgeWrite {
                 id: write.id,
+                scope: write.scope.as_str().to_owned(),
+                origin: write.origin.as_str().to_owned(),
                 expected_revision: write.expected_revision,
                 revision: write.revision,
                 updated_at: write.updated_at,
@@ -69,16 +85,47 @@ impl ant3_knowledge::KnowledgeHost for KnowledgeStorage<'_> {
         )
     }
 
-    fn knowledge_bodies(&self, limit: usize, offset: usize) -> PluginResult<Vec<String>> {
-        to_plugin(self.store.database().knowledge_list_bodies(limit, offset))
+    fn knowledge_rows(
+        &self,
+        scopes: &[RecordScope],
+        limit: usize,
+        offset: usize,
+    ) -> PluginResult<Vec<(RecordScope, RecordOrigin, String)>> {
+        let strs: Vec<&str> = scopes.iter().map(|s| s.as_str()).collect();
+        Ok(
+            to_plugin(self.store.database().knowledge_list_rows(&strs, limit, offset))?
+                .into_iter()
+                .map(|(scope, origin, body)| {
+                    (
+                        RecordScope::parse(&scope).unwrap_or(RecordScope::Colony),
+                        RecordOrigin::parse(&origin).unwrap_or(RecordOrigin::Manual),
+                        body,
+                    )
+                })
+                .collect(),
+        )
     }
 
-    fn ranked_bodies(&self, expression: &str) -> PluginResult<Vec<String>> {
-        to_plugin(self.store.database().knowledge_ranked_bodies(expression))
-    }
-
-    fn live_workshop_facts(&self, since: i64) -> PluginResult<Vec<(String, String)>> {
-        to_plugin(self.store.database().live_workshop_facts(since))
+    fn ranked_rows(
+        &self,
+        scopes: &[RecordScope],
+        expression: &str,
+        limit: usize,
+    ) -> PluginResult<Vec<ant3_knowledge::RankedKnowledgeRow>> {
+        let strs: Vec<&str> = scopes.iter().map(|s| s.as_str()).collect();
+        Ok(to_plugin(
+            self.store
+                .database()
+                .knowledge_ranked_rows(&strs, expression, limit),
+        )?
+        .into_iter()
+        .map(|row| ant3_knowledge::RankedKnowledgeRow {
+            scope: RecordScope::parse(&row.scope).unwrap_or(RecordScope::Colony),
+            origin: RecordOrigin::parse(&row.origin).unwrap_or(RecordOrigin::Manual),
+            body: row.body,
+            score: row.score,
+        })
+        .collect())
     }
 
     fn task_title(&self, task: &str) -> PluginResult<String> {
@@ -119,45 +166,82 @@ impl ant3_knowledge::KnowledgeHost for KnowledgeStorage<'_> {
 }
 
 impl Store {
-    pub fn colony_memory_entries(&self, q: &str, offset: usize) -> PResult<Vec<MemoryEntry>> {
+    pub fn list_knowledge_items(
+        &self,
+        scope: Option<RecordScope>,
+        q: &str,
+        offset: usize,
+    ) -> PResult<Vec<Item>> {
         self.require_contribution_active("action", "knowledge.read")?;
-        ant3_knowledge::colony_memory_entries(&KnowledgeStorage { store: self }, q, offset, now())
+        ant3_knowledge::list_items(&KnowledgeStorage { store: self }, scope, q, offset, now())
             .map_err(plugin_fault)
     }
 
-    pub fn knowledge(&self, q: &str, offset: usize) -> PResult<Vec<Item>> {
+    pub(crate) fn collect_knowledge_context(
+        &self,
+        mode: RunScopeMode,
+        query: &str,
+    ) -> PResult<ContextContribution> {
+        if !self.contribution_active("action", "knowledge.recall")? {
+            return Ok(ContextContribution::default());
+        }
+        ant3_knowledge::build_context(&KnowledgeStorage { store: self }, mode, query, now())
+            .map_err(plugin_fault)
+    }
+
+    pub fn search_knowledge_for_run(
+        &self,
+        run: &str,
+        mode: RunScopeMode,
+        search: &Search,
+    ) -> PResult<Value> {
+        self.authorize_colony_environment_run(run)?;
         self.require_contribution_active("action", "knowledge.read")?;
-        ant3_knowledge::knowledge(&KnowledgeStorage { store: self }, q, offset, now())
-            .map_err(plugin_fault)
-    }
-
-    pub fn recall_knowledge(&self, q: &str) -> PResult<Vec<Value>> {
-        if !self.contribution_active("action", "knowledge.recall")? {
-            return Ok(Vec::new());
-        }
-        ant3_knowledge::recall_knowledge(&KnowledgeStorage { store: self }, q, now())
-            .map_err(plugin_fault)
-    }
-
-    /// Authorization may change while a previously received snapshot is live.
-    /// Never treat omission by the prompt budget as evidence of agreement.
-    pub fn merge_workshop_recall(&self, query: &str, items: &mut Vec<Value>) -> PResult<()> {
-        if !self.contribution_active("action", "knowledge.recall")? {
-            return Ok(());
-        }
-        ant3_knowledge::merge_workshop_recall(
+        ant3_knowledge::search_for_run(
             &KnowledgeStorage { store: self },
-            query,
-            items,
+            mode,
+            search,
             now(),
         )
         .map_err(plugin_fault)
     }
 
-    pub fn recall_workshop(&self, query: &str) -> PResult<Vec<Value>> {
-        let mut items = Vec::new();
-        self.merge_workshop_recall(query, &mut items)?;
-        Ok(items)
+    pub fn read_knowledge_for_run(
+        &self,
+        run: &str,
+        mode: RunScopeMode,
+        id: &str,
+    ) -> PResult<Value> {
+        self.authorize_colony_environment_run(run)?;
+        self.require_contribution_active("action", "knowledge.read")?;
+        ant3_knowledge::read_for_run(&KnowledgeStorage { store: self }, mode, id, now())
+            .map_err(plugin_fault)
+    }
+
+    pub fn save_knowledge_for_run(
+        &self,
+        run: &str,
+        mode: RunScopeMode,
+        id: Option<&str>,
+        title: &str,
+        text: &str,
+        scope: Option<RecordScope>,
+        aliases: Vec<String>,
+    ) -> PResult<Value> {
+        self.authorize_colony_environment_run(run)?;
+        self.require_contribution_active("action", "knowledge.write")?;
+        ant3_knowledge::save_for_run(
+            &KnowledgeStorage { store: self },
+            run,
+            mode,
+            id,
+            title,
+            text,
+            scope,
+            aliases,
+            now(),
+        )
+        .map_err(plugin_fault)
     }
 
     pub fn change_knowledge(&self, id: &str, change: Change) -> PResult<()> {

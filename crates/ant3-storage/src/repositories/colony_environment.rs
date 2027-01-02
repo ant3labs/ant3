@@ -1,208 +1,11 @@
-//! Storage-owned persistence for the colony environment index and memory.
+//! Storage-owned persistence and incremental FTS5 content index for authorized workspace folders.
 use crate::PResult;
+use ant3_plugin_api::environment::{KnownFile, KnownFiles, Scan};
+use ant3_plugin_api::text::{fts_or_query, fts_text};
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
-
-#[derive(Debug)]
-pub struct MemoryDocumentRecord {
-    pub id: String,
-    pub name: String,
-    pub text: String,
-    pub revision: i64,
-}
-
-pub fn manual_memory_documents(tx: &Transaction<'_>) -> PResult<Vec<MemoryDocumentRecord>> {
-    let mut statement = tx.prepare(
-        "SELECT id,name,text,revision FROM colony_memory_documents ORDER BY name COLLATE NOCASE,id",
-    )?;
-    Ok(statement
-        .query_map([], |row| {
-            Ok(MemoryDocumentRecord {
-                id: row.get(0)?,
-                name: row.get(1)?,
-                text: row.get(2)?,
-                revision: row.get(3)?,
-            })
-        })?
-        .collect::<Result<Vec<_>, _>>()?)
-}
-
-pub fn memory_documents(tx: &Transaction<'_>, now: i64) -> PResult<Vec<MemoryDocumentRecord>> {
-    let mut docs = manual_memory_documents(tx)?;
-    let mut statement = tx.prepare(
-        "SELECT id,name,text,revision FROM learned_memory WHERE text IS NOT NULL
-         AND (expires_at IS NULL OR expires_at>?) ORDER BY corrected DESC,observed_at DESC,id",
-    )?;
-    for row in statement.query_map([now], |row| {
-        Ok(MemoryDocumentRecord {
-            id: row.get(0)?,
-            name: row.get(1)?,
-            text: row.get(2)?,
-            revision: row.get(3)?,
-        })
-    })? {
-        docs.push(row?);
-    }
-    Ok(docs)
-}
-
-impl crate::Database {
-    #[allow(clippy::too_many_arguments)]
-    pub fn write_memory_document(
-        &self,
-        id: &str,
-        name: &str,
-        text: &str,
-        revision: Option<i64>,
-        legacy: bool,
-        max_documents: usize,
-        total_bytes: usize,
-        at: i64,
-    ) -> PResult<Vec<MemoryDocumentRecord>> {
-        self.immediate_transaction(|tx| {
-            if id.starts_with("learned-") {
-                if update_learned_memory(tx, id, name, text, revision)? != 1 {
-                    return Err(crate::fault(409, "colony_memory_changed"));
-                }
-                return memory_documents(tx, at);
-            }
-            let documents = manual_memory_documents(tx)?;
-            let existing = documents.iter().find(|document| document.id == id);
-            if existing.is_some_and(|document| document.name == name && document.text == text) {
-                return memory_documents(tx, at);
-            }
-            if !legacy && existing.map(|document| document.revision) != revision {
-                return Err(crate::fault(409, "colony_memory_changed"));
-            }
-            if documents.iter().any(|document| {
-                document.id != id
-                    && document.id.starts_with("colony-") == id.starts_with("colony-")
-                    && document.name.eq_ignore_ascii_case(name)
-            }) {
-                return Err(crate::fault(409, "colony_memory_name_taken"));
-            }
-            let remaining = documents.iter().filter(|document| document.id != id);
-            if remaining.clone().count() >= max_documents
-                || remaining
-                    .map(|document| document.name.len() + document.text.len())
-                    .sum::<usize>()
-                    + name.len()
-                    + text.len()
-                    > total_bytes
-            {
-                return Err(crate::fault(400, "colony_memory_limit"));
-            }
-            insert_memory_document(tx, id, name, text)?;
-            memory_documents(tx, at)
-        })
-    }
-
-    pub fn remove_memory_document(
-        &self,
-        id: &str,
-        revision: i64,
-        at: i64,
-    ) -> PResult<Vec<MemoryDocumentRecord>> {
-        self.immediate_transaction(|tx| {
-            if id.starts_with("learned-") {
-                let changed = clear_learned_memory(tx, id, revision)?;
-                if changed == 0 && learned_memory_exists(tx, id)? {
-                    return Err(crate::fault(409, "colony_memory_changed"));
-                }
-                return memory_documents(tx, at);
-            }
-            let current = memory_revision(tx, id)?;
-            if current.is_some_and(|current| current != revision) {
-                return Err(crate::fault(409, "colony_memory_changed"));
-            }
-            delete_memory_document(tx, id)?;
-            memory_documents(tx, at)
-        })
-    }
-
-    pub fn manual_memory_documents(&self) -> PResult<Vec<MemoryDocumentRecord>> {
-        self.transaction(manual_memory_documents)
-    }
-
-    pub fn memory_documents(&self, at: i64) -> PResult<Vec<MemoryDocumentRecord>> {
-        self.transaction(|tx| memory_documents(tx, at))
-    }
-
-    pub fn legacy_memory(&self, id: &str) -> PResult<Option<String>> {
-        self.transaction(|tx| legacy_memory(tx, id))
-    }
-}
-
-pub fn update_learned_memory(
-    tx: &Transaction<'_>,
-    id: &str,
-    name: &str,
-    text: &str,
-    revision: Option<i64>,
-) -> PResult<usize> {
-    Ok(tx.execute(
-        "UPDATE learned_memory SET name=?,text=?,corrected=1,revision=revision+1,expires_at=NULL
-         WHERE id=? AND revision=? AND text IS NOT NULL",
-        params![name, text, id, revision],
-    )?)
-}
-
-pub fn insert_memory_document(
-    tx: &Transaction<'_>,
-    id: &str,
-    name: &str,
-    text: &str,
-) -> PResult<()> {
-    tx.execute(
-        "INSERT INTO colony_memory_documents(id,name,text) VALUES(?,?,?)
-         ON CONFLICT(id) DO UPDATE SET name=excluded.name,text=excluded.text,revision=revision+1",
-        params![id, name, text],
-    )?;
-    Ok(())
-}
-
-pub fn clear_learned_memory(tx: &Transaction<'_>, id: &str, revision: i64) -> PResult<usize> {
-    Ok(tx.execute(
-        "UPDATE learned_memory SET kind=NULL,scope=NULL,name=NULL,text=NULL,source_run=NULL,
-         evidence=NULL,observed_at=NULL,expires_at=NULL,corrected=0,confirmations=0,revision=revision+1
-         WHERE id=? AND revision=? AND text IS NOT NULL",
-        params![id, revision],
-    )?)
-}
-
-pub fn learned_memory_exists(tx: &Transaction<'_>, id: &str) -> PResult<bool> {
-    Ok(tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM learned_memory WHERE id=? AND text IS NOT NULL)",
-        [id],
-        |row| row.get(0),
-    )?)
-}
-
-pub fn memory_revision(tx: &Transaction<'_>, id: &str) -> PResult<Option<i64>> {
-    Ok(tx
-        .query_row(
-            "SELECT revision FROM colony_memory_documents WHERE id=?",
-            [id],
-            |row| row.get(0),
-        )
-        .optional()?)
-}
-
-pub fn delete_memory_document(tx: &Transaction<'_>, id: &str) -> PResult<()> {
-    tx.execute("DELETE FROM colony_memory_documents WHERE id=?", [id])?;
-    Ok(())
-}
-
-pub fn legacy_memory(tx: &Transaction<'_>, id: &str) -> PResult<Option<String>> {
-    Ok(tx
-        .query_row(
-            "SELECT text FROM colony_memory_documents WHERE id=?",
-            [id],
-            |row| row.get(0),
-        )
-        .optional()?)
-}
 
 #[derive(Debug)]
 pub struct FolderRecord {
@@ -212,6 +15,13 @@ pub struct FolderRecord {
     pub indexed_at: Option<i64>,
     pub entry_count: usize,
     pub error: Option<String>,
+}
+
+#[derive(Debug)]
+pub struct ScanJobRecord {
+    pub id: String,
+    pub root: String,
+    pub generation: i64,
 }
 
 pub fn folders(tx: &Transaction<'_>) -> PResult<Vec<FolderRecord>> {
@@ -236,6 +46,36 @@ pub fn folders(tx: &Transaction<'_>) -> PResult<Vec<FolderRecord>> {
 impl crate::Database {
     pub fn colony_folders(&self) -> PResult<Vec<FolderRecord>> {
         self.transaction(folders)
+    }
+
+    pub fn colony_folder_known_files(&self, folder_id: &str) -> PResult<KnownFiles> {
+        self.transaction(|tx| {
+            let mut stmt = tx.prepare(
+                "SELECT path, modified_at, size, content_indexed
+                 FROM colony_environment_entries
+                 WHERE folder_id=?1 AND kind='file'",
+            )?;
+            let mut map = BTreeMap::new();
+            let rows = stmt.query_map([folder_id], |row| {
+                let path: String = row.get(0)?;
+                let modified_at: Option<i64> = row.get(1)?;
+                let size: Option<i64> = row.get(2)?;
+                let content_indexed: i64 = row.get(3)?;
+                Ok((
+                    path,
+                    KnownFile {
+                        modified_at,
+                        size: size.and_then(|v| u64::try_from(v).ok()),
+                        content_indexed: content_indexed != 0,
+                    },
+                ))
+            })?;
+            for row in rows {
+                let (path, info) = row?;
+                map.insert(path, info);
+            }
+            Ok(map)
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -293,9 +133,9 @@ impl crate::Database {
         state: &str,
         error: Option<&str>,
         indexed_at: Option<i64>,
-        entries: &[(String, &'static str, Option<i64>)],
+        scan: Option<&Scan>,
     ) -> PResult<bool> {
-        self.immediate_transaction(|tx| finish_scan(tx, job, state, error, indexed_at, entries))
+        self.immediate_transaction(|tx| finish_scan(tx, job, state, error, indexed_at, scan))
     }
 }
 
@@ -322,8 +162,38 @@ pub fn queue_folder(tx: &Transaction<'_>, id: &str) -> PResult<usize> {
 }
 
 pub fn delete_folder(tx: &Transaction<'_>, id: &str) -> PResult<()> {
+    tx.execute(
+        "DELETE FROM colony_environment_fts
+         WHERE rowid IN (SELECT rowid FROM colony_environment_chunks WHERE folder_id=?1)",
+        [id],
+    )?;
     tx.execute("DELETE FROM colony_environment_folders WHERE id=?1", [id])?;
     Ok(())
+}
+
+fn make_snippet(text: &str, query: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let max_chars = 360;
+    if trimmed.chars().count() <= max_chars {
+        return trimmed.to_owned();
+    }
+    let lower = trimmed.to_lowercase();
+    let needle = query
+        .split_whitespace()
+        .find(|w| w.chars().count() >= 2)
+        .map(|w| w.to_lowercase());
+    let byte_pos = needle.as_deref().and_then(|n| lower.find(n)).unwrap_or(0);
+    let char_pos = trimmed[..byte_pos].chars().count();
+    let start = char_pos.saturating_sub(80);
+    let snippet: String = trimmed.chars().skip(start).take(max_chars).collect();
+    if start > 0 {
+        format!("…{snippet}…")
+    } else {
+        format!("{snippet}…")
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -339,16 +209,85 @@ pub fn search(
     page_size: usize,
     offset: usize,
 ) -> PResult<Value> {
+    let trimmed = query.trim();
+
+    // Non-empty query and not count_only: use FTS5 over both path tokens and file content chunks.
+    if !count_only
+        && !trimmed.is_empty()
+        && let Some(expr) = fts_or_query(trimmed, 48)
+    {
+        let mut statement = tx.prepare(
+            "SELECT e.folder_id, f.path, e.path, e.kind, e.modified_at, e.size,
+                    c.line_start, c.line_end, c.text,
+                    bm25(colony_environment_fts, 8, 1) AS rank
+             FROM colony_environment_fts
+             JOIN colony_environment_chunks c ON c.rowid = colony_environment_fts.rowid
+             JOIN colony_environment_entries e ON e.folder_id = c.folder_id AND e.path = c.path
+             JOIN colony_environment_folders f ON f.id = e.folder_id
+             WHERE colony_environment_fts MATCH ?1
+               AND (?2 IS NULL OR e.folder_id = ?2)
+               AND (?3 IS NULL OR e.kind = ?3)
+               AND (?4 IS NULL OR e.modified_at >= ?4)
+               AND (?5 IS NULL OR e.modified_at < ?5)
+               AND (?6 = '[]' OR (e.kind = 'file' AND EXISTS (
+                    SELECT 1 FROM json_each(?6)
+                    WHERE lower(substr(e.path, -length(value)-1)) = '.' || value)))
+             ORDER BY rank, e.folder_id, e.path, c.chunk_index
+             LIMIT ?7 OFFSET ?8",
+        )?;
+        let rows = statement.query_map(
+            params![
+                expr,
+                folder_id,
+                kind,
+                modified_since,
+                modified_before,
+                extensions,
+                page_size + 1,
+                offset
+            ],
+            |row| {
+                let path: String = row.get(2)?;
+                let line_start: i64 = row.get(6)?;
+                let line_end: i64 = row.get(7)?;
+                let chunk_text: String = row.get(8)?;
+                let snippet = make_snippet(&chunk_text, trimmed);
+                let mut item = json!({
+                    "folder_id": row.get::<_, String>(0)?,
+                    "folder": row.get::<_, String>(1)?,
+                    "path": path,
+                    "name": Path::new(&path).file_name().and_then(|name| name.to_str()),
+                    "kind": row.get::<_, String>(3)?,
+                    "modified_at": row.get::<_, Option<i64>>(4)?,
+                    "size": row.get::<_, Option<i64>>(5)?,
+                });
+                if !snippet.is_empty() {
+                    item["line_start"] = json!(line_start);
+                    item["line_end"] = json!(line_end);
+                    item["snippet"] = json!(snippet);
+                }
+                Ok(item)
+            },
+        )?;
+        let mut entries: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
+        let next_offset = (entries.len() > page_size).then_some(offset + page_size);
+        entries.truncate(page_size);
+        if !entries.is_empty() || offset > 0 {
+            return Ok(json!({"entries": entries, "next_offset": next_offset}));
+        }
+    }
+
+    // Empty query, count_only, or fallback substring path search.
     let filter = "FROM colony_environment_entries e JOIN colony_environment_folders f ON f.id=e.folder_id
          WHERE (?1 IS NULL OR e.folder_id=?1)
-           AND (instr(lower(e.path),lower(?2))>0 OR instr(lower(f.path),lower(?2))>0)
+           AND (?2='' OR instr(lower(e.path),lower(?2))>0 OR instr(lower(f.path),lower(?2))>0)
            AND (?3 IS NULL OR e.kind=?3)
            AND (?4 IS NULL OR e.modified_at>=?4) AND (?5 IS NULL OR e.modified_at<?5)
            AND (?6='[]' OR (e.kind='file' AND EXISTS
                 (SELECT 1 FROM json_each(?6) WHERE lower(substr(e.path,-length(value)-1))='.'||value)))";
     let filters = params![
         folder_id,
-        query,
+        trimmed,
         kind,
         modified_since,
         modified_before,
@@ -363,16 +302,16 @@ pub fn search(
             [folder_id],
             |row| row.get(0),
         )?;
-        return Ok(json!({"indexed_matches":count,"incomplete_folders":incomplete}));
+        return Ok(json!({"indexed_matches": count, "incomplete_folders": incomplete}));
     }
     let mut statement = tx.prepare(&format!(
-        "SELECT e.folder_id,f.path,e.path,e.kind,e.modified_at {filter}
+        "SELECT e.folder_id,f.path,e.path,e.kind,e.modified_at,e.size {filter}
          ORDER BY e.folder_id,e.path LIMIT ?7 OFFSET ?8"
     ))?;
     let rows = statement.query_map(
         params![
             folder_id,
-            query,
+            trimmed,
             kind,
             modified_since,
             modified_before,
@@ -389,13 +328,14 @@ pub fn search(
                 "name": Path::new(&path).file_name().and_then(|name| name.to_str()),
                 "kind": row.get::<_, String>(3)?,
                 "modified_at": row.get::<_, Option<i64>>(4)?,
+                "size": row.get::<_, Option<i64>>(5)?,
             }))
         },
     )?;
     let mut entries: Vec<_> = rows.collect::<rusqlite::Result<_>>()?;
     let next_offset = (entries.len() > page_size).then_some(offset + page_size);
     entries.truncate(page_size);
-    Ok(json!({"entries":entries,"next_offset":next_offset}))
+    Ok(json!({"entries": entries, "next_offset": next_offset}))
 }
 
 pub fn recover_scans(tx: &Transaction<'_>) -> PResult<()> {
@@ -406,13 +346,6 @@ pub fn recover_scans(tx: &Transaction<'_>) -> PResult<()> {
     Ok(())
 }
 
-#[derive(Debug)]
-pub struct ScanJobRecord {
-    pub id: String,
-    pub root: String,
-    pub generation: i64,
-}
-
 pub fn take_scan(tx: &Transaction<'_>) -> PResult<Option<ScanJobRecord>> {
     Ok(tx
         .query_row(
@@ -420,9 +353,28 @@ pub fn take_scan(tx: &Transaction<'_>) -> PResult<Option<ScanJobRecord>> {
              WHERE id=(SELECT id FROM colony_environment_folders WHERE state='queued' ORDER BY rowid LIMIT 1)
              RETURNING id,path,generation",
             [],
-            |row| Ok(ScanJobRecord { id: row.get(0)?, root: row.get(1)?, generation: row.get(2)? }),
+            |row| {
+                Ok(ScanJobRecord {
+                    id: row.get(0)?,
+                    root: row.get(1)?,
+                    generation: row.get(2)?,
+                })
+            },
         )
         .optional()?)
+}
+
+fn delete_path_chunks(tx: &Transaction<'_>, folder_id: &str, path: &str) -> PResult<()> {
+    tx.execute(
+        "DELETE FROM colony_environment_fts
+         WHERE rowid IN (SELECT rowid FROM colony_environment_chunks WHERE folder_id=?1 AND path=?2)",
+        params![folder_id, path],
+    )?;
+    tx.execute(
+        "DELETE FROM colony_environment_chunks WHERE folder_id=?1 AND path=?2",
+        params![folder_id, path],
+    )?;
+    Ok(())
 }
 
 pub fn finish_scan(
@@ -431,7 +383,7 @@ pub fn finish_scan(
     state: &str,
     error: Option<&str>,
     indexed_at: Option<i64>,
-    entries: &[(String, &'static str, Option<i64>)],
+    scan: Option<&Scan>,
 ) -> PResult<bool> {
     let matched = tx.execute(
         "UPDATE colony_environment_folders SET state=?3,error=?4
@@ -441,20 +393,127 @@ pub fn finish_scan(
     if matched == 0 {
         return Ok(false);
     }
-    if indexed_at.is_some() {
-        tx.execute(
-            "DELETE FROM colony_environment_entries WHERE folder_id=?1",
-            [&job.id],
-        )?;
-        let mut insert = tx.prepare(
-            "INSERT INTO colony_environment_entries(folder_id,path,kind,modified_at) VALUES(?1,?2,?3,?4)",
-        )?;
-        for (path, kind, modified_at) in entries {
-            insert.execute(params![job.id, path, kind, modified_at])?;
+    if let (Some(indexed_at), Some(scan)) = (indexed_at, scan) {
+        // Identify existing entries and paths that already have chunk rows.
+        let mut prev_paths = HashSet::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT path FROM colony_environment_entries WHERE folder_id=?1",
+            )?;
+            let rows = stmt.query_map([&job.id], |row| row.get::<_, String>(0))?;
+            for path in rows {
+                prev_paths.insert(path?);
+            }
         }
+        let mut chunked_paths = HashSet::new();
+        {
+            let mut stmt = tx.prepare(
+                "SELECT DISTINCT path FROM colony_environment_chunks WHERE folder_id=?1",
+            )?;
+            let rows = stmt.query_map([&job.id], |row| row.get::<_, String>(0))?;
+            for path in rows {
+                chunked_paths.insert(path?);
+            }
+        }
+
+        let new_paths: HashSet<&str> = scan.entries.iter().map(|e| e.path.as_str()).collect();
+        // Remove deleted entries and their chunks/FTS rows.
+        for old_path in &prev_paths {
+            if !new_paths.contains(old_path.as_str()) {
+                delete_path_chunks(tx, &job.id, old_path)?;
+                tx.execute(
+                    "DELETE FROM colony_environment_entries WHERE folder_id=?1 AND path=?2",
+                    params![job.id, old_path],
+                )?;
+            }
+        }
+
+        // Upsert current entries.
+        let mut upsert_entry = tx.prepare(
+            "INSERT INTO colony_environment_entries(folder_id,path,kind,modified_at,size,content_indexed)
+             VALUES(?1,?2,?3,?4,?5,?6)
+             ON CONFLICT(folder_id,path) DO UPDATE SET
+                kind=excluded.kind,
+                modified_at=excluded.modified_at,
+                size=excluded.size,
+                content_indexed=excluded.content_indexed",
+        )?;
+        for entry in &scan.entries {
+            let size_i64 = entry.size.and_then(|v| i64::try_from(v).ok());
+            upsert_entry.execute(params![
+                job.id,
+                entry.path,
+                entry.kind.as_str(),
+                entry.modified_at,
+                size_i64,
+                i64::from(entry.content_indexed),
+            ])?;
+        }
+        drop(upsert_entry);
+
+        // Group newly extracted chunks by path.
+        let reindexed: HashSet<&str> = scan.reindexed_paths.iter().map(String::as_str).collect();
+        let mut chunks_by_path: BTreeMap<&str, Vec<&ant3_plugin_api::environment::FileChunk>> =
+            BTreeMap::new();
+        for chunk in &scan.chunks {
+            chunks_by_path.entry(chunk.path.as_str()).or_default().push(chunk);
+        }
+
+        let folder_name = Path::new(&job.root)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&job.root);
+
+        // Reindex only paths whose content changed or that have no chunk/FTS row yet.
+        let mut insert_chunk = tx.prepare(
+            "INSERT INTO colony_environment_chunks(folder_id,path,chunk_index,line_start,line_end,text)
+             VALUES(?1,?2,?3,?4,?5,?6) RETURNING rowid",
+        )?;
+        let mut insert_fts = tx.prepare(
+            "INSERT INTO colony_environment_fts(rowid,path_tokens,content_tokens) VALUES(?1,?2,?3)",
+        )?;
+
+        for entry in &scan.entries {
+            let path = entry.path.as_str();
+            let needs_reindex = reindexed.contains(path) || !chunked_paths.contains(path);
+            if !needs_reindex {
+                continue;
+            }
+            delete_path_chunks(tx, &job.id, path)?;
+            let path_tok = fts_text(&format!("{folder_name} {path}"));
+            if let Some(chunks) = chunks_by_path.get(path)
+                && !chunks.is_empty()
+            {
+                for chunk in chunks {
+                    let rowid: i64 = insert_chunk.query_row(
+                        params![
+                            job.id,
+                            path,
+                            chunk.chunk_index as i64,
+                            chunk.line_start as i64,
+                            chunk.line_end as i64,
+                            chunk.text,
+                        ],
+                        |row| row.get(0),
+                    )?;
+                    let content_tok = fts_text(&chunk.text);
+                    insert_fts.execute(params![rowid, path_tok, content_tok])?;
+                }
+            } else {
+                // Directory or binary/non-text file: store path-only row so path search still hits FTS5.
+                let rowid: i64 = insert_chunk.query_row(
+                    params![job.id, path, 0i64, 0i64, 0i64, ""],
+                    |row| row.get(0),
+                )?;
+                insert_fts.execute(params![rowid, path_tok, ""])?;
+            }
+        }
+        drop(insert_chunk);
+        drop(insert_fts);
+
         tx.execute(
             "UPDATE colony_environment_folders SET indexed_at=?2,entry_count=?3 WHERE id=?1",
-            params![job.id, indexed_at, entries.len()],
+            params![job.id, indexed_at, scan.entries.len() as i64],
         )?;
     }
     Ok(true)

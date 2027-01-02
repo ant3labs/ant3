@@ -1,107 +1,48 @@
-//! Pre-tokenize CJK (unicode61 treats an entire sentence as one word).
-//! Retain complete identifiers alongside their constituent words.
+//! FTS5 ranking over scoped knowledge records using shared multilingual tokenization.
 use crate::knowledge::{Item, KnowledgeHost, decode};
 use ant3_plugin_api::Result;
-use std::collections::BTreeSet;
-
-fn cjk(c: char) -> bool {
-    matches!(c as u32,0x3040..=0x30ff|0x3400..=0x9fff|0xac00..=0xd7af|0x20000..=0x323af)
-}
-
-static SEGMENTER: std::sync::LazyLock<jieba_rs::Jieba> =
-    std::sync::LazyLock::new(jieba_rs::Jieba::new);
+use ant3_plugin_api::context::{RecordOrigin, RecordScope};
+use ant3_plugin_api::text::{fts_or_query, is_cjk, tokens as shared_tokens};
+use std::collections::{BTreeSet, HashSet};
 
 pub fn tokens(s: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    if s.chars().any(cjk) {
-        out.extend(
-            SEGMENTER
-                .cut(s, false)
-                .into_iter()
-                .filter(|w| w.chars().all(cjk) && w.chars().count() > 2)
-                .map(String::from),
-        );
-    }
-    let mut prior = None;
-    let mut word = String::new();
-    let mut part = String::new();
-    for c in s.chars().chain([' ']) {
-        if c.is_alphanumeric() && !cjk(c) {
-            if c.is_uppercase() && part.ends_with(char::is_lowercase) {
-                if part.len() > 1 {
-                    out.push(part.to_lowercase());
-                }
-                part.clear();
-            }
-            part.push(c);
-            word.push(c);
-            prior = None;
-        } else {
-            if part != word && part.len() > 1 {
-                out.push(part.to_lowercase());
-            }
-            if word.chars().count() > 1 {
-                out.push(word.to_lowercase());
-            }
-            word.clear();
-            part.clear();
-            if cjk(c) {
-                if let Some(p) = prior {
-                    out.push(format!("{p}{c}"));
-                }
-                prior = Some(c);
-            } else {
-                prior = None;
-            }
-        }
-    }
-    out
+    shared_tokens(s)
 }
 
 pub(super) fn ranked(
     host: &dyn KnowledgeHost,
+    scopes: &[RecordScope],
     q: &str,
-    strict: bool,
+    recall_mode: bool,
     at: i64,
 ) -> Result<Vec<Item>> {
-    // Bound both parsing cost and MATCH expression size. Preserve a trailing
-    // question even when the request starts with a long quoted passage.
-    let mut query = q.chars().take(1024).collect::<String>();
-    if query.len() < q.len() {
-        query.push(' ');
-        let tail = q[query.len() - 1..]
-            .chars()
-            .rev()
-            .take(1024)
-            .collect::<Vec<_>>();
-        query.extend(tail.into_iter().rev());
-    }
-    if !host.has_knowledge()? {
+    if scopes.is_empty() || !host.has_knowledge(scopes)? {
         return Ok(vec![]);
     }
-    let mut terms = BTreeSet::new();
-    let words = tokens(&query);
-    for t in words.iter().rev().take(32).chain(words.iter()).cloned() {
-        if t.len() <= 96 {
-            terms.insert(t);
-        }
-        if terms.len() == 96 {
-            break;
-        }
-    }
-    if terms.is_empty() {
+    let Some(expr) = fts_or_query(q, 96) else {
         return Ok(vec![]);
-    }
-    let expr = terms
-        .iter()
-        .map(|t| format!("\"{t}\""))
-        .collect::<Vec<_>>()
-        .join(" OR ");
+    };
+    let query_lower = q.chars().take(1024).collect::<String>().to_lowercase();
+    let joined = query_lower.split_whitespace().collect::<String>();
+    let terms: BTreeSet<String> = shared_tokens(&query_lower).into_iter().collect();
+
     let mut hits = Vec::new();
-    let q = query.to_lowercase();
-    let joined = q.split_whitespace().collect::<String>();
-    for raw in host.ranked_bodies(&expr)? {
-        let item = decode(&raw, at)?;
+    let mut seen_keys = HashSet::new();
+    for row in host.ranked_rows(scopes, &expr, 96)? {
+        let mut item = decode(&row.body, at)?;
+        item.scope = row.scope;
+        item.origin = row.origin;
+
+        // Deduplicate by (topic, aspect): because storage orders `colony` before
+        // `personal`, layered Colony inheritance naturally lets Colony win conflicts.
+        let dedup_key = (
+            item.topic.trim().to_lowercase(),
+            item.aspect.trim().to_lowercase(),
+        );
+        if !seen_keys.insert(dedup_key) {
+            continue;
+        }
+
         let labels = std::iter::once(&item.topic)
             .chain(item.title.iter())
             .chain(item.aliases.iter());
@@ -109,32 +50,50 @@ pub(super) fn ranked(
         let mut close = false;
         for label in labels {
             let lower = label.to_lowercase();
-            exact |= if lower.chars().any(cjk) {
+            exact |= if lower.chars().any(is_cjk) {
                 joined.contains(&lower.split_whitespace().collect::<String>())
             } else {
-                q.match_indices(&lower).any(|(at, _)| {
-                    let boundary = |c: char| !c.is_alphanumeric() || cjk(c);
-                    q[..at].chars().next_back().is_none_or(boundary)
-                        && q[at + lower.len()..].chars().next().is_none_or(boundary)
+                query_lower.match_indices(&lower).any(|(pos, _)| {
+                    let boundary = |c: char| !c.is_alphanumeric() || is_cjk(c);
+                    query_lower[..pos].chars().next_back().is_none_or(boundary)
+                        && query_lower[pos + lower.len()..]
+                            .chars()
+                            .next()
+                            .is_none_or(boundary)
                 })
             };
-            let tokens = tokens(label).into_iter().collect::<BTreeSet<_>>();
-            let common = tokens.intersection(&terms).count();
-            // A multi-character phrase inside a conversational label can
-            // match even when the surrounding question is worded differently.
-            let chars = lower.chars().collect::<Vec<_>>();
-            let interior = chars
-                .windows(4)
-                .skip(1)
-                .any(|w| w.iter().all(|c| cjk(*c)) && q.contains(&w.iter().collect::<String>()));
-            close |= common >= 3 && (common * 4 >= tokens.len() * 3 || interior);
+            let label_tokens: BTreeSet<String> = shared_tokens(label).into_iter().collect();
+            let common = label_tokens.intersection(&terms).count();
+            let chars: Vec<char> = lower.chars().collect();
+            let interior = chars.windows(4).skip(1).any(|w| {
+                w.iter().all(|c| is_cjk(*c)) && query_lower.contains(&w.iter().collect::<String>())
+            });
+            close |= common >= 3 && (common * 4 >= label_tokens.len() * 3 || interior);
         }
-        // Avoid injecting unrelated tasks based solely on generic body words.
-        if strict && !exact && !close {
+
+        // In passive prompt recall:
+        // - `Auto` (harvested) items remain strict against topic/title to avoid noise.
+        // - `Manual` and `Agent` items allow full-text BM25 body matches so curated
+        //   knowledge is actually found even when the user does not repeat the title.
+        if recall_mode && item.origin == RecordOrigin::Auto && !exact && !close {
             continue;
         }
-        hits.push((!exact, item));
+
+        let scope_tier = u8::from(item.scope != RecordScope::Colony);
+        let match_tier = if exact {
+            0u8
+        } else if close {
+            1u8
+        } else {
+            2u8
+        };
+        hits.push((scope_tier, match_tier, row.score, item));
     }
-    hits.sort_by_key(|(partial, _)| *partial);
-    Ok(hits.into_iter().map(|(_, item)| item).collect())
+
+    hits.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then(a.1.cmp(&b.1))
+            .then_with(|| a.2.total_cmp(&b.2))
+    });
+    Ok(hits.into_iter().map(|(_, _, _, item)| item).collect())
 }

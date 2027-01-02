@@ -83,6 +83,9 @@ impl Configuration {
             | "workspace.artifact.list"
             | "workspace.artifact.read"
             | "knowledge.search"
+            | "knowledge.read"
+            | "memory.search"
+            | "memory.read"
             | "history.lookup"
             | "image.inspect"
             | "document.preview"
@@ -100,6 +103,8 @@ impl Configuration {
             | "media.export"
             | "image.create"
             | "document.export"
+            | "memory.save"
+            | "knowledge.save"
             => Some("write"),
             "file.edit" | "file.patch" => Some("edit"),
             "shell.run" | "shell.output" | "shell.input" | "shell.stop" | "shell.start" | "shell.session" | "browser" | "computer_use" => {

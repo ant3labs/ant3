@@ -4,13 +4,12 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.99"
 license = "MIT"
-description = "Ant³ indexed workspace knowledge tool"
+description = "Ant³ scoped FTS5 knowledge base and workspace file content index"
 
 [dependencies]
 ant3-plugin-api = { path = "../../../crates/ant3-plugin-api" }
-jieba-rs = "0.7.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
 url = "2"
-uuid = "1"
+uuid = { version = "1", features = ["v4"] }

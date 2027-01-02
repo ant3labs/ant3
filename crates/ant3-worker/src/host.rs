@@ -74,12 +74,6 @@ pub struct WorkerTitle {
     pub attachments: Vec<String>,
 }
 
-#[derive(Clone, Debug)]
-pub struct OwnerInstruction {
-    pub name: String,
-    pub text: String,
-}
-
 pub struct ToolEffectStart<'a> {
     pub attempt_id: &'a str,
     pub call_id: &'a str,
@@ -294,9 +288,34 @@ pub trait BoardHost: Send + Sync {
 pub trait MemoryHost: Send + Sync {
     fn peer_changes(&self, run: &str, after: i64) -> PResult<Option<Value>>;
     fn research_demand(&self, run: &str) -> PResult<Vec<Value>>;
-    fn recall_private(&self, query: &str) -> PResult<Vec<Value>>;
-    fn recall_knowledge(&self, query: &str) -> PResult<Vec<Value>>;
-    fn merge_workshop_recall(&self, query: &str, items: &mut Vec<Value>) -> PResult<()>;
+    fn collect_run_context(
+        &self,
+        request: &ant3_plugin_api::context::RunContextRequest,
+    ) -> PResult<ant3_plugin_api::context::ContextContribution>;
+    fn search_memories_for_run(
+        &self,
+        run: &str,
+        mode: ant3_plugin_api::context::RunScopeMode,
+        query: &str,
+        scope: Option<ant3_plugin_api::context::RecordScope>,
+        limit: usize,
+    ) -> PResult<Value>;
+    fn read_memory_for_run(
+        &self,
+        run: &str,
+        mode: ant3_plugin_api::context::RunScopeMode,
+        id: &str,
+    ) -> PResult<Value>;
+    fn save_memory_for_run(
+        &self,
+        run: &str,
+        mode: ant3_plugin_api::context::RunScopeMode,
+        id: Option<&str>,
+        title: &str,
+        text: &str,
+        scope: Option<ant3_plugin_api::context::RecordScope>,
+    ) -> PResult<Value>;
+    fn learning_prior_labels(&self, query: &str) -> PResult<Vec<String>>;
     fn learning_requests(&self, run: &str, request: &str) -> PResult<Vec<String>>;
     fn learn_private(
         &self,
@@ -305,7 +324,6 @@ pub trait MemoryHost: Send + Sync {
         evidence: &ant3_plugin_api::learning::Evidence,
         candidates: &[Value],
     ) -> PResult<usize>;
-    fn owner_instructions(&self) -> PResult<Vec<OwnerInstruction>>;
     fn has_imported_history(&self) -> PResult<bool>;
     fn lookup_imported_history(
         &self,
@@ -392,16 +410,37 @@ pub trait ColonyHost: Send + Sync {
         paths: Vec<String>,
     ) -> PResult<Vec<ant3_plugin_api::environment::Folder>>;
     fn take_colony_scan(&self) -> PResult<Option<ant3_plugin_api::environment::ScanJob>>;
+    fn colony_folder_known_files(
+        &self,
+        folder_id: &str,
+    ) -> PResult<ant3_plugin_api::environment::KnownFiles>;
     fn finish_colony_scan(
         &self,
         job: ant3_plugin_api::environment::ScanJob,
         result: Result<ant3_plugin_api::environment::Scan, &'static str>,
     ) -> PResult<()>;
     fn authorize_colony_environment_run(&self, run: &str) -> PResult<()>;
-    fn search_colony_environment_for_run(
+    fn search_knowledge_for_run(
         &self,
         run: &str,
+        mode: ant3_plugin_api::context::RunScopeMode,
         search: &ant3_plugin_api::environment::Search,
+    ) -> PResult<Value>;
+    fn read_knowledge_for_run(
+        &self,
+        run: &str,
+        mode: ant3_plugin_api::context::RunScopeMode,
+        id: &str,
+    ) -> PResult<Value>;
+    fn save_knowledge_for_run(
+        &self,
+        run: &str,
+        mode: ant3_plugin_api::context::RunScopeMode,
+        id: Option<&str>,
+        title: &str,
+        text: &str,
+        scope: Option<ant3_plugin_api::context::RecordScope>,
+        aliases: Vec<String>,
     ) -> PResult<Value>;
 }
 

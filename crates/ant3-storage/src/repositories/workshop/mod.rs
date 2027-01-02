@@ -86,13 +86,6 @@ pub struct WorkshopMessage {
     pub body: String,
 }
 
-pub struct WorkshopKnowledgeRow<'a> {
-    pub topic: &'a str,
-    pub aspect: &'a str,
-    pub body: &'a str,
-    pub seen: i64,
-}
-
 #[derive(Clone, Debug)]
 pub struct WorkshopSettlementRow {
     pub root: String,
@@ -121,7 +114,6 @@ mod activity;
 mod artifacts;
 mod commands;
 mod coordination;
-mod knowledge;
 mod memory;
 pub use memory::{WorkshopRecordSnapshot, WorkshopRecordUpdate, WorkshopRecordWrite};
 pub mod participation;

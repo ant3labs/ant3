@@ -417,7 +417,7 @@ impl RunToolPolicy<'_> {
     ) -> Arc<dyn Tool> {
         let name = inner.spec().name;
         let mode = Some(self.permissions.approval_mode());
-        let supports_workdir = context.knowledge
+        let supports_workdir = context.has_folders
             && matches!(
                 name.as_str(),
                 "file.read"

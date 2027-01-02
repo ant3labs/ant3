@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 pub(crate) use crate::core_host::workshop::demand::trail;
 fn terms(s: &str) -> BTreeSet<String> {
-    crate::colony_knowledge::tokens(s).into_iter().collect()
+    ant3_plugin_api::text::tokens(s).into_iter().collect()
 }
 
 pub(crate) fn allowed(settings: &Settings) -> bool {

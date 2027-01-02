@@ -56,10 +56,6 @@ pub fn router(app: App) -> Router {
             "/api/v1/workshop/tasks/{id}/resume",
             post(super::workshop::checkpoints::publish),
         )
-        .route(
-            "/api/v1/workshop/knowledge",
-            post(super::workshop::knowledge::search),
-        )
         .merge(task_routes())
         .route("/api/v1/board/traces", get(board_traces))
         .route("/api/v1/presets/experience", get(preset_experience))
@@ -139,43 +135,21 @@ pub fn router(app: App) -> Router {
             get(super::colony_environment::search),
         )
         .route(
-            "/api/v1/memory/personal",
+            "/api/v1/memory/documents",
             get(super::colony_environment::memory_documents),
         )
         .route(
-            "/api/v1/memory/personal/{id}",
+            "/api/v1/memory/documents/{id}",
             axum::routing::put(super::colony_environment::update_memory_document)
                 .delete(super::colony_environment::delete_memory_document),
         )
         .route(
-            "/api/v1/memory/colony",
-            get(super::colony_environment::colony_memory_entries),
-        )
-        .route(
-            "/api/v1/memory/colony/{id}",
-            axum::routing::put(super::colony_environment::change_knowledge),
-        )
-        // Older clients still manage local evidence through the environment routes.
-        .route(
-            "/api/v1/colony/environment/knowledge",
+            "/api/v1/knowledge/items",
             get(super::colony_environment::knowledge),
         )
         .route(
-            "/api/v1/colony/environment/knowledge/{id}",
+            "/api/v1/knowledge/items/{id}",
             axum::routing::put(super::colony_environment::change_knowledge),
-        )
-        .route(
-            "/api/v1/colony/environment/memory",
-            get(super::colony_environment::memory).put(super::colony_environment::save_memory),
-        )
-        .route(
-            "/api/v1/colony/environment/memory/documents",
-            get(super::colony_environment::memory_documents),
-        )
-        .route(
-            "/api/v1/colony/environment/memory/documents/{id}",
-            axum::routing::put(super::colony_environment::update_memory_document)
-                .delete(super::colony_environment::delete_memory_document),
         )
         .route("/api/v1/settings/model-provider", post(save_provider))
         .route(

@@ -1,11 +1,13 @@
-//! Shared selection and authorization of Knowledge/Memory for native and ACP Runs.
+//! Dynamic selection and authorization of Memory & Knowledge context plugins
+//! for native and ACP Runs.
 use super::{
     factories, grants,
-    hosts::{history_host, knowledge_host},
+    hosts::{history_host, knowledge_host, memory_host},
 };
 use crate::Host;
 use ant3_acp::{AcpContextProvider, AcpContextResources};
 use ant3_mcp::mcp::Bridge;
+use ant3_plugin_api::context::RunScopeMode;
 use ant3_plugin_api::environment::CONTEXT_MCP_SERVER;
 use ant3_plugin_host::{AuthorizedRegistry, PluginHost};
 use ant3_storage::error::{PResult, fault};
@@ -15,26 +17,16 @@ pub const STDIO_FLAG: &str = "--colony-environment-mcp";
 
 #[derive(Clone, Copy)]
 pub(crate) struct ContextTools {
+    pub(super) mode: RunScopeMode,
     pub(super) knowledge: bool,
+    pub(super) has_folders: bool,
+    pub(super) memory: bool,
     pub(super) history: bool,
+    pub(super) allow_memory_write: bool,
+    pub(super) allow_knowledge_write: bool,
 }
 
 impl ContextTools {
-    fn available(store: &Host, knowledge_allowed: bool, history_allowed: bool) -> Self {
-        Self {
-            knowledge: knowledge_allowed
-                && store
-                    .contribution_active("tool", ant3_knowledge::TOOL_NAME)
-                    .unwrap_or(false)
-                && ant3_knowledge::available(knowledge_host(store).as_ref()),
-            history: history_allowed
-                && store
-                    .contribution_active("tool", ant3_memory::TOOL_NAME)
-                    .unwrap_or(false)
-                && ant3_memory::available(history_host(store).as_ref()),
-        }
-    }
-
     pub(crate) fn for_run(
         store: &Host,
         board: bool,
@@ -43,22 +35,64 @@ impl ContextTools {
         external: bool,
         allows: impl Fn(&str) -> bool,
     ) -> Self {
-        Self::available(
-            store,
-            !audit && allows(ant3_knowledge::TOOL_NAME),
-            (target || (external && board))
-                && !audit
-                && allows(ant3_memory::TOOL_NAME),
-        )
+        let mode = if board {
+            RunScopeMode::Colony
+        } else {
+            RunScopeMode::Direct
+        };
+        let has_folders = store
+            .colony_folders()
+            .is_ok_and(|folders| !folders.is_empty());
+        let knowledge = !audit
+            && store
+                .contribution_active("tool", ant3_knowledge::TOOL_NAME)
+                .unwrap_or(false)
+            && allows(ant3_knowledge::TOOL_NAME);
+        let memory = !audit
+            && store
+                .contribution_active("tool", ant3_memory::TOOL_SEARCH)
+                .unwrap_or(false)
+            && allows(ant3_memory::TOOL_SEARCH);
+        let history = (target || (external && board))
+            && !audit
+            && store
+                .contribution_active("tool", ant3_memory::TOOL_NAME)
+                .unwrap_or(false)
+            && ant3_memory::history_available(history_host(store).as_ref())
+            && allows(ant3_memory::TOOL_NAME);
+        let allow_memory_write = memory
+            && store
+                .contribution_active("tool", ant3_memory::TOOL_SAVE)
+                .unwrap_or(false)
+            && allows(ant3_memory::TOOL_SAVE);
+        let allow_knowledge_write = knowledge
+            && store
+                .contribution_active("tool", ant3_knowledge::TOOL_SAVE)
+                .unwrap_or(false)
+            && allows(ant3_knowledge::TOOL_SAVE);
+        Self {
+            mode,
+            knowledge,
+            has_folders,
+            memory,
+            history,
+            allow_memory_write,
+            allow_knowledge_write,
+        }
     }
 
     fn is_empty(self) -> bool {
-        !self.knowledge && !self.history
+        !self.knowledge && !self.memory && !self.history
     }
 
     pub(crate) fn names(self) -> Vec<&'static str> {
         [
             (self.knowledge, ant3_knowledge::TOOL_NAME),
+            (self.knowledge, ant3_knowledge::TOOL_READ),
+            (self.allow_knowledge_write, ant3_knowledge::TOOL_SAVE),
+            (self.memory, ant3_memory::TOOL_SEARCH),
+            (self.memory, ant3_memory::TOOL_READ),
+            (self.allow_memory_write, ant3_memory::TOOL_SAVE),
             (self.history, ant3_memory::TOOL_NAME),
         ]
         .into_iter()
@@ -73,14 +107,13 @@ impl ContextTools {
                 &ant3_knowledge::guidance(
                     knowledge_host(store).as_ref(),
                     external,
-                    ant3_knowledge::TOOL_NAME,
                     crate::prompts::COLONY_MEMORY_GUIDANCE.text,
                 )
                 .map_err(|error| fault(500, &error))?,
             );
         }
-        if self.history && !external {
-            result.push_str(&ant3_memory::guidance(ant3_memory::TOOL_NAME));
+        if (self.memory || self.history) && !external {
+            result.push_str(&ant3_memory::guidance(self.history));
         }
         Ok(result)
     }
@@ -96,7 +129,23 @@ impl ContextTools {
         }
         let authorized =
             grants::authorize_context(host, run, factories::context_plugins(store, run, self))?;
-        Ok(authorized.iter().cloned().map(grants::tool).collect())
+        Ok(authorized
+            .iter()
+            .filter(|cap| self.allows_capability(&cap.spec().name))
+            .cloned()
+            .map(grants::tool)
+            .collect())
+    }
+
+    fn allows_capability(self, name: &str) -> bool {
+        match name {
+            ant3_memory::TOOL_SAVE => self.allow_memory_write,
+            ant3_knowledge::TOOL_SAVE => self.allow_knowledge_write,
+            ant3_memory::TOOL_SEARCH | ant3_memory::TOOL_READ => self.memory,
+            ant3_memory::TOOL_NAME => self.history,
+            ant3_knowledge::TOOL_NAME | ant3_knowledge::TOOL_READ => self.knowledge,
+            _ => true,
+        }
     }
 
     fn mcp_tools(self, store: &Host, run: &str) -> PResult<(PluginHost, AuthorizedRegistry)> {
@@ -107,6 +156,11 @@ impl ContextTools {
             factories::context_plugins(store, run, self),
         )?;
         Ok((host, tools))
+    }
+
+    #[allow(dead_code)]
+    pub(super) fn memory_host_arc(store: &Host) -> std::sync::Arc<dyn ant3_plugin_api::context::MemoryToolHost> {
+        memory_host(store)
     }
 }
 
@@ -157,9 +211,8 @@ impl AcpContextProvider for ContextHost {
             bridge: Some(bridge),
             server: Some(server),
             has_history: selection.history,
-            history_guidance: selection
-                .history
-                .then(|| ant3_memory::guidance(ant3_memory::TOOL_NAME)),
+            history_guidance: (selection.memory || selection.history)
+                .then(|| ant3_memory::guidance(selection.history)),
         }))
     }
 }

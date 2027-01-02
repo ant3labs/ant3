@@ -1,54 +1,14 @@
-use crate::learning::MemoryStorage;
+//! Host-owned authorized workspace folders and unified Run context collection.
 use crate::plugin_fault::plugin_fault;
 use crate::store::Store;
-use ant3_plugin_api::environment::Search;
+use ant3_plugin_api::context::{ContextContribution, RunContextRequest};
+use ant3_plugin_api::environment::{DIRECTORY_ROOTS as MAX_ROOTS, KnownFiles, Search};
 use ant3_storage::error::PResult;
-use ant3_storage::now;
 use serde_json::Value;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use ant3_memory::{MemoryDocument, MemoryUpdate};
-use ant3_plugin_api::environment::DIRECTORY_ROOTS as MAX_ROOTS;
 pub use ant3_plugin_api::environment::{Entry, Folder, Scan, ScanJob};
-
-impl Store {
-    pub fn owner_instructions(&self) -> PResult<Vec<MemoryDocument>> {
-        if !self.contribution_active("action", "memory.recall")? {
-            return Ok(Vec::new());
-        }
-        ant3_memory::owner_instructions(&MemoryStorage { store: self }).map_err(plugin_fault)
-    }
-
-    pub fn colony_memory_documents(&self) -> PResult<Vec<MemoryDocument>> {
-        self.memory_documents(now())
-    }
-
-    pub fn update_colony_memory(
-        &self,
-        id: &str,
-        input: MemoryUpdate,
-    ) -> PResult<Vec<MemoryDocument>> {
-        self.require_contribution_active("action", "memory.documents.write")?;
-        ant3_memory::update_colony_memory(&MemoryStorage { store: self }, id, input, now())
-            .map_err(plugin_fault)
-    }
-
-    pub fn remove_colony_memory(&self, id: &str, revision: i64) -> PResult<Vec<MemoryDocument>> {
-        self.require_contribution_active("action", "memory.documents.write")?;
-        ant3_memory::remove_colony_memory(&MemoryStorage { store: self }, id, revision, now())
-            .map_err(plugin_fault)
-    }
-
-    pub fn colony_memory(&self) -> PResult<String> {
-        ant3_memory::colony_memory(&MemoryStorage { store: self }).map_err(plugin_fault)
-    }
-
-    pub fn save_colony_memory(&self, text: &str) -> PResult<()> {
-        self.require_contribution_active("action", "memory.documents.write")?;
-        ant3_memory::save_colony_memory(&MemoryStorage { store: self }, text, now())
-            .map_err(plugin_fault)
-    }
-}
 
 pub fn timestamp(time: SystemTime) -> Option<i64> {
     let seconds = match time.duration_since(UNIX_EPOCH) {
@@ -59,6 +19,22 @@ pub fn timestamp(time: SystemTime) -> Option<i64> {
 }
 
 impl Store {
+    /// Collect Run context contributions from all active context plugins
+    /// (`ant3-memory`, `ant3-knowledge`) under the run's scope mode.
+    pub fn collect_run_context(&self, request: &RunContextRequest) -> PResult<ContextContribution> {
+        if request.is_audit {
+            return Ok(ContextContribution::default());
+        }
+        let mut combined = ContextContribution::default();
+        if let Ok(memory) = self.collect_memory_context(request.mode, &request.query) {
+            combined.merge(memory);
+        }
+        if let Ok(knowledge) = self.collect_knowledge_context(request.mode, &request.query) {
+            combined.merge(knowledge);
+        }
+        Ok(combined)
+    }
+
     pub fn colony_folders(&self) -> PResult<Vec<Folder>> {
         Ok(self
             .database()
@@ -73,6 +49,10 @@ impl Store {
                 error: row.error,
             })
             .collect())
+    }
+
+    pub fn colony_folder_known_files(&self, folder_id: &str) -> PResult<KnownFiles> {
+        self.database().colony_folder_known_files(folder_id)
     }
 
     pub fn register_colony_folders(&self, paths: Vec<String>) -> PResult<Vec<Folder>> {
@@ -121,11 +101,6 @@ impl Store {
         }
     }
 
-    pub fn search_colony_environment_for_run(&self, run: &str, search: &Search) -> PResult<Value> {
-        self.authorize_colony_environment_run(run)?;
-        self.colony_environment_search(search)
-    }
-
     pub fn recover_colony_scans(&self) -> PResult<()> {
         self.database().recover_colony_scans()
     }
@@ -148,15 +123,9 @@ impl Store {
             Ok(_) => ("ready", None),
             Err(error) => ("failed", Some(*error)),
         };
-        let (indexed_at, entries) = match &result {
-            Ok(scan) => (
-                Some(timestamp(SystemTime::now())),
-                scan.entries
-                    .iter()
-                    .map(|entry| (entry.path.clone(), entry.kind.as_str(), entry.modified_at))
-                    .collect::<Vec<_>>(),
-            ),
-            Err(_) => (None, Vec::new()),
+        let (indexed_at, scan_ref) = match &result {
+            Ok(scan) => (Some(timestamp(SystemTime::now())), Some(scan)),
+            Err(_) => (None, None),
         };
         self.database().finish_colony_scan(
             &ant3_storage::repositories::colony_environment::ScanJobRecord {
@@ -167,41 +136,21 @@ impl Store {
             state,
             error,
             indexed_at.flatten(),
-            &entries,
+            scan_ref,
         )?;
         Ok(())
     }
 }
 
 pub fn skip_directory(path: &std::path::Path) -> bool {
-    matches!(
-        path.file_name().and_then(|name| name.to_str()),
-        Some(
-            "node_modules"
-                | "bower_components"
-                | ".pnpm-store"
-                | "vendor"
-                | "target"
-                | ".git"
-                | ".hg"
-                | ".svn"
-                | ".venv"
-                | "__pycache__"
-                | ".gradle"
-                | ".build"
-                | "DerivedData"
-                | "Pods"
-                | ".next"
-                | ".nuxt"
-                | ".dart_tool"
-        )
-    ) || [
-        ".cargo/registry",
-        ".cargo/git",
-        ".yarn/cache",
-        ".yarn/unplugged",
-        "go/pkg/mod",
-    ]
-    .iter()
-    .any(|suffix| path.ends_with(suffix))
+    ant3_plugin_api::environment::skip_directory(path)
+        || [
+            ".cargo/registry",
+            ".cargo/git",
+            ".yarn/cache",
+            ".yarn/unplugged",
+            "go/pkg/mod",
+        ]
+        .iter()
+        .any(|suffix| path.ends_with(suffix))
 }

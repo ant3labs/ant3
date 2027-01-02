@@ -118,13 +118,18 @@ impl ActionHandler for KnowledgeIndexAction {
             }
             if let Some(job) = self.store.take_colony_scan().map_err(|error| error.1)? {
                 let root = job.root.clone();
-                let result = ant3_worker::colony_index::scan_colony_folder(&root, &context.cancel)
-                    .await
-                    .map_err(|error| match error.1.as_str() {
-                        "colony_folder_timeout" => "colony_scan_timeout",
-                        "colony_folder_permission_denied" => "colony_folder_permission_denied",
-                        _ => "colony_folder_unavailable",
-                    });
+                let known = self
+                    .store
+                    .colony_folder_known_files(&job.id)
+                    .unwrap_or_default();
+                let result =
+                    ant3_worker::colony_index::scan_colony_folder(&root, known, &context.cancel)
+                        .await
+                        .map_err(|error| match error.1.as_str() {
+                            "colony_folder_timeout" => "colony_scan_timeout",
+                            "colony_folder_permission_denied" => "colony_folder_permission_denied",
+                            _ => "colony_folder_unavailable",
+                        });
                 if context.cancel.is_cancelled() {
                     break;
                 }

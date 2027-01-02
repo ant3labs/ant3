@@ -199,21 +199,28 @@ CREATE TABLE IF NOT EXISTS mcp_connections(
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
-CREATE TABLE IF NOT EXISTS colony_memory_documents(
- id TEXT PRIMARY KEY NOT NULL,
- name TEXT NOT NULL,
- text TEXT NOT NULL,
- revision INTEGER NOT NULL DEFAULT 1
+-- Unified scoped memory records (personal / colony) with provenance priority (manual > agent > auto).
+CREATE TABLE IF NOT EXISTS memory_records(
+ rowid INTEGER PRIMARY KEY,
+ id TEXT NOT NULL UNIQUE,
+ scope TEXT NOT NULL CHECK (scope IN ('personal','colony')),
+ origin TEXT NOT NULL CHECK (origin IN ('manual','agent','auto')),
+ kind TEXT NOT NULL DEFAULT 'document',
+ topic_scope TEXT NOT NULL DEFAULT '*',
+ title TEXT NOT NULL,
+ text TEXT,
+ source_run TEXT,
+ evidence TEXT,
+ revision INTEGER NOT NULL DEFAULT 1,
+ confirmations INTEGER NOT NULL DEFAULT 1,
+ created_at INTEGER NOT NULL,
+ updated_at INTEGER NOT NULL,
+ expires_at INTEGER
 );
-
--- Device-local lessons. A forgotten key retains only a digest and revision.
-CREATE TABLE IF NOT EXISTS learned_memory(
- id TEXT PRIMARY KEY, kind TEXT, scope TEXT, name TEXT, text TEXT,
- source_run TEXT, evidence TEXT, observed_at INTEGER, expires_at INTEGER,
- revision INTEGER NOT NULL DEFAULT 1, corrected INTEGER NOT NULL DEFAULT 0,
- confirmations INTEGER NOT NULL DEFAULT 1
-);
-CREATE INDEX IF NOT EXISTS learned_memory_active ON learned_memory(observed_at DESC) WHERE text IS NOT NULL;
+CREATE INDEX IF NOT EXISTS memory_records_scope_active
+ ON memory_records(scope, updated_at DESC) WHERE text IS NOT NULL;
+CREATE VIRTUAL TABLE IF NOT EXISTS memory_recall_fts
+ USING fts5(title, content, tokenize='unicode61');
 
 CREATE TABLE IF NOT EXISTS model_services (
     id TEXT PRIMARY KEY,
@@ -245,18 +252,45 @@ CREATE TABLE IF NOT EXISTS colony_environment_entries (
     path TEXT NOT NULL,
     kind TEXT NOT NULL CHECK (kind IN ('file','directory')),
     modified_at INTEGER,
+    size INTEGER,
+    content_indexed INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (folder_id, path)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS colony_environment_chunks (
+    rowid INTEGER PRIMARY KEY,
+    folder_id TEXT NOT NULL REFERENCES colony_environment_folders(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    chunk_index INTEGER NOT NULL,
+    line_start INTEGER NOT NULL,
+    line_end INTEGER NOT NULL,
+    text TEXT NOT NULL,
+    UNIQUE (folder_id, path, chunk_index)
+);
+CREATE INDEX IF NOT EXISTS colony_environment_chunks_path
+    ON colony_environment_chunks(folder_id, path);
+CREATE VIRTUAL TABLE IF NOT EXISTS colony_environment_fts
+    USING fts5(path_tokens, content_tokens, tokenize='unicode61');
 
--- Workshop knowledge. Only the live revision participates in retrieval.
-CREATE TABLE IF NOT EXISTS colony_knowledge(
- rowid INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, revision INTEGER NOT NULL, updated_at INTEGER NOT NULL, body TEXT
+-- Scoped knowledge records (personal / colony) with provenance priority (manual > agent > auto).
+CREATE TABLE IF NOT EXISTS knowledge_items(
+ rowid INTEGER PRIMARY KEY,
+ id TEXT NOT NULL UNIQUE,
+ scope TEXT NOT NULL CHECK (scope IN ('personal','colony')),
+ origin TEXT NOT NULL CHECK (origin IN ('manual','agent','auto')),
+ revision INTEGER NOT NULL DEFAULT 1,
+ updated_at INTEGER NOT NULL,
+ body TEXT
 );
-CREATE INDEX IF NOT EXISTS knowledge_recent ON colony_knowledge(updated_at DESC);
-CREATE TABLE IF NOT EXISTS colony_knowledge_history(
- id TEXT NOT NULL, revision INTEGER NOT NULL, body TEXT NOT NULL, PRIMARY KEY(id,revision)
+CREATE INDEX IF NOT EXISTS knowledge_items_scope_recent
+ ON knowledge_items(scope, updated_at DESC) WHERE body IS NOT NULL;
+CREATE TABLE IF NOT EXISTS knowledge_history(
+ id TEXT NOT NULL,
+ revision INTEGER NOT NULL,
+ body TEXT NOT NULL,
+ PRIMARY KEY(id,revision)
 );
-CREATE VIRTUAL TABLE IF NOT EXISTS colony_recall USING fts5(topic,aspect,content,tokenize='unicode61');
+CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_recall_fts
+ USING fts5(topic, aspect, content, tokenize='unicode61');
 
 -- Device-local working files. Published artifacts keep their own immutable lifetime.
 CREATE TABLE IF NOT EXISTS workspace_versions(digest TEXT PRIMARY KEY, content BLOB NOT NULL);

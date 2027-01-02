@@ -1,9 +1,10 @@
-//! Directory registration and scanning on the device that owns the files.
+//! Directory registration and incremental content scanning on the device that owns the files.
 use crate::Host;
 use ant3::CancellationToken;
 use ant3_plugin_api::environment::{
-    DIRECTORY_ROOTS as MAX_ROOTS, Entry, EntryKind, Folder, INDEX_ENTRIES as MAX_ENTRIES, Scan,
-    skip_directory, timestamp,
+    DIRECTORY_ROOTS as MAX_ROOTS, Entry, EntryKind, FileChunk, Folder,
+    INDEX_ENTRIES as MAX_ENTRIES, KnownFiles, MAX_INDEXED_CHUNKS_PER_FOLDER,
+    MAX_INDEXED_FILE_BYTES, Scan, skip_directory, timestamp,
 };
 use ant3_storage::error::{Fault, PResult, fault};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -24,6 +25,9 @@ use walkdir::WalkDir;
 pub const DIRECTORY_HELPER_FLAG: &str = "--colony-directory-helper";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(6);
 const SCAN_TIMEOUT: Duration = Duration::from_secs(300);
+const MAX_DOCUMENT_CONTAINER_BYTES: u64 = 2 * 1024 * 1024;
+const TARGET_CHUNK_CHARS: usize = 900;
+const MAX_CHUNKS_PER_FILE: usize = 128;
 static DIRECTORY_OPERATIONS: Semaphore = Semaphore::const_new(4);
 
 #[derive(Serialize, Deserialize)]
@@ -37,6 +41,7 @@ enum DirectoryRequest {
     },
     Scan {
         root: PathBuf,
+        known_files: KnownFiles,
     },
 }
 
@@ -98,21 +103,161 @@ fn validate(paths: Vec<PathBuf>) -> PResult<Vec<String>> {
         .collect()
 }
 
-fn scan(root: &Path) -> PResult<Scan> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IndexableKind {
+    PlainText,
+    Document,
+    None,
+}
+
+fn classify_file(path: &Path, size: u64) -> IndexableKind {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("pdf" | "docx") => {
+            if size > 0 && size <= MAX_DOCUMENT_CONTAINER_BYTES {
+                IndexableKind::Document
+            } else {
+                IndexableKind::None
+            }
+        }
+        Some(
+            "md" | "markdown" | "txt" | "rst" | "json" | "yaml" | "yml" | "toml" | "csv" | "tsv"
+            | "ini" | "conf" | "cfg" | "xml" | "html" | "htm" | "css" | "scss" | "rs" | "swift"
+            | "ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "py" | "go" | "java" | "kt" | "kts"
+            | "c" | "cc" | "cpp" | "h" | "hpp" | "cs" | "rb" | "php" | "sh" | "bash" | "zsh"
+            | "sql" | "graphql" | "proto" | "dockerfile" | "makefile" | "gradle" | "plist",
+        ) => {
+            if size > 0 && size <= MAX_INDEXED_FILE_BYTES {
+                IndexableKind::PlainText
+            } else {
+                IndexableKind::None
+            }
+        }
+        None => {
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(|n| n.to_ascii_lowercase())
+                .unwrap_or_default();
+            if matches!(name.as_str(), "readme" | "license" | "makefile" | "dockerfile")
+                && size > 0
+                && size <= MAX_INDEXED_FILE_BYTES
+            {
+                IndexableKind::PlainText
+            } else {
+                IndexableKind::None
+            }
+        }
+        _ => IndexableKind::None,
+    }
+}
+
+fn extract_file_text(full_path: &Path, kind: IndexableKind) -> Option<String> {
+    let bytes = fs::read(full_path).ok()?;
+    match kind {
+        IndexableKind::PlainText => {
+            if bytes.len() as u64 > MAX_INDEXED_FILE_BYTES || bytes.contains(&0) {
+                return None;
+            }
+            let text = String::from_utf8(bytes).ok()?;
+            (!text.trim().is_empty()).then_some(text)
+        }
+        IndexableKind::Document => {
+            if bytes.len() as u64 > MAX_DOCUMENT_CONTAINER_BYTES {
+                return None;
+            }
+            let cancel = CancellationToken::new();
+            let extracted = ant3_documents::extract::extract(full_path, &bytes, &cancel).ok()?;
+            let trimmed = extracted.text.trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let bounded: String = if extracted.text.len() > MAX_INDEXED_FILE_BYTES as usize {
+                extracted
+                    .text
+                    .chars()
+                    .take(MAX_INDEXED_FILE_BYTES as usize / 2)
+                    .collect()
+            } else {
+                extracted.text
+            };
+            Some(bounded)
+        }
+        IndexableKind::None => None,
+    }
+}
+
+fn chunk_text(rel_path: &str, text: &str) -> Vec<FileChunk> {
+    let mut chunks = Vec::new();
+    let mut buf = String::new();
+    let mut chunk_start_line = 1usize;
+    let mut current_line = 0usize;
+    let mut buf_chars = 0usize;
+
+    for line in text.lines() {
+        current_line += 1;
+        let line_chars = line.chars().count();
+        if !buf.is_empty() && buf_chars + line_chars + 1 > TARGET_CHUNK_CHARS {
+            let trimmed = buf.trim();
+            if !trimmed.is_empty() {
+                chunks.push(FileChunk {
+                    path: rel_path.to_owned(),
+                    chunk_index: chunks.len(),
+                    line_start: chunk_start_line,
+                    line_end: current_line.saturating_sub(1).max(chunk_start_line),
+                    text: trimmed.to_owned(),
+                });
+                if chunks.len() >= MAX_CHUNKS_PER_FILE {
+                    return chunks;
+                }
+            }
+            buf.clear();
+            buf_chars = 0;
+            chunk_start_line = current_line;
+        }
+        if !buf.is_empty() {
+            buf.push('\n');
+            buf_chars += 1;
+        }
+        if line_chars > TARGET_CHUNK_CHARS * 2 {
+            let sliced: String = line.chars().take(TARGET_CHUNK_CHARS * 2).collect();
+            buf_chars += sliced.chars().count();
+            buf.push_str(&sliced);
+        } else {
+            buf.push_str(line);
+            buf_chars += line_chars;
+        }
+    }
+
+    let trimmed = buf.trim();
+    if !trimmed.is_empty() && chunks.len() < MAX_CHUNKS_PER_FILE {
+        chunks.push(FileChunk {
+            path: rel_path.to_owned(),
+            chunk_index: chunks.len(),
+            line_start: chunk_start_line,
+            line_end: current_line.max(chunk_start_line),
+            text: trimmed.to_owned(),
+        });
+    }
+    chunks
+}
+
+fn scan(root: &Path, known_files: &KnownFiles) -> PResult<Scan> {
     if root.canonicalize().map_err(directory_error)? != root
         || !fs::metadata(root).map_err(directory_error)?.is_dir()
     {
         return Err(fault(400, "colony_folder_unavailable"));
     }
-    let mut scan = Scan {
-        entries: Vec::new(),
-        incomplete: false,
-    };
+    let mut scan = Scan::default();
     let walk = WalkDir::new(root)
         .min_depth(1)
         .follow_root_links(false)
         .into_iter()
         .filter_entry(|entry| !entry.file_type().is_dir() || !skip_directory(entry.path()));
+
     for item in walk {
         let Ok(item) = item else {
             scan.incomplete = true;
@@ -125,7 +270,7 @@ fn scan(root: &Path) -> PResult<Scan> {
         } else {
             continue;
         };
-        let Some(path) = item.path().strip_prefix(root).ok().and_then(Path::to_str) else {
+        let Some(rel_path) = item.path().strip_prefix(root).ok().and_then(Path::to_str) else {
             scan.incomplete = true;
             continue;
         };
@@ -133,14 +278,56 @@ fn scan(root: &Path) -> PResult<Scan> {
             scan.incomplete = true;
             break;
         }
-        let modified_at = fs::symlink_metadata(item.path())
-            .and_then(|metadata| metadata.modified())
-            .ok()
+        let metadata = fs::symlink_metadata(item.path()).ok();
+        let modified_at = metadata
+            .as_ref()
+            .and_then(|m| m.modified().ok())
             .and_then(timestamp);
+        let size = (kind == EntryKind::File)
+            .then(|| metadata.as_ref().map(|m| m.len()))
+            .flatten();
+
+        let mut content_indexed = false;
+        if kind == EntryKind::File {
+            let file_size = size.unwrap_or(0);
+            let indexable = classify_file(item.path(), file_size);
+            let wants_content = indexable != IndexableKind::None;
+            let unchanged = known_files.get(rel_path).is_some_and(|known| {
+                known.modified_at == modified_at
+                    && known.size == size
+                    && (!wants_content || known.content_indexed)
+            });
+
+            if unchanged {
+                content_indexed = known_files
+                    .get(rel_path)
+                    .is_some_and(|known| known.content_indexed);
+            } else {
+                scan.reindexed_paths.push(rel_path.to_owned());
+                if wants_content && scan.chunks.len() < MAX_INDEXED_CHUNKS_PER_FOLDER {
+                    if let Some(text) = extract_file_text(item.path(), indexable) {
+                        let remaining =
+                            MAX_INDEXED_CHUNKS_PER_FOLDER.saturating_sub(scan.chunks.len());
+                        let mut file_chunks = chunk_text(rel_path, &text);
+                        if file_chunks.len() > remaining {
+                            file_chunks.truncate(remaining);
+                            scan.incomplete = true;
+                        }
+                        if !file_chunks.is_empty() {
+                            content_indexed = true;
+                            scan.chunks.extend(file_chunks);
+                        }
+                    }
+                }
+            }
+        }
+
         scan.entries.push(Entry {
-            path: path.to_owned(),
+            path: rel_path.to_owned(),
             kind,
             modified_at,
+            size,
+            content_indexed,
         });
     }
     Ok(scan)
@@ -158,7 +345,7 @@ pub fn directory_helper() -> Result<(), Box<dyn std::error::Error + Send + Sync>
     match serde_json::from_reader(io::stdin().lock())? {
         DirectoryRequest::Browse { path, offset } => reply(browse(path, offset)),
         DirectoryRequest::Validate { paths } => reply(validate(paths)),
-        DirectoryRequest::Scan { root } => reply(scan(&root)),
+        DirectoryRequest::Scan { root, known_files } => reply(scan(&root, &known_files)),
     }
 }
 
@@ -243,10 +430,15 @@ pub async fn add_colony_folders(
     store.register_colony_folders(paths)
 }
 
-pub async fn scan_colony_folder(root: &str, shutdown: &CancellationToken) -> PResult<Scan> {
+pub async fn scan_colony_folder(
+    root: &str,
+    known_files: KnownFiles,
+    shutdown: &CancellationToken,
+) -> PResult<Scan> {
     isolated(
         DirectoryRequest::Scan {
             root: PathBuf::from(root),
+            known_files,
         },
         shutdown,
         SCAN_TIMEOUT,

@@ -830,28 +830,12 @@ pub(super) async fn execute(
     } else {
         String::new()
     };
-    let memo = if (board.is_some() || workshop_turn) && audit.is_none() {
-        let documents = store
-            .owner_instructions()?
-            .into_iter()
-            .map(|document| ant3_memory::MemoryDocument {
-                id: String::new(),
-                name: document.name,
-                text: document.text,
-                revision: 0,
-            })
-            .collect::<Vec<_>>();
-        ant3_memory::owner_block(&documents)
-    } else {
-        String::new()
-    };
     let mut task_context = String::new();
     if use_external_agent {
         instructions.push_str(&attachments);
     } else {
         individual.push_str(&attachments);
     }
-    instructions.push_str(&memo);
     instructions.push_str(&context_tools.guidance(store, use_external_agent)?);
     for plugin in &bound {
         instructions.push_str(&format!(
@@ -1440,23 +1424,28 @@ pub(super) async fn execute(
         {
             query.push_str(&format!("\n{}", input.messages.join("\n")));
         }
-        if store
-            .contribution_active("action", "memory.recall")
-            .unwrap_or(false)
-            && let Ok(private) = store.recall_private(&query)
-        {
-            let _ = store.record("memory.recall", run, json!({"hits":private.len()}));
-            task_context.push_str(&ant3_memory::recall_block(&private));
-        }
-        if store
-            .contribution_active("action", "knowledge.recall")
-            .unwrap_or(false)
-        {
-            let mut items = store.recall_knowledge(&query).unwrap_or_default();
-            let _ = store.merge_workshop_recall(&query, &mut items);
-            let count = |state: &str| items.iter().filter(|i| i["state"] == state).count();
-            let _=store.record("knowledge.recall",run,json!({"hits":items.len(),"known":count("known"),"review":count("review"),"open":count("open"),"bytes":if items.is_empty(){0}else{json!(items).to_string().len()}}));
-            task_context.push_str(&ant3_knowledge::recall_block(&items));
+        let scope_mode = if board.is_some() {
+            ant3_plugin_api::context::RunScopeMode::Colony
+        } else {
+            ant3_plugin_api::context::RunScopeMode::Direct
+        };
+        let req = ant3_plugin_api::context::RunContextRequest {
+            run: run.to_owned(),
+            mode: scope_mode,
+            query,
+            is_audit: audit.is_some(),
+            external_agent: use_external_agent,
+        };
+        if let Ok(contribution) = store.collect_run_context(&req) {
+            if !contribution.system_prompt_append.is_empty() {
+                instructions.push_str(&contribution.system_prompt_append);
+            }
+            if !contribution.task_context_append.is_empty() {
+                task_context.push_str(&contribution.task_context_append);
+            }
+            for (kind, body) in contribution.events {
+                let _ = store.record(&kind, run, body);
+            }
         }
     }
     registry

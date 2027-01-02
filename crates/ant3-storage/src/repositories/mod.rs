@@ -38,6 +38,7 @@ pub mod knowledge;
 pub mod leases;
 pub mod lifecycle;
 pub mod mcp_connections;
+pub mod memory;
 pub mod messages;
 pub mod models;
 pub mod notes;

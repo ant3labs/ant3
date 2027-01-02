@@ -93,7 +93,7 @@ pub(crate) async fn snapshot(
             shares(k, &member) && (!k.starts_with("project/") || r.author == group.device)
         })
         .collect();
-    let knowledge = knowledge::authorized(&app.store, &member)?;
+    let knowledge = Vec::new();
     let capabilities = capabilities(&app)?;
     Ok(Json(Snapshot {
         knowledge,
@@ -176,7 +176,6 @@ impl Peer {
             .as_ref()
             .map(serde_json::to_string)
             .transpose()?;
-        knowledge::replace(store, group, &self.member, &snapshot.knowledge)?;
         participation::import_activity(store, group, id, &snapshot.activity)?;
         snapshot.records.retain(|key, r| {
             shares(key, &self.member) && (!key.starts_with("project/") || r.author == *id)

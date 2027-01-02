@@ -1,18 +1,18 @@
 {
   "id": "ant3-memory",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "api": "ant3.plugin/1",
   "kind": "tool",
   "title": "记忆召回",
   "category": "memory",
-  "description": "查询导入的 Agent 历史、设备记忆与工作坊记忆。",
+  "description": "作用域隔离的个人/蚁群记忆 FTS5 召回、自动学习与历史会话查询。",
   "default_enabled": true,
   "locked": false,
   "contributions": {
     "actions": [
       {
         "id": "memory.recall",
-        "description": "Recall device memory and owner-maintained memory documents."
+        "description": "Recall scoped memories and lightweight title index via FTS5."
       },
       {
         "id": "memory.learn",
@@ -20,10 +20,23 @@
       },
       {
         "id": "memory.documents.write",
-        "description": "Create, correct or remove device memory documents."
+        "description": "Create, update or delete scoped memory documents."
       }
     ],
     "tools": [
+      {
+        "name": "memory.search",
+        "description": "Search scoped personal and colony memories with FTS5."
+      },
+      {
+        "name": "memory.read",
+        "description": "Read the full text of a memory record by id."
+      },
+      {
+        "name": "memory.save",
+        "description": "Create or update a scoped memory record (never silently overwrites manual records).",
+        "mutates": true
+      },
       {
         "name": "history.lookup",
         "description": "Read-only lookup of imported agent conversations."
@@ -33,14 +46,14 @@
       {
         "id": "memory.recall",
         "title": "记忆召回",
-        "description": "设备私有记忆的召回上限与自动学习策略。",
+        "description": "记忆的 FTS5 召回上限与自动学习策略。",
         "scope": "device",
         "fields": [
           {
             "key": "recall_max_items",
             "type": "number",
             "title": "最多召回条数",
-            "default": 10,
+            "default": 8,
             "minimum": 1,
             "maximum": 50
           },

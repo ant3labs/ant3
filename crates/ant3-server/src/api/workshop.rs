@@ -5,7 +5,6 @@ mod deliveries;
 pub(super) use deliveries::Library;
 pub(super) mod checkpoints;
 mod dispatch;
-pub(super) mod knowledge;
 pub(super) mod participation;
 mod relay;
 pub(super) mod transfers;
@@ -107,7 +106,6 @@ pub(crate) fn start(
         .timeout(Duration::from_secs(25))
         .connect_timeout(Duration::from_secs(5))
         .build()?;
-    app.store.prepare_workshop_knowledge()?;
     let peer_ids = config
         .peers
         .iter()
@@ -128,7 +126,6 @@ pub(crate) fn start(
     }
     let api = routes::task_routes()
         .route("/sync", post(snapshot))
-        .route("/knowledge", post(knowledge::search_peer))
         .route("/part/{id}", get(transfers::part))
         .route("/forward/{id}", post(relay::forward))
         .route("/receive/{id}", post(relay::receive))

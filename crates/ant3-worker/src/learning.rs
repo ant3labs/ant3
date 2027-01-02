@@ -48,11 +48,7 @@ async fn extract(
     if requests.is_empty() {
         return Ok(0);
     }
-    let keys = store
-        .recall_private(&requests.join("\n"))?
-        .into_iter()
-        .map(|m| m["name"].clone())
-        .collect::<Vec<_>>();
+    let keys = store.learning_prior_labels(&requests.join("\n"))?;
     let evidence = ant3_memory::collect_evidence(requests, report);
     let input = ModelInput {
         system: super::prompts::MEMORY_EXTRACT.text.into(),

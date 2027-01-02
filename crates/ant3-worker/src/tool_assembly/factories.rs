@@ -1,7 +1,7 @@
 //! Built-in run-scoped plugin directories and factories.
 use super::{
     context::ContextTools,
-    hosts::{BrowserHost, ToolHost, WorkspaceHost, history_host, knowledge_host},
+    hosts::{BrowserHost, ToolHost, WorkspaceHost, history_host, knowledge_host, memory_host},
     interaction::Frames,
 };
 use crate::Host;
@@ -273,10 +273,22 @@ pub(super) fn context_plugins(
 ) -> Vec<StaticPlugin> {
     let mut plugins = Vec::new();
     if selection.knowledge {
-        plugins.push(ant3_knowledge::plugin(knowledge_host(store), run));
+        plugins.push(ant3_knowledge::plugin(
+            knowledge_host(store),
+            run,
+            selection.mode,
+        ));
     }
-    if selection.history {
-        plugins.push(ant3_memory::plugin(history_host(store), run));
+    if selection.memory || selection.history {
+        let history = selection
+            .history
+            .then(|| history_host(store) as Arc<dyn ant3_plugin_api::history::LookupHost>);
+        plugins.push(ant3_memory::plugin(
+            memory_host(store),
+            history,
+            run,
+            selection.mode,
+        ));
     }
     plugins
 }

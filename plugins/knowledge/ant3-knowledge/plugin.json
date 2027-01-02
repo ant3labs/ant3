@@ -1,26 +1,26 @@
 {
   "id": "ant3-knowledge",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "api": "ant3.plugin/1",
   "kind": "tool",
   "title": "知识检索",
   "category": "knowledge",
-  "description": "搜索已授权的工作区索引与工作坊知识。",
+  "description": "作用域隔离的知识库 FTS5 全文读写、任务验收沉淀与授权目录增量内容索引。",
   "default_enabled": true,
   "locked": false,
   "contributions": {
     "actions": [
       {
         "id": "knowledge.read",
-        "description": "List local workshop knowledge and published shared memory."
+        "description": "List and read local scoped knowledge items."
       },
       {
         "id": "knowledge.recall",
-        "description": "Recall workshop knowledge and merge shared facts into a run context."
+        "description": "Recall scoped knowledge into a run context via FTS5."
       },
       {
         "id": "knowledge.write",
-        "description": "Create, correct, review or forget local workshop knowledge."
+        "description": "Create, update, review or forget local scoped knowledge."
       },
       {
         "id": "knowledge.harvest",
@@ -32,24 +32,33 @@
       },
       {
         "id": "knowledge.environment_search",
-        "description": "Validate and query the authorized workspace directory index."
+        "description": "Search the authorized workspace directory path and content FTS5 index."
       },
       {
         "id": "knowledge.index_scan",
-        "description": "Process queued workspace directory scans."
+        "description": "Process queued incremental workspace directory and content scans."
       }
     ],
     "tools": [
       {
         "name": "knowledge.search",
-        "description": "Search the shared path index and workshop knowledge."
+        "description": "Search scoped knowledge items and indexed local workspace files with FTS5."
+      },
+      {
+        "name": "knowledge.read",
+        "description": "Read the full content and metadata of a knowledge item by id."
+      },
+      {
+        "name": "knowledge.save",
+        "description": "Save or update a scoped knowledge item (never silently overwrites manual items).",
+        "mutates": true
       }
     ],
     "settings": [
       {
         "id": "knowledge.search",
         "title": "知识检索",
-        "description": "知识召回上限、工作坊共享合并预算与环境搜索分页大小。",
+        "description": "知识 FTS5 召回上限与授权目录搜索分页大小。",
         "scope": "device",
         "fields": [
           {
@@ -82,7 +91,7 @@
     "jobs": [
       {
         "id": "knowledge.indexer",
-        "description": "Watch registered workspace roots and process queued directory scans while the knowledge plugin is enabled.",
+        "description": "Watch registered workspace roots and process queued incremental directory/content scans while the knowledge plugin is enabled.",
         "action": "knowledge.index_scan",
         "trigger": {
           "type": "daemon"

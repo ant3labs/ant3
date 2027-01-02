@@ -1,11 +1,16 @@
-//! Private device memory adapter backed by the ant3-memory plugin policy.
+//! Scoped memory adapter backed by the `ant3-memory` plugin policy.
 use crate::plugin_fault::plugin_fault;
 use crate::store::Store;
 use ant3_plugin_api::Result as PluginResult;
+use ant3_plugin_api::context::{
+    ContextContribution, RecordOrigin, RecordScope, RunScopeMode,
+};
 use ant3_plugin_api::learning::Evidence;
 use ant3_storage::error::PResult;
 use ant3_storage::now;
 use serde_json::Value;
+
+pub use ant3_memory::{MemoryDocument, MemoryTitle, MemoryUpdate};
 
 pub(crate) struct MemoryStorage<'a> {
     pub(crate) store: &'a Store,
@@ -15,14 +20,25 @@ fn to_plugin<T>(result: PResult<T>) -> PluginResult<T> {
     result.map_err(|error| error.1)
 }
 
-fn document(
-    row: ant3_storage::repositories::colony_environment::MemoryDocumentRecord,
-) -> ant3_memory::MemoryDocument {
-    ant3_memory::MemoryDocument {
+fn map_document(row: ant3_storage::repositories::memory::MemoryRecordRow) -> MemoryDocument {
+    MemoryDocument {
         id: row.id,
-        name: row.name,
+        scope: RecordScope::parse(&row.scope).unwrap_or(RecordScope::Personal),
+        origin: RecordOrigin::parse(&row.origin).unwrap_or(RecordOrigin::Manual),
+        name: row.title,
         text: row.text,
         revision: row.revision,
+        updated_at: row.updated_at,
+    }
+}
+
+fn map_title(row: ant3_storage::repositories::memory::MemoryTitleRow) -> MemoryTitle {
+    MemoryTitle {
+        id: row.id,
+        scope: RecordScope::parse(&row.scope).unwrap_or(RecordScope::Personal),
+        origin: RecordOrigin::parse(&row.origin).unwrap_or(RecordOrigin::Manual),
+        title: row.title,
+        updated_at: row.updated_at,
     }
 }
 
@@ -58,98 +74,245 @@ impl ant3_memory::MemoryStore for MemoryStorage<'_> {
         to_plugin(self.store.database().learning_requests(run))
     }
 
-    fn private_records(&self, at: i64) -> PluginResult<Vec<ant3_memory::PrivateMemoryRecord>> {
-        Ok(to_plugin(self.store.database().private_memory(at))?
-            .into_iter()
-            .map(|row| ant3_memory::PrivateMemoryRecord {
-                kind: row.kind,
-                scope: row.scope,
-                name: row.name,
-                text: row.text,
-                source_run: row.source_run,
-                evidence: row.evidence,
-                observed_at: row.observed_at,
-                corrected: row.corrected,
-                confirmations: row.confirmations,
-            })
-            .collect())
-    }
-
-    fn save_private(&self, rows: &[ant3_memory::PrivateMemoryWrite]) -> PluginResult<usize> {
-        let rows = rows
-            .iter()
-            .map(
-                |row| ant3_storage::repositories::knowledge::PrivateMemoryWrite {
-                    id: row.id.clone(),
-                    kind: row.kind.clone(),
-                    scope: row.scope.clone(),
-                    name: row.name.clone(),
-                    text: row.text.clone(),
-                    source_run: row.source_run.clone(),
-                    evidence: row.evidence.clone(),
-                    observed_at: row.observed_at,
-                    expires_at: row.expires_at,
-                },
-            )
-            .collect::<Vec<_>>();
-        to_plugin(self.store.database().save_private_memories(&rows, now()))
-    }
-
-    fn manual_documents(&self) -> PluginResult<Vec<ant3_memory::MemoryDocument>> {
-        Ok(to_plugin(self.store.database().manual_memory_documents())?
-            .into_iter()
-            .map(document)
-            .collect())
-    }
-
-    fn documents(&self, at: i64) -> PluginResult<Vec<ant3_memory::MemoryDocument>> {
-        Ok(to_plugin(self.store.database().memory_documents(at))?
-            .into_iter()
-            .map(document)
-            .collect())
-    }
-
-    fn write_document(
+    fn list_memories(
         &self,
-        write: ant3_memory::DocumentWrite<'_>,
-    ) -> PluginResult<Vec<ant3_memory::MemoryDocument>> {
-        Ok(to_plugin(self.store.database().write_memory_document(
-            write.id,
-            write.name,
-            write.text,
-            write.revision,
-            write.legacy,
-            write.max_documents,
-            write.total_bytes,
-            write.at,
-        ))?
-        .into_iter()
-        .map(document)
-        .collect())
-    }
-
-    fn remove_document(
-        &self,
-        id: &str,
-        revision: i64,
+        scopes: &[RecordScope],
+        query: Option<&str>,
         at: i64,
-    ) -> PluginResult<Vec<ant3_memory::MemoryDocument>> {
+        limit: usize,
+        offset: usize,
+    ) -> PluginResult<Vec<MemoryDocument>> {
+        let scope_strs: Vec<&str> = scopes.iter().map(|s| s.as_str()).collect();
         Ok(to_plugin(
             self.store
                 .database()
-                .remove_memory_document(id, revision, at),
+                .list_memories(&scope_strs, query, at, limit, offset),
         )?
         .into_iter()
-        .map(document)
+        .map(map_document)
         .collect())
     }
 
-    fn legacy_memory(&self, id: &str) -> PluginResult<Option<String>> {
-        to_plugin(self.store.database().legacy_memory(id))
+    fn list_titles(
+        &self,
+        scopes: &[RecordScope],
+        at: i64,
+        limit: usize,
+    ) -> PluginResult<Vec<MemoryTitle>> {
+        let scope_strs: Vec<&str> = scopes.iter().map(|s| s.as_str()).collect();
+        Ok(
+            to_plugin(self.store.database().list_memory_titles(&scope_strs, at, limit))?
+                .into_iter()
+                .map(map_title)
+                .collect(),
+        )
+    }
+
+    fn get_memory(&self, id: &str, at: i64) -> PluginResult<Option<MemoryDocument>> {
+        Ok(to_plugin(self.store.database().get_memory(id, at))?.map(map_document))
+    }
+
+    fn get_memory_by_title(
+        &self,
+        scope: RecordScope,
+        title: &str,
+        at: i64,
+    ) -> PluginResult<Option<MemoryDocument>> {
+        Ok(to_plugin(
+            self.store
+                .database()
+                .get_memory_by_title(scope.as_str(), title, at),
+        )?
+        .map(map_document))
+    }
+
+    fn upsert_memory(
+        &self,
+        write: ant3_memory::MemoryWrite<'_>,
+        max_documents: usize,
+        total_bytes: usize,
+    ) -> PluginResult<MemoryDocument> {
+        let row = to_plugin(self.store.database().upsert_memory(
+            &ant3_storage::repositories::memory::MemoryUpsert {
+                id: write.id.to_owned(),
+                scope: write.scope.as_str().to_owned(),
+                origin: write.origin.as_str().to_owned(),
+                kind: write.kind.to_owned(),
+                topic_scope: write.topic_scope.to_owned(),
+                title: write.title.to_owned(),
+                text: write.text.to_owned(),
+                source_run: write.source_run.map(str::to_owned),
+                evidence: write.evidence.map(str::to_owned),
+                expected_revision: write.expected_revision,
+                expires_at: write.expires_at,
+                at: write.at,
+            },
+            max_documents,
+            total_bytes,
+        ))?;
+        Ok(map_document(row))
+    }
+
+    fn delete_memory(
+        &self,
+        id: &str,
+        expected_revision: Option<i64>,
+        at: i64,
+    ) -> PluginResult<()> {
+        to_plugin(
+            self.store
+                .database()
+                .delete_memory(id, expected_revision, at),
+        )
+    }
+
+    fn save_auto_memories(&self, rows: &[ant3_memory::AutoMemoryWrite], at: i64) -> PluginResult<usize> {
+        let upserts: Vec<ant3_storage::repositories::memory::MemoryUpsert> = rows
+            .iter()
+            .map(|row| ant3_storage::repositories::memory::MemoryUpsert {
+                id: row.id.clone(),
+                scope: row.scope.as_str().to_owned(),
+                origin: RecordOrigin::Auto.as_str().to_owned(),
+                kind: row.kind.clone(),
+                topic_scope: row.topic_scope.clone(),
+                title: row.title.clone(),
+                text: row.text.clone(),
+                source_run: Some(row.source_run.clone()),
+                evidence: Some(row.evidence.clone()),
+                expected_revision: None,
+                expires_at: Some(row.expires_at),
+                at: row.at,
+            })
+            .collect();
+        to_plugin(self.store.database().save_auto_memories(&upserts, at))
     }
 }
 
 impl Store {
+    pub fn list_memory_documents(
+        &self,
+        scope: RecordScope,
+        query: Option<&str>,
+        limit: usize,
+        offset: usize,
+    ) -> PResult<Vec<MemoryDocument>> {
+        self.require_contribution_active("action", "memory.recall")?;
+        ant3_memory::list_documents(&MemoryStorage { store: self }, scope, query, now(), limit, offset)
+            .map_err(plugin_fault)
+    }
+
+    pub fn save_memory_document(
+        &self,
+        id: &str,
+        input: MemoryUpdate,
+    ) -> PResult<Vec<MemoryDocument>> {
+        self.require_contribution_active("action", "memory.documents.write")?;
+        ant3_memory::save_manual_document(&MemoryStorage { store: self }, id, input, now())
+            .map_err(plugin_fault)
+    }
+
+    pub fn delete_memory_document(
+        &self,
+        id: &str,
+        revision: i64,
+        scope: Option<RecordScope>,
+    ) -> PResult<Vec<MemoryDocument>> {
+        self.require_contribution_active("action", "memory.documents.write")?;
+        ant3_memory::delete_manual_document(
+            &MemoryStorage { store: self },
+            id,
+            revision,
+            scope,
+            now(),
+        )
+        .map_err(plugin_fault)
+    }
+
+    pub(crate) fn collect_memory_context(
+        &self,
+        mode: RunScopeMode,
+        query: &str,
+    ) -> PResult<ContextContribution> {
+        if !self.contribution_active("action", "memory.recall")? {
+            return Ok(ContextContribution::default());
+        }
+        ant3_memory::build_context(&MemoryStorage { store: self }, mode, query, now())
+            .map_err(plugin_fault)
+    }
+
+    pub fn search_memories_for_run(
+        &self,
+        run: &str,
+        mode: RunScopeMode,
+        query: &str,
+        scope: Option<RecordScope>,
+        limit: usize,
+    ) -> PResult<Value> {
+        self.authorize_colony_environment_run(run)?;
+        self.require_contribution_active("action", "memory.recall")?;
+        ant3_memory::search_for_run(
+            &MemoryStorage { store: self },
+            mode,
+            query,
+            scope,
+            limit,
+            now(),
+        )
+        .map_err(plugin_fault)
+    }
+
+    pub fn read_memory_for_run(
+        &self,
+        run: &str,
+        mode: RunScopeMode,
+        id: &str,
+    ) -> PResult<Value> {
+        self.authorize_colony_environment_run(run)?;
+        self.require_contribution_active("action", "memory.recall")?;
+        ant3_memory::read_for_run(&MemoryStorage { store: self }, mode, id, now())
+            .map_err(plugin_fault)
+    }
+
+    pub fn save_memory_for_run(
+        &self,
+        run: &str,
+        mode: RunScopeMode,
+        id: Option<&str>,
+        title: &str,
+        text: &str,
+        scope: Option<RecordScope>,
+    ) -> PResult<Value> {
+        self.authorize_colony_environment_run(run)?;
+        self.require_contribution_active("action", "memory.documents.write")?;
+        ant3_memory::save_for_run(
+            &MemoryStorage { store: self },
+            run,
+            mode,
+            id,
+            title,
+            text,
+            scope,
+            now(),
+        )
+        .map_err(plugin_fault)
+    }
+
+    pub fn learning_prior_labels(&self, query: &str) -> PResult<Vec<String>> {
+        if !self.contribution_active("action", "memory.recall")? {
+            return Ok(Vec::new());
+        }
+        let docs = ant3_memory::list_documents(
+            &MemoryStorage { store: self },
+            RecordScope::Personal,
+            Some(query),
+            now(),
+            12,
+            0,
+        )
+        .map_err(plugin_fault)?;
+        Ok(docs.into_iter().map(|d| d.name).collect())
+    }
+
     pub fn learning_requests(&self, run: &str, request: &str) -> PResult<Vec<String>> {
         if !self.contribution_active("action", "memory.learn")? {
             return Ok(Vec::new());
@@ -176,17 +339,5 @@ impl Store {
             candidates,
         )
         .map_err(plugin_fault)
-    }
-
-    pub fn recall_private(&self, request: &str) -> PResult<Vec<Value>> {
-        if !self.contribution_active("action", "memory.recall")? {
-            return Ok(Vec::new());
-        }
-        ant3_memory::recall_private(&MemoryStorage { store: self }, request, now())
-            .map_err(plugin_fault)
-    }
-
-    pub(crate) fn memory_documents(&self, at: i64) -> PResult<Vec<ant3_memory::MemoryDocument>> {
-        ant3_memory::documents(&MemoryStorage { store: self }, at).map_err(plugin_fault)
     }
 }

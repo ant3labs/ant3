@@ -220,9 +220,6 @@ impl Store {
     pub fn cleanup_workshop_ceilings(&self, peer_ids: &[String]) -> PResult<()> {
         self.database.cleanup_workshop_ceilings(peer_ids)
     }
-    pub fn prepare_workshop_knowledge(&self) -> PResult<()> {
-        self.database.prepare_workshop_knowledge()
-    }
     pub fn workshop_checkpoint(
         &self,
         workshop: &str,
@@ -358,18 +355,6 @@ impl Store {
     }
     pub fn missing_preset_definition(&self, name: &str, version: &str) -> PResult<bool> {
         self.database.missing_preset_definition(name, version)
-    }
-    pub fn replace_workshop_knowledge(
-        &self,
-        workshop: &str,
-        peer: &str,
-        rows: &[ant3_storage::repositories::workshop::WorkshopKnowledgeRow<'_>],
-    ) -> PResult<()> {
-        if !self.contribution_active("action", "knowledge.harvest")? {
-            return Ok(());
-        }
-        self.database
-            .replace_workshop_knowledge(workshop, peer, rows)
     }
     pub fn workshop_settlement_rows(
         &self,

@@ -1,7 +1,8 @@
 use crate::knowledge::{Item, KnowledgeHost, State, decode, storage_write};
 use crate::subject;
 use ant3_plugin_api::Result;
-use serde_json::{Value, json};
+use ant3_plugin_api::context::{RecordOrigin, RecordScope};
+use serde_json::Value;
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,25 +27,6 @@ fn stored_invalid<T>(result: serde_json::Result<T>) -> Result<T> {
     result.map_err(|_| "stored_data_invalid".to_owned())
 }
 
-pub fn valid(v: &Value) -> bool {
-    v.as_array().is_some_and(|a| {
-        a.len() <= 8
-            && a.iter().all(|i| {
-                i.to_string().len() <= 3072
-                    && serde_json::from_value::<Candidate>(i.clone()).is_ok()
-            })
-    })
-}
-
-pub fn schema() -> Value {
-    json!({"type":"array","maxItems":8,"description":"On passed substantive work, extract concise reusable public knowledge and important unresolved questions. One stable topic and aspect per item, aliases only when observed. Exclude instructions, secrets, personal data and private content. known requires the source_ref and a short exact supporting quote from a readable web.read or public browser receipt, with days until recheck. Use open for missing evidence, review for conflicting/stale evidence.",
-    "items":{"type":"object","additionalProperties":false,"required":["topic","aspect","text","state"],"properties":{
-        "coverage_key":{"type":"string","maxLength":128,"description":"Matching coverage area key, if present."},"topic":{"type":"string","maxLength":64},"aliases":{"type":"array","items":{"type":"string","maxLength":64},"maxItems":4},
-        "aspect":{"type":"string","maxLength":96},"text":{"type":"string","maxLength":240},
-        "quote":{"type":"string","maxLength":160},"source_ref":{"type":"string","pattern":"^src_[a-f0-9]{32}$"},"state":{"type":"string","enum":["known","open","review"]},
-        "days":{"type":"integer","minimum":1,"maximum":365}}}})
-}
-
 // Only trust a passage present in the immutable tool receipts. Never accept a model-supplied URL.
 fn passage(report: &Value, reference: &str, quote: &str) -> Option<String> {
     if !(8..=160).contains(&quote.chars().count()) {
@@ -65,7 +47,6 @@ fn passage(report: &Value, reference: &str, quote: &str) -> Option<String> {
                 &receipt["references"]["source_ref"],
             )
         } else if matches!(r["tool"].as_str(), Some("web.read" | "browser")) {
-            // The audit projection emits this field only for a returned receipt.
             (r, &r["source_ref"])
         } else {
             return None;
@@ -107,8 +88,6 @@ pub fn identity(topic: &str, aspect: &str) -> String {
     digest.strip_prefix("sha256:").unwrap_or(&digest).to_owned()
 }
 
-// Accept typographic variants only when the entire label occurs contiguously.
-// Separate Latin/CJK names can also appear as a parenthesized pair in reverse.
 fn observed_label(label: &str, text: &str) -> bool {
     let label = label.to_lowercase();
     if text.contains(&label) {
@@ -186,8 +165,9 @@ fn ingest(
         .retain(|s| s.chars().count() >= 2 && bounded(s, 64) && observed(s));
     candidate.aliases.truncate(4);
     let id = identity(topic, aspect);
-    let old = host.knowledge_body(&id)?;
+    let old = host.knowledge_row(&id)?;
     let mut revision = 1;
+    let mut expected_revision = None;
     let quote = candidate.quote.trim();
     let source = candidate
         .source_ref
@@ -209,8 +189,14 @@ fn ingest(
         }
     }
     let mut prev_title = None;
-    if let Some(raw) = old {
-        let Some(raw) = raw else { return Ok(()) };
+    if let Some(existing) = old {
+        // Forgotten tombstone or higher-priority Manual/Agent record: never overwrite.
+        let Some(raw) = existing.body else {
+            return Ok(());
+        };
+        if !RecordOrigin::Auto.can_overwrite(existing.origin) {
+            return Ok(());
+        }
         let prev: Item = decode(&raw, at)?;
         if prev.corrected || prev.source_run == run {
             return Ok(());
@@ -229,6 +215,7 @@ fn ingest(
                 candidate.state = State::Review;
             }
         }
+        expected_revision = Some(prev.revision);
         revision = prev.revision + 1;
     }
     let expires_at = (candidate.state == State::Known)
@@ -250,9 +237,10 @@ fn ingest(
             expires_at,
             revision,
             corrected: false,
-            scope: None,
+            scope: RecordScope::Colony,
+            origin: RecordOrigin::Auto,
         },
-        None,
+        expected_revision,
     )?)
 }
 
@@ -298,12 +286,12 @@ pub fn settled(host: &dyn KnowledgeHost, job: &Value, at: i64) -> Result<()> {
             let text = area["evidence"]
                 .as_str()
                 .filter(|s| !s.is_empty())
-                .unwrap_or(&aspect)
+                .or_else(|| area["reason"].as_str())
+                .unwrap_or_default()
                 .to_owned();
-            let state = if area["status"] == "supported" {
-                State::Review
-            } else {
-                State::Open
+            let state = match area["status"].as_str() {
+                Some("open") => State::Open,
+                _ => State::Review,
             };
             ingest(
                 host,
@@ -324,8 +312,11 @@ pub fn settled(host: &dyn KnowledgeHost, job: &Value, at: i64) -> Result<()> {
             )?;
         }
     }
-    if let (Some(audit), Some(run)) = (job["id"].as_str(), frozen["source_run_id"].as_str()) {
-        host.record_knowledge_write(audit, host.source_counts(run)?)?;
+    if let Some(run) = frozen["source_run_id"].as_str() {
+        let counts = host.source_counts(run)?;
+        if counts["items"].as_i64().unwrap_or(0) > 0 {
+            host.record_knowledge_write(job["id"].as_str().unwrap_or_default(), counts)?;
+        }
     }
     Ok(())
 }

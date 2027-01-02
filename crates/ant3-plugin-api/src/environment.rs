@@ -1,7 +1,9 @@
-//! Shared query contract for the indexed execution environment.
+//! Shared query and incremental indexing contracts for authorized workspace folders.
 
+use crate::context::RecordScope;
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -9,11 +11,15 @@ use std::{
 pub const CONTEXT_MCP_SERVER: &str = "ant3_colony_environment";
 pub const DIRECTORY_ROOTS: usize = 512;
 pub const INDEX_ENTRIES: usize = 250_000;
+pub const MAX_INDEXED_FILE_BYTES: u64 = 512 * 1024;
+pub const MAX_INDEXED_CHUNKS_PER_FOLDER: usize = 50_000;
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Search {
     pub query: String,
+    pub source: Option<String>,
+    pub scope: Option<RecordScope>,
     pub folder_id: Option<String>,
     pub extensions: Vec<String>,
     pub modified_since: Option<i64>,
@@ -23,7 +29,7 @@ pub struct Search {
     pub offset: usize,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Folder {
     pub id: String,
     pub path: String,
@@ -33,14 +39,18 @@ pub struct Folder {
     pub error: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entry {
     pub path: String,
     pub kind: EntryKind,
     pub modified_at: Option<i64>,
+    #[serde(default)]
+    pub size: Option<u64>,
+    #[serde(default)]
+    pub content_indexed: bool,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
     Directory,
@@ -56,15 +66,37 @@ impl EntryKind {
     }
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FileChunk {
+    pub path: String,
+    pub chunk_index: usize,
+    pub line_start: usize,
+    pub line_end: usize,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct KnownFile {
+    pub modified_at: Option<i64>,
+    pub size: Option<u64>,
+    pub content_indexed: bool,
+}
+
+pub type KnownFiles = BTreeMap<String, KnownFile>;
+
 pub struct ScanJob {
     pub id: String,
     pub root: String,
     pub generation: i64,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Scan {
     pub entries: Vec<Entry>,
+    #[serde(default)]
+    pub chunks: Vec<FileChunk>,
+    #[serde(default)]
+    pub reindexed_paths: Vec<String>,
     pub incomplete: bool,
 }
 
@@ -95,13 +127,8 @@ pub fn skip_directory(path: &Path) -> bool {
                 | "DerivedData"
                 | "Pods"
                 | ".next"
+                | ".nuxt"
+                | ".dart_tool"
         )
     )
-}
-
-/// Run-scoped service for the indexed environment tool.
-pub trait SearchHost: Send + Sync {
-    fn folders(&self) -> crate::Result<Vec<Folder>>;
-    fn authorize_run(&self, run: &str) -> crate::Result<()>;
-    fn search(&self, run: &str, query: &Search) -> crate::Result<serde_json::Value>;
 }

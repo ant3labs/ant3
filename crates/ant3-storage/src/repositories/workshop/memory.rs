@@ -60,17 +60,11 @@ fn stored_records(tx: &Transaction<'_>, workshop: &str) -> PResult<Rows> {
 }
 
 fn record_snapshot(tx: &Transaction<'_>, workshop: &str) -> PResult<WorkshopRecordSnapshot> {
+    // Multi-device memory/knowledge sync is deferred to `ant3-distributed`;
+    // only preset instruction overrides remain in workshop record sync.
     let mut query = tx.prepare(
-            "SELECT 'doc/'||id,json_object('name',name,'text',text) FROM colony_memory_documents
-             UNION ALL SELECT 'pref/'||id,json_object('name',name,'text',text,'scope',scope,
-                'observed',observed_at,'expires',expires_at,'corrected',corrected)
-                FROM learned_memory WHERE kind='user' AND text IS NOT NULL
-             UNION ALL SELECT 'project/'||lower(scope)||'/'||id,json_object('name',name,'kind',kind,
-                'scope',scope,'text',text,'observed',observed_at,'expires',expires_at,'corrected',corrected)
-                FROM learned_memory WHERE kind IN ('procedure','failure') AND text IS NOT NULL
-                  AND scope!='*' AND instr(scope,'/')=0 AND instr(text,'/')=0
-             UNION ALL SELECT key,json_quote(json_extract(value,'$.instructions'))
-                FROM settings WHERE key LIKE 'preset-configuration:%' ORDER BY 1,2",
+        "SELECT key,json_quote(json_extract(value,'$.instructions'))
+         FROM settings WHERE key LIKE 'preset-configuration:%' ORDER BY 1,2",
     )?;
     let mut settings = crate::repositories::settings::load_rows(tx)?;
     settings.sort_unstable();
@@ -90,59 +84,13 @@ fn write_record(
     at: i64,
 ) -> PResult<bool> {
     match write {
-        WorkshopRecordWrite::RecordOnly => {}
+        WorkshopRecordWrite::RecordOnly
+        | WorkshopRecordWrite::DeleteDocument(_)
+        | WorkshopRecordWrite::SaveDocument { .. }
+        | WorkshopRecordWrite::DeleteMemory { .. }
+        | WorkshopRecordWrite::SaveMemory { .. } => {}
         WorkshopRecordWrite::Policy { section, body } => {
             crate::repositories::settings::upsert_setting(tx, section, &body, at)?;
-        }
-        WorkshopRecordWrite::DeleteDocument(id) => {
-            tx.execute("DELETE FROM colony_memory_documents WHERE id=?", [id])?;
-        }
-        WorkshopRecordWrite::SaveDocument { id, name, text } => {
-            let fits: bool = tx.query_row(
-                "SELECT count(*)<32
-                    AND coalesce(sum(length(cast(text AS blob))+length(cast(name AS blob))),0)+?<=32768
-                    AND count(*) FILTER(WHERE name=? COLLATE NOCASE)=0
-                 FROM colony_memory_documents WHERE id<>?",
-                params![name.len() + text.len(), name, id],
-                |row| row.get(0),
-            )?;
-            if !fits {
-                return Ok(false);
-            }
-            tx.execute(
-                "INSERT INTO colony_memory_documents(id,name,text) VALUES(?,?,?)
-                 ON CONFLICT(id) DO UPDATE SET name=excluded.name,text=excluded.text,
-                    revision=revision+1",
-                params![id, name, text],
-            )?;
-        }
-        WorkshopRecordWrite::DeleteMemory { id, user, scope } => {
-            tx.execute(
-                "UPDATE learned_memory SET kind=NULL,name=NULL,text=NULL,scope=NULL,evidence=NULL,
-                    observed_at=NULL,expires_at=NULL,source_run=NULL,revision=revision+1
-                 WHERE id=? AND ((? AND kind='user') OR
-                    (NOT ? AND kind IN ('procedure','failure') AND lower(scope)=?))",
-                params![id, user, user, scope],
-            )?;
-        }
-        WorkshopRecordWrite::SaveMemory {
-            id,
-            kind,
-            scope,
-            name,
-            text,
-            observed,
-            expires,
-            corrected,
-        } => {
-            return Ok(tx.execute(
-                "INSERT INTO learned_memory(id,kind,scope,name,text,observed_at,expires_at,corrected)
-                 VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET scope=excluded.scope,
-                 name=excluded.name,text=excluded.text,observed_at=excluded.observed_at,
-                 expires_at=excluded.expires_at,corrected=excluded.corrected,revision=revision+1
-                 WHERE kind=excluded.kind AND (kind='user' OR scope=excluded.scope)",
-                params![id, kind, scope, name, text, observed, expires, corrected],
-            )? > 0);
         }
         WorkshopRecordWrite::Preset {
             preset,
